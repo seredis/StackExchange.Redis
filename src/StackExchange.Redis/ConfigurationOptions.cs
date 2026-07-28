@@ -59,6 +59,12 @@ namespace StackExchange.Redis
                 return (float)tmp;
             }
 
+            public static double ParseDouble(string key, string value)
+            {
+                if (!Format.TryParseDouble(value, out double tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a numeric value; the value '{value}' is not recognised.");
+                return tmp;
+            }
+
             internal static bool ParseBoolean(string key, string value)
             {
                 if (!Format.TryParseBoolean(value, out bool tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a boolean value; the value '{value}' is not recognised.");
@@ -196,7 +202,9 @@ namespace StackExchange.Redis
                 SharedSubscriptionConnection = "sharedSubscriptionConnection",
                 MaxReplySize = "maxReplySize",
                 MaxLeasedConnections = "maxLeased",
-                TcpKeepAlive = "tcpKeepAlive";
+                TcpKeepAlive = "tcpKeepAlive",
+                Weight = "weight",
+                Member = "member";
 
             private static readonly Dictionary<string, string> normalizedOptions = new[]
             {
@@ -245,6 +253,8 @@ namespace StackExchange.Redis
                 MaxReplySize,
                 MaxLeasedConnections,
                 TcpKeepAlive,
+                Weight,
+                Member,
             }.ToDictionary(x => x, StringComparer.OrdinalIgnoreCase);
 
             public static string TryNormalize(string value)
@@ -314,6 +324,13 @@ namespace StackExchange.Redis
         private OptionFlags optionFlags;
 
         private string? tieBreaker, sslHost, configChannel, user, sentinelUser, password, sentinelPassword;
+
+        // Per-member group metadata, parsed from a multi-group connection string ("weight="/"member="). These are
+        // only meaningful for a member of a multi-group (Active-Active) connection; on a single connection they are
+        // parsed-but-inert. See <see cref="SplitGroups"/> and <c>ConnectionMultiplexer.ConnectGroupAsync(string, ...)</c>.
+        internal double? MemberWeight { get; private set; }
+
+        internal string? MemberName { get; private set; }
 
         private TimeSpan heartbeatInterval;
 
@@ -1290,6 +1307,98 @@ namespace StackExchange.Redis
             new ConfigurationOptions().DoParse(configuration, ignoreUnknown);
 
         /// <summary>
+        /// The token that delimits separate groups (members) within a multi-group (Active-Active) connection string.
+        /// It is only recognised as a delimiter when it appears as a whole comma-separated token (i.e. <c>,|,</c>);
+        /// a <c>|</c> appearing inside a value (for example <c>sslProtocols=Tls12|Tls13</c> or within a password) is
+        /// never treated as a delimiter, so this does not change the existing (already awkward) value-escaping rules.
+        /// </summary>
+        internal const char GroupDelimiter = '|';
+
+        /// <summary>
+        /// Split a (possibly) multi-group connection string into one <see cref="ConfigurationOptions"/> per group,
+        /// delimited by a bare <see cref="GroupDelimiter"/> token. Returns <see langword="null"/> when the string
+        /// contains no group delimiter (i.e. it is an ordinary single-group configuration and should be parsed via
+        /// <see cref="Parse(string)"/>). Empty segments (e.g. a leading <c>|</c>, which acts as an explicit
+        /// "this is multi-group" marker) are ignored.
+        /// </summary>
+        internal static bool IsMultiGroup(string? configuration)
+        {
+            if (string.IsNullOrEmpty(configuration)) return false;
+            foreach (var token in configuration!.Split(StringSplits.Comma))
+            {
+                if (IsDelimiter(token)) return true;
+            }
+            return false;
+
+            static bool IsDelimiter(string token)
+            {
+                token = token.Trim();
+                return token.Length == 1 && token[0] == GroupDelimiter;
+            }
+        }
+
+        internal static List<ConfigurationOptions>? SplitGroups(string configuration)
+        {
+            if (configuration is null) throw new ArgumentNullException(nameof(configuration));
+
+            var tokens = configuration.Split(StringSplits.Comma);
+            if (!IsMultiGroup(configuration)) return null;
+
+            // encode=% leading the whole string applies to every group, not only the first; a group can also start
+            // with its own. An encoded '|' is %7C, never a bare delimiter token, so splitting first is safe.
+            string? encoding = null;
+            int start = 0;
+            while (start < tokens.Length && string.IsNullOrWhiteSpace(tokens[start])) start++;
+            if (start < tokens.Length && IsEncodingDirective(tokens[start]))
+            {
+                encoding = tokens[start];
+                start++;
+            }
+
+            var groups = new List<ConfigurationOptions>();
+            var current = new List<string>();
+            for (int i = start; i < tokens.Length; i++)
+            {
+                var token = tokens[i];
+                if (IsDelimiter(token))
+                {
+                    Flush(groups, current, encoding);
+                }
+                else
+                {
+                    current.Add(token);
+                }
+            }
+            Flush(groups, current, encoding);
+            return groups;
+
+            static bool IsEncodingDirective(string token)
+            {
+                int eq = token.IndexOf('=');
+                return eq > 0 && string.Equals(token.Substring(0, eq).Trim(), ConnectionStringEncoding.Directive, StringComparison.OrdinalIgnoreCase);
+            }
+
+            static bool IsDelimiter(string token)
+            {
+                token = token.Trim();
+                return token.Length == 1 && token[0] == GroupDelimiter;
+            }
+
+            static void Flush(List<ConfigurationOptions> groups, List<string> current, string? encoding)
+            {
+                if (current.Count != 0)
+                {
+                    var segment = string.Join(",", current);
+                    current.Clear();
+                    if (!string.IsNullOrWhiteSpace(segment))
+                    {
+                        groups.Add(Parse(encoding is null ? segment : encoding + "," + segment));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// Create a copy of the configuration.
         /// </summary>
         public ConfigurationOptions Clone() => new ConfigurationOptions
@@ -1354,6 +1463,8 @@ namespace StackExchange.Redis
             RequestBufferPool = RequestBufferPool,
             ResponseBufferPool = ResponseBufferPool,
             ConnectMode = ConnectMode,
+            MemberWeight = MemberWeight,
+            MemberName = MemberName,
         };
 
         /// <summary>
@@ -1415,7 +1526,7 @@ namespace StackExchange.Redis
             {
                 encode |= ConnectionStringEncoding.NeedsEncoding(Format.ToString(endpoint), isEndPoint: true);
             }
-            foreach (var text in new[] { ClientName, ServiceName, user, sentinelUser, shownPassword, shownSentinelPassword, tieBreaker, sslHost, configChannel, (string?)ChannelPrefix, (string?)KeyPrefix, tunnelText })
+            foreach (var text in new[] { ClientName, ServiceName, user, sentinelUser, shownPassword, shownSentinelPassword, tieBreaker, sslHost, configChannel, (string?)ChannelPrefix, (string?)KeyPrefix, tunnelText, MemberName })
             {
                 encode |= ConnectionStringEncoding.NeedsEncoding(text);
             }
@@ -1471,6 +1582,8 @@ namespace StackExchange.Redis
             if (HasValue(OptionFlags.MaintenanceRelaxedWindowMaxHasValue)) Append(sb, OptionKeys.MaintenanceRelaxedWindowMax, FormatMaintenanceSeconds(_maintenanceRelaxedWindowMax));
             if (HasValue(OptionFlags.MaintenancePostEventRelaxedDurationHasValue)) Append(sb, OptionKeys.MaintenancePostEventRelaxedDuration, FormatMaintenanceSeconds(_maintenancePostEventRelaxedDuration));
             Append(sb, OptionKeys.TcpKeepAlive, OptionFlags.TcpKeepAliveHasValue, OptionFlags.TcpKeepAliveValue);
+            if (MemberWeight is double weight) Append(sb, OptionKeys.Weight, Format.ToString(weight));
+            AppendText(sb, OptionKeys.Member, MemberName, encode);
             AppendText(sb, OptionKeys.Tunnel, tunnelText, encode);
             commandMap?.AppendDeltas(sb, encode);
             return sb.ToString();
@@ -1574,6 +1687,8 @@ namespace StackExchange.Redis
             defaultOptions = null;
             optionFlags = OptionFlags.None;
             ClientName = ServiceName = user = password = tieBreaker = sslHost = configChannel = null;
+            MemberWeight = null;
+            MemberName = null;
             keepAlive = syncTimeout = asyncTimeout = connectTimeout = responseTimeout = connectRetry = configCheckSeconds = defaultDatabase = 0;
             maxReplySize = 0;
             maxLeasedConnections = 0;
@@ -1641,6 +1756,16 @@ namespace StackExchange.Redis
                 var option = paddedOption.Trim();
 
                 if (string.IsNullOrWhiteSpace(option)) continue;
+
+                // a bare group-delimiter token means this is a multi-group (Active-Active) configuration; a single
+                // ConfigurationOptions cannot represent that, so refuse rather than silently merging every group's
+                // endpoints into one pool. Callers should use ConnectionMultiplexer.ConnectGroupAsync(string, ...).
+                if (option.Length == 1 && option[0] == GroupDelimiter)
+                {
+                    throw new ArgumentException(
+                        $"The configuration contains a group delimiter ('{GroupDelimiter}'), which denotes a multi-group (Active-Active) configuration; use ConnectionMultiplexer.ConnectGroupAsync(string, ...) to connect it.",
+                        nameof(configuration));
+                }
 
                 // check for special tokens
                 int idx = option.IndexOf('=');
@@ -1776,6 +1901,12 @@ namespace StackExchange.Redis
                             break;
                         case OptionKeys.TcpKeepAlive:
                             TcpKeepAlive = OptionKeys.ParseBoolean(key, value);
+                            break;
+                        case OptionKeys.Weight:
+                            MemberWeight = OptionKeys.ParseDouble(key, value);
+                            break;
+                        case OptionKeys.Member:
+                            MemberName = value;
                             break;
                         case OptionKeys.Tunnel:
                             if (value.IsNullOrWhiteSpace())
