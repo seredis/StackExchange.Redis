@@ -84,7 +84,12 @@ namespace StackExchange.Redis
         /// </summary>
         DemandReplica = 12, // note: we're using a 2-bit set here, which [Flags] formatting hates; position is doing the best we can for reasonable outcomes here
 
-        // 16: reserved for additional "demand/prefer" options
+        /// <summary>
+        /// This operation can be performed on any available server, primary or replica, so that the load is spread over all of them;
+        /// one server is picked per operation. Suitable for read operations only; operations that must run on a primary
+        /// still go to the primary. If combined with DemandMaster, PreferReplica or DemandReplica, that option takes precedence.
+        /// </summary>
+        PreferAnyServer = 16,
 
         // 32: used for "asking" flag; never user-specified, so not visible on the public API
 

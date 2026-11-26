@@ -77,7 +77,8 @@ namespace StackExchange.Redis
         private const CommandFlags MaskPrimaryServerPreference = CommandFlags.DemandMaster
                                                                  | CommandFlags.DemandReplica
                                                                  | CommandFlags.PreferMaster
-                                                                 | CommandFlags.PreferReplica;
+                                                                 | CommandFlags.PreferReplica
+                                                                 | CommandFlags.PreferAnyServer;
 
         // the 5-bit retry-category severity region (bits 13-17); numerically equal to CommandRetryNever.
         // deliberately excludes CommandServerSpecific (bit 18), which is an orthogonal flag, not part of
@@ -89,6 +90,7 @@ namespace StackExchange.Redis
                                                          | CommandFlags.DemandReplica
                                                          | CommandFlags.PreferMaster
                                                          | CommandFlags.PreferReplica
+                                                         | CommandFlags.PreferAnyServer
                                                          | (CommandFlags)1 // CommandFlags.HighPriority; obsolete-as-error, but still tolerated from callers
                                                          | CommandFlags.FireAndForget
                                                          | CommandFlags.NoRedirect
@@ -160,6 +162,7 @@ namespace StackExchange.Redis
                     break;
                 case CommandFlags.PreferMaster:
                 case CommandFlags.PreferReplica:
+                case CommandFlags.PreferAnyServer:
                 default: // we will run this on the primary, then
                     Flags = SetPrimaryReplicaFlags(Flags, CommandFlags.DemandMaster);
                     break;
@@ -681,8 +684,11 @@ namespace StackExchange.Redis
 
         internal static CommandFlags GetPrimaryReplicaFlags(CommandFlags flags)
         {
-            // for the purposes of the switch, we only care about two bits
-            return flags & MaskPrimaryServerPreference;
+            // for the purposes of the switch, we only care about these bits
+            flags &= MaskPrimaryServerPreference;
+
+            // "any server" only applies on its own; any more specific primary/replica option wins
+            return flags == CommandFlags.PreferAnyServer ? flags : flags & ~CommandFlags.PreferAnyServer;
         }
 
         internal static CommandFlags GetRetryCategory(CommandFlags flags)
@@ -746,10 +752,8 @@ namespace StackExchange.Redis
 
         internal static CommandFlags SetPrimaryReplicaFlags(CommandFlags everything, CommandFlags primaryReplica)
         {
-            // take away the two flags we don't want, and add back the ones we care about
-            return (everything & ~(CommandFlags.DemandMaster | CommandFlags.DemandReplica | CommandFlags.PreferMaster |
-                                   CommandFlags.PreferReplica))
-                   | primaryReplica;
+            // take away the flags we don't want, and add back the ones we care about
+            return (everything & ~MaskPrimaryServerPreference) | primaryReplica;
         }
 
         internal void Cancel() => resultBox?.Cancel();
