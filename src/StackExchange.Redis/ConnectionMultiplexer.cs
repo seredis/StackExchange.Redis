@@ -1588,6 +1588,7 @@ namespace StackExchange.Redis
                         {
                             case CommandFlags.DemandReplica:
                             case CommandFlags.PreferReplica:
+                            case CommandFlags.PreferAnyServer:
                                 return server;
                             case CommandFlags.PreferMaster:
                                 fallback = server;
@@ -1600,6 +1601,7 @@ namespace StackExchange.Redis
                         {
                             case CommandFlags.DemandMaster:
                             case CommandFlags.PreferMaster:
+                            case CommandFlags.PreferAnyServer:
                                 return server;
                             case CommandFlags.PreferReplica:
                                 fallback = server;

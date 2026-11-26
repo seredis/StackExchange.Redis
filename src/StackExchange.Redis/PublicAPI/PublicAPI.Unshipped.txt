@@ -70,3 +70,4 @@ StackExchange.Redis.ReauthenticateOptions.AllowReconnect = 1 -> StackExchange.Re
 [SER011]StackExchange.Redis.CommandTrace.CpuTime.get -> System.TimeSpan?
 StackExchange.Redis.ConnectionMultiplexer.HashSlot(StackExchange.Redis.RedisChannel channel) -> int
 StackExchange.Redis.IConnectionMultiplexer.HashSlot(StackExchange.Redis.RedisChannel channel) -> int
+StackExchange.Redis.CommandFlags.PreferAnyServer = 16 -> StackExchange.Redis.CommandFlags
