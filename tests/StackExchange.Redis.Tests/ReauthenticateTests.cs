@@ -55,7 +55,8 @@ public class ReauthenticateTests(ITestOutputHelper log)
         RedisProtocol protocol,
         bool sharedSubscriptionConnection = false,
         bool withPassword = true,
-        CapturingLogger? logs = null)
+        CapturingLogger? logs = null,
+        Action<ConfigurationOptions>? configure = null)
     {
         var server = new AuthCountingServer(log);
         if (withPassword) server.Password = Password;
@@ -64,6 +65,7 @@ public class ReauthenticateTests(ITestOutputHelper log)
         config.SharedSubscriptionConnection = sharedSubscriptionConnection;
         if (withPassword) config.Password = Password;
         if (logs is not null) config.LoggerFactory = logs;
+        configure?.Invoke(config);
         var conn = await ConnectionMultiplexer.ConnectAsync(config);
         return (server, conn);
     }
@@ -401,6 +403,110 @@ public class ReauthenticateTests(ITestOutputHelper log)
         var custom = NSubstitute.Substitute.For<IConnectionMultiplexer>();
         var ex = await Assert.ThrowsAsync<NotSupportedException>(() => custom.ReauthenticateAsync());
         Assert.Contains("not supported", ex.Message);
+    }
+
+    [Fact]
+    public async Task AFailingConnectionDoesNotStopOrHideTheOthers()
+    {
+        // best effort: the interactive connection is refreshed even though the subscription connection
+        // refuses, and the refusal is logged rather than thrown
+        var logs = new CapturingLogger();
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3, logs: logs);
+        using (server)
+        await using (conn)
+        {
+            var (channel, received) = await SubscribeAndVerifyAsync(conn);
+            server.RejectSubscriberAuth = true;
+
+            var count = await conn.ReauthenticateAsync();
+
+            Assert.Equal(1, count); // the interactive connection only
+            var logged = Assert.Single(logs.Matching("could not re-authenticate"));
+            Assert.Contains("/Subscription", logged);
+            await AssertDeliversAsync(conn, channel, received);
+        }
+    }
+
+    [Fact]
+    public async Task AFailingMemberDoesNotStopTheRestOfTheGroup()
+    {
+        // the first member has no credentials configured, so it throws; the second must still be refreshed
+        using var alpha = new AuthCountingServer(log, new DnsEndPoint("reauth-alpha.example.com", 6379));
+        using var beta = new AuthCountingServer(log, new DnsEndPoint("reauth-beta.example.com", 6379)) { Password = Password };
+        var alphaConfig = alpha.GetClientConfig();
+        alphaConfig.Protocol = RedisProtocol.Resp3;
+        var betaConfig = beta.GetClientConfig();
+        betaConfig.Protocol = RedisProtocol.Resp3;
+        betaConfig.Password = Password;
+        ConnectionGroupMember[] members =
+        [
+            new(alphaConfig, "alpha") { Weight = 9 },
+            new(betaConfig, "beta") { Weight = 1 },
+        ];
+        await using var group = await ConnectionMultiplexer.ConnectGroupAsync(members);
+        Assert.True(
+            await Poll.UntilAsync(() => Array.TrueForAll(members, m => m.Multiplexer.IsConnected), timeoutMilliseconds: 10_000),
+            "both members should connect");
+
+        int betaBefore = beta.AuthCommands;
+        var count = await group.ReauthenticateAsync();
+
+        Assert.Equal(1, count);
+        Assert.Equal(1, beta.AuthCommands - betaBefore);
+    }
+
+    [Fact]
+    public async Task FailFastStillRefreshesTheSubscriptionConnectionWhileTheInteractiveOneIsDown()
+    {
+        // with FailFast, a message for an explicitly chosen server used to be refused whenever the *interactive*
+        // connection was down - even one bound for a subscription connection that was up
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3, configure: c => c.BacklogPolicy = BacklogPolicy.FailFast);
+        using (server)
+        await using (conn)
+        {
+            // FailFast also refuses the first SUBSCRIBE while the on-demand subscription connection is still
+            // connecting (a separate, pre-existing behaviour), so retry until it is up
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    await SubscribeAndVerifyAsync(conn);
+                    break;
+                }
+                catch (RedisConnectionException) when (watch.Elapsed < TimeSpan.FromSeconds(10))
+                {
+                    await Task.Delay(50);
+                }
+            }
+            var endpoint = conn.GetServerSnapshot()[0];
+
+            conn.AllowConnect = false; // keep the interactive connection down once it drops
+            endpoint.SimulateConnectionFailure(SimulatedFailureType.AllInteractive);
+            Assert.True(
+                await Poll.UntilAsync(() => !endpoint.IsConnected && endpoint.IsSubscriberConnected),
+                "expected the interactive connection down and the subscription connection up");
+
+            var before = server.SubscriberAuthCommands;
+            var count = await conn.ReauthenticateAsync();
+
+            Assert.Equal(1, count); // the subscription connection; the interactive one is not established
+            Assert.Equal(1, server.SubscriberAuthCommands - before);
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task WhitespacePasswordCountsAsNoCredentials(string password)
+    {
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3, withPassword: false);
+        using (server)
+        await using (conn)
+        {
+            conn.RawConfig.Password = password;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => conn.ReauthenticateAsync());
+        }
     }
 
     [Fact]

@@ -85,9 +85,13 @@ await muxer.ReauthenticateAsync();
 library creates (including multi-group connections), and throws `NotSupportedException` for a custom
 implementation or decorator of that interface.
 
-The result is the number of connections covered. If any connection rejects the new credentials, or cannot be
-reached, the returned task faults; the other connections may still have been re-authenticated, so it is safe to
-simply call it again (for example, on the next refresh).
+This is best effort: every established connection is attempted, and one that fails (rejects the credentials, or
+drops mid-flight) does not stop or hide the others. The result is the number of connections refreshed; each
+failure is logged as a warning (event id 142) via `ConfigurationOptions.LoggerFactory`, and that connection
+authenticates with the configured credentials when it next reconnects. The returned task only faults if
+connections were attempted and none succeeded (for example, because the server rejects the credentials
+everywhere). Connections that are not currently established are skipped; they pick up the new credentials when
+they connect.
 
 ### RESP2 subscription connections
 
@@ -121,8 +125,9 @@ That is expected and does not indicate a fault; if you alert on `ConnectionFaile
 For a multi-group connection (`ConnectGroupAsync`), `ReauthenticateAsync` refreshes every member, not just the
 active one, so that a standby does not fail over unauthenticated. Each member reads its credentials from its own
 `ConfigurationOptions` (the one passed in its `ConnectionGroupMember`), so update the credentials on *each*
-member's options before calling it. Members are refreshed in turn; if one fails, the call faults and the members
-after it are not refreshed on that call.
+member's options before calling it. As for a single multiplexer, this is best effort: a member that fails (for
+example, one with no credentials configured) is logged and skipped, and the call only faults if no member could
+be refreshed at all.
 
 ### Existing ad-hoc `AUTH` callers
 

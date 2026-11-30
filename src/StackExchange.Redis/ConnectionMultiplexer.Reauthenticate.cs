@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 
 namespace StackExchange.Redis;
@@ -28,28 +29,37 @@ public partial class ConnectionMultiplexer
     /// connections, and RESP2 subscription connections with no active subscriptions, are re-authenticated in
     /// place.
     /// </para>
+    /// <para>
+    /// This is best effort: every connection that can be reached is attempted, and one that fails does not stop
+    /// the others. Each failure is logged as a warning via <see cref="ConfigurationOptions.LoggerFactory"/>, and the
+    /// failed connection authenticates with the configured credentials when it next reconnects. The returned task
+    /// only faults if connections were attempted and none succeeded.
+    /// </para>
     /// </remarks>
     /// <param name="options">Controls how connections that cannot be re-authenticated in place are treated;
     /// see <see cref="ReauthenticateOptions.AllowReconnect"/>.</param>
     /// <param name="flags">The command flags to use; with <see cref="CommandFlags.FireAndForget"/> the
     /// acknowledgements are not awaited, so authentication failures are not reported.</param>
-    /// <returns>The number of connections covered: an <c>AUTH</c> issued, or (with
-    /// <see cref="ReauthenticateOptions.AllowReconnect"/>) a recycle initiated - the recycle completes
-    /// asynchronously, after this method returns.</returns>
+    /// <returns>The number of connections refreshed: an <c>AUTH</c> accepted (or, with
+    /// <see cref="CommandFlags.FireAndForget"/>, issued), or (with <see cref="ReauthenticateOptions.AllowReconnect"/>)
+    /// a recycle initiated - the recycle completes asynchronously, after this method returns. Connections that are
+    /// not currently established are not counted.</returns>
+    /// <exception cref="InvalidOperationException">No credentials are configured.</exception>
     public async Task<int> ReauthenticateAsync(ReauthenticateOptions options = ReauthenticateOptions.None, CommandFlags flags = CommandFlags.None)
     {
         var config = RawConfig;
         var user = config.User;
         // "" (not null) mirrors the connection handshake, which uses it for 'nopass' logins
         var password = config.Password ?? "";
-        if (string.IsNullOrWhiteSpace(user) && string.IsNullOrEmpty(password))
+        // whitespace-only counts as absent, exactly as in the connection handshake
+        if (string.IsNullOrWhiteSpace(user) && string.IsNullOrWhiteSpace(password))
         {
             throw new InvalidOperationException("Cannot reauthenticate: no credentials are configured.");
         }
         CommandMap.AssertAvailable(RedisCommand.AUTH);
 
         int recycled = 0;
-        List<Task<bool>>? pending = null;
+        List<(Task<bool> Task, ServerEndPoint Server, ConnectionType Type)>? pending = null;
         foreach (var server in _serverSnapshot)
         {
             // note the two legs deliberately don't gate on each other: an established subscription
@@ -57,7 +67,7 @@ public partial class ConnectionMultiplexer
             if (server.IsConnected)
             {
                 var interactiveAuth = CreateAuthMessage(user, password, flags, forSubscriptionBridge: false);
-                (pending ??= new()).Add(ExecuteAsyncImpl(interactiveAuth, ResultProcessor.DemandOK, state: null, server, defaultValue: false));
+                (pending ??= new()).Add((SendAuthAsync(interactiveAuth, server), server, ConnectionType.Interactive));
             }
 
             if (!server.SharesSubscriptionConnection()
@@ -68,7 +78,7 @@ public partial class ConnectionMultiplexer
                 if (subscription.Physical?.Protocol is >= RedisProtocol.Resp3 || subscription.SubscriptionCount == 0)
                 {
                     var subscriptionAuth = CreateAuthMessage(user, password, flags, forSubscriptionBridge: true);
-                    (pending ??= new()).Add(ExecuteAsyncImpl(subscriptionAuth, ResultProcessor.DemandOK, state: null, server, defaultValue: false));
+                    (pending ??= new()).Add((SendAuthAsync(subscriptionAuth, server), server, ConnectionType.Subscription));
                 }
                 else if ((options & ReauthenticateOptions.AllowReconnect) != 0)
                 {
@@ -81,12 +91,35 @@ public partial class ConnectionMultiplexer
             }
         }
 
-        if (pending is not null)
+        if (pending is null) return recycled;
+
+        // best effort: a connection that fails (or drops mid-flight) must not stop, or hide, the ones that worked;
+        // each failure is logged, and only if nothing at all succeeded does the caller get an exception
+        int succeeded = recycled;
+        Exception? firstFailure = null;
+        foreach (var (task, server, type) in pending)
         {
-            await Task.WhenAll(pending).ForAwait();
+            try
+            {
+                await task.ForAwait();
+                succeeded++;
+            }
+            catch (Exception ex)
+            {
+                firstFailure ??= ex;
+                Logger?.LogWarningReauthenticateFailed(ex, $"{Format.ToString(server.EndPoint)}/{type}");
+            }
         }
-        return (pending?.Count ?? 0) + recycled;
+        if (succeeded == 0 && firstFailure is not null)
+        {
+            ExceptionDispatchInfo.Capture(firstFailure).Throw();
+        }
+        return succeeded;
     }
+
+    // async, so that anything ExecuteAsyncImpl throws synchronously is observed as that connection's failure
+    private async Task<bool> SendAuthAsync(Message message, ServerEndPoint server)
+        => await ExecuteAsyncImpl(message, ResultProcessor.DemandOK, state: null, server, defaultValue: false).ForAwait();
 
     private static Message CreateAuthMessage(string? user, string password, CommandFlags flags, bool forSubscriptionBridge)
     {
