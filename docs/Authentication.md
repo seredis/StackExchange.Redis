@@ -81,6 +81,10 @@ options.Password = await GetFreshTokenAsync();
 await muxer.ReauthenticateAsync();
 ```
 
+`ReauthenticateAsync` is an extension method on `IConnectionMultiplexer`; it works with the multiplexers this
+library creates (including multi-group connections), and throws `NotSupportedException` for a custom
+implementation or decorator of that interface.
+
 The result is the number of connections covered. If any connection rejects the new credentials, or cannot be
 reached, the returned task faults; the other connections may still have been re-authenticated, so it is safe to
 simply call it again (for example, on the next refresh).

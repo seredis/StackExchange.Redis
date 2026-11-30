@@ -378,6 +378,32 @@ public class ReauthenticateTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task ThroughTheInterfaceItReachesTheLibraryMultiplexer()
+    {
+        // an extension method rather than an interface member, so it must dispatch to the real implementation
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3);
+        using (server)
+        await using (conn)
+        {
+            IConnectionMultiplexer viaInterface = conn;
+            var before = server.AuthCommands;
+            var count = await viaInterface.ReauthenticateAsync();
+
+            Assert.Equal(1, count); // interactive only: nothing has subscribed, so no subscription connection
+            Assert.Equal(1, server.AuthCommands - before);
+        }
+    }
+
+    [Fact]
+    public async Task ACustomImplementationIsNotSupported()
+    {
+        // third-party IConnectionMultiplexer implementations keep compiling and loading; they just can't do this
+        var custom = NSubstitute.Substitute.For<IConnectionMultiplexer>();
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() => custom.ReauthenticateAsync());
+        Assert.Contains("not supported", ex.Message);
+    }
+
+    [Fact]
     public async Task NoCredentialsThrows()
     {
         var (server, conn) = await ConnectAsync(RedisProtocol.Resp3, withPassword: false);

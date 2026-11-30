@@ -3,7 +3,7 @@ using System;
 namespace StackExchange.Redis;
 
 /// <summary>
-/// Controls how <see cref="IConnectionMultiplexer.ReauthenticateAsync"/> treats connections that cannot be
+/// Controls how <see cref="ExtensionMethods.ReauthenticateAsync(IConnectionMultiplexer, ReauthenticateOptions, CommandFlags)"/> treats connections that cannot be
 /// re-authenticated in place.
 /// </summary>
 [Flags]

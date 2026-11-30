@@ -87,7 +87,7 @@ namespace StackExchange.Redis
 
         /// <summary>
         /// The connection was replaced deliberately by
-        /// <see cref="IConnectionMultiplexer.ReauthenticateAsync(ReauthenticateOptions, CommandFlags)"/> with
+        /// <see cref="ExtensionMethods.ReauthenticateAsync(IConnectionMultiplexer, ReauthenticateOptions, CommandFlags)"/> with
         /// <see cref="ReauthenticateOptions.AllowReconnect"/>, because it could not re-authenticate in place.
         /// </summary>
         /// <remarks>
