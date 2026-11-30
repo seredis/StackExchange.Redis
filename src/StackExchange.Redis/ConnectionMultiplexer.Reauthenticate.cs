@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
@@ -59,7 +59,7 @@ public partial class ConnectionMultiplexer
         CommandMap.AssertAvailable(RedisCommand.AUTH);
 
         int recycled = 0;
-        List<(Task<bool> Task, ServerEndPoint Server, ConnectionType Type)>? pending = null;
+        List<PendingAuth>? pending = null;
         foreach (var server in _serverSnapshot)
         {
             // note the two legs deliberately don't gate on each other: an established subscription
@@ -67,7 +67,7 @@ public partial class ConnectionMultiplexer
             if (server.IsConnected)
             {
                 var interactiveAuth = CreateAuthMessage(user, password, flags, forSubscriptionBridge: false);
-                (pending ??= new()).Add((SendAuthAsync(interactiveAuth, server), server, ConnectionType.Interactive));
+                (pending ??= new()).Add(new(SendAuthAsync(interactiveAuth, server), server, ConnectionType.Interactive));
             }
 
             if (!server.SharesSubscriptionConnection()
@@ -78,7 +78,7 @@ public partial class ConnectionMultiplexer
                 if (subscription.Physical?.Protocol is >= RedisProtocol.Resp3 || subscription.SubscriptionCount == 0)
                 {
                     var subscriptionAuth = CreateAuthMessage(user, password, flags, forSubscriptionBridge: true);
-                    (pending ??= new()).Add((SendAuthAsync(subscriptionAuth, server), server, ConnectionType.Subscription));
+                    (pending ??= new()).Add(new(SendAuthAsync(subscriptionAuth, server), server, ConnectionType.Subscription));
                 }
                 else if ((options & ReauthenticateOptions.AllowReconnect) != 0)
                 {
@@ -97,17 +97,17 @@ public partial class ConnectionMultiplexer
         // each failure is logged, and only if nothing at all succeeded does the caller get an exception
         int succeeded = recycled;
         Exception? firstFailure = null;
-        foreach (var (task, server, type) in pending)
+        foreach (var auth in pending)
         {
             try
             {
-                await task.ForAwait();
+                await auth.Task.ForAwait();
                 succeeded++;
             }
             catch (Exception ex)
             {
                 firstFailure ??= ex;
-                Logger?.LogWarningReauthenticateFailed(ex, $"{Format.ToString(server.EndPoint)}/{type}");
+                Logger?.LogWarningReauthenticateFailed(ex, $"{Format.ToString(auth.Server.EndPoint)}/{auth.Type}");
             }
         }
         if (succeeded == 0 && firstFailure is not null)
@@ -115,6 +115,14 @@ public partial class ConnectionMultiplexer
             ExceptionDispatchInfo.Capture(firstFailure).Throw();
         }
         return succeeded;
+    }
+
+    // a named type rather than a tuple: the library must not reference System.ValueTuple (see SanityCheckTests)
+    private readonly struct PendingAuth(Task<bool> task, ServerEndPoint server, ConnectionType type)
+    {
+        public Task<bool> Task { get; } = task;
+        public ServerEndPoint Server { get; } = server;
+        public ConnectionType Type { get; } = type;
     }
 
     // async, so that anything ExecuteAsyncImpl throws synchronously is observed as that connection's failure
