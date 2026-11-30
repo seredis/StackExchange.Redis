@@ -168,11 +168,19 @@ public class ReauthenticateTests(ITestOutputHelper log)
         await using (conn)
         {
             var (channel, received) = await SubscribeAndVerifyAsync(conn);
+            var failures = new System.Collections.Concurrent.ConcurrentQueue<ConnectionFailedEventArgs>();
+            conn.ConnectionFailed += (_, e) => failures.Enqueue(e);
 
             var before = server.AuthCommands;
             var count = await conn.ReauthenticateAsync(ReauthenticateOptions.AllowReconnect);
 
             Assert.Equal(2, count); // interactive AUTH + subscription recycle
+
+            // the recycle is reported as what it is, so that monitoring does not blame it on server maintenance
+            Assert.True(await Poll.UntilAsync(() => !failures.IsEmpty), "the recycle should raise ConnectionFailed");
+            var failure = Assert.Single(failures);
+            Assert.Equal(ConnectionFailureType.Reauthentication, failure.FailureType);
+            Assert.Equal(ConnectionType.Subscription, failure.ConnectionType);
             // the recycle completes asynchronously: the replacement connection's handshake carries its own
             // AUTH, so the server eventually sees two - one in-place, one from the fresh handshake
             Assert.True(

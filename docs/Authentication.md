@@ -81,10 +81,23 @@ options.Password = await GetFreshTokenAsync();
 await muxer.ReauthenticateAsync();
 ```
 
-One caveat: a RESP2 connection with active subscriptions is in subscriber mode, which rejects `AUTH`; by
-default such connections are skipped, and instead rely on the server disconnecting them when their
-authentication lapses (the automatic reconnect then picks up the updated credentials). Under RESP3 - the
-default where supported - subscription connections are re-authenticated in place, avoiding that gap.
+The result is the number of connections covered. If any connection rejects the new credentials, or cannot be
+reached, the returned task faults; the other connections may still have been re-authenticated, so it is safe to
+simply call it again (for example, on the next refresh).
+
+### RESP2 subscription connections
+
+A RESP2 connection with active subscriptions is in subscriber mode, which rejects `AUTH`. By default such
+connections are skipped, and instead rely on the server disconnecting them when their authentication lapses (the
+automatic reconnect then picks up the updated credentials). Under RESP3 - the default where supported -
+subscription connections are re-authenticated in place, avoiding that gap.
+
+Note that on RESP2 the library itself subscribes to the configuration channel
+(`ConfigurationOptions.ConfigurationChannel`, `__Booksleeve_MasterChanged` by default) to hear about primary
+changes. So with the default settings, every RESP2 subscription connection is in subscriber mode, even if the
+application never subscribes to anything. RESP2 subscription connections are only re-authenticated in place if
+that channel is disabled (set to `""`), as the Azure Managed Redis, Redis Cloud and Redis Enterprise defaults do,
+and the application has no active subscriptions on that connection.
 
 If the server *enforces* credential expiry on established connections (vanilla Redis password rotation does
 not; token-enforcing services do), waiting for that disconnect means losing publications at a moment of the
@@ -96,6 +109,17 @@ trading a brief, *controlled* interruption for the uncontrolled one:
 await muxer.ReauthenticateAsync(ReauthenticateOptions.AllowReconnect);
 ```
 
+A connection recycled this way raises `ConnectionFailed` with `FailureType == ConnectionFailureType.Reauthentication`.
+That is expected and does not indicate a fault; if you alert on `ConnectionFailed`, filter it out.
+
+### Multi-group connections
+
+For a multi-group connection (`ConnectGroupAsync`), `ReauthenticateAsync` refreshes every member, not just the
+active one, so that a standby does not fail over unauthenticated. Each member reads its credentials from its own
+`ConfigurationOptions` (the one passed in its `ConnectionGroupMember`), so update the credentials on *each*
+member's options before calling it. Members are refreshed in turn; if one fails, the call faults and the members
+after it are not refreshed on that call.
+
 ### Existing ad-hoc `AUTH` callers
 
 Code written before this API typically rotates credentials with an ad-hoc command per server -
@@ -103,9 +127,20 @@ Code written before this API typically rotates credentials with an ad-hoc comman
 recognises an ad-hoc `AUTH` issued against an `IServer` and automatically shadows it onto that server's
 dedicated subscription connection wherever `ReauthenticateAsync` would have re-authenticated it in place
 (RESP3, or RESP2 without active subscriptions), so such callers get the subscription-connection refresh without
-code changes. The shadow is best-effort: the caller's result reflects only their own command, and the RESP2
-subscriber-mode gap above still applies - `ReauthenticateAsync` with `AllowReconnect` remains the complete
-answer.
+code changes.
+
+A few things to be aware of:
+
+- The shadow is best-effort: the caller's result reflects only their own command. If the shadow fails, a warning
+  is logged (event id 141) via `ConfigurationOptions.LoggerFactory`, and the subscription connection will
+  authenticate with the configured credentials when it next reconnects.
+- The RESP2 subscriber-mode gap above still applies; `ReauthenticateAsync` with `AllowReconnect` remains the
+  complete answer.
+- *Every* ad-hoc `AUTH` against an `IServer` is shadowed, including one used to switch to a different user; the
+  subscription connection then also runs as that user until it next reconnects (when it reverts to the
+  configured credentials).
+- The shadow reuses the arguments passed to `Execute`, and may be written after the call returns, so don't
+  modify or reuse that collection afterwards.
 
 ## Client certificates
 

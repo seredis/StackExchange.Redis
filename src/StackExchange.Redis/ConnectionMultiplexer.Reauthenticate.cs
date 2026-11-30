@@ -74,8 +74,9 @@ public partial class ConnectionMultiplexer
                 {
                     // subscriber mode rejects AUTH: recycle instead - the reconnect handshake authenticates
                     // with the current credentials and restores the subscriptions, with new work held in the
-                    // backlog meanwhile; this is the same deliberate-drop the MOVING handoff uses
-                    if (subscription.RecycleConnection("reauthenticate")) recycled++;
+                    // backlog meanwhile; this is the same deliberate drop the MOVING handoff uses, but reported
+                    // as ConnectionFailureType.Reauthentication so that it is not mistaken for maintenance
+                    if (subscription.RecycleConnection("reauthenticate", ConnectionFailureType.Reauthentication)) recycled++;
                 }
             }
         }
