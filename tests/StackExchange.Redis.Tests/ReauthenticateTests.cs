@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
+using StackExchange.Redis.Availability;
 using StackExchange.Redis.Server;
 using Xunit;
 
@@ -17,7 +19,7 @@ public class ReauthenticateTests(ITestOutputHelper log)
 {
     private const string Password = "p@55word";
 
-    private sealed class AuthCountingServer(ITestOutputHelper log) : InProcessTestServer(log)
+    private sealed class AuthCountingServer(ITestOutputHelper log, EndPoint? endpoint = null) : InProcessTestServer(log, endpoint)
     {
         private int _authCommands, _subscriberAuthCommands;
         public int AuthCommands => Volatile.Read(ref _authCommands);
@@ -277,6 +279,93 @@ public class ReauthenticateTests(ITestOutputHelper log)
             await AssertDeliversAsync(conn, channel, received);
             Assert.Equal(1, server.AuthCommands - before);
             Assert.Equal(0, server.SubscriberAuthCommands);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task EveryAdHocServerAuthOverloadMirrors(bool async, bool withDatabase)
+    {
+        // the mirror is wired into each IServer.Execute[Async] overload separately, so cover each of them
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3);
+        using (server)
+        await using (conn)
+        {
+            await SubscribeAndVerifyAsync(conn);
+            var target = conn.GetServer(conn.GetEndPoints()[0]);
+            object[] args = [Password];
+
+            var before = server.AuthCommands;
+            var result = (async, withDatabase) switch
+            {
+                (false, false) => target.Execute("AUTH", args),
+                (false, true) => target.Execute(null, "AUTH", args),
+                (true, false) => await target.ExecuteAsync("AUTH", args),
+                (true, true) => await target.ExecuteAsync(null, "AUTH", args),
+            };
+            Assert.Equal("OK", result.ToString());
+
+            Assert.True(
+                await Poll.UntilAsync(() => server.AuthCommands - before >= 2),
+                "the ad-hoc AUTH should be mirrored to the subscription connection");
+            Assert.Equal(2, server.AuthCommands - before);
+            Assert.Equal(1, server.SubscriberAuthCommands);
+        }
+    }
+
+    [Fact]
+    public async Task FireAndForgetStillReachesEveryConnection()
+    {
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3);
+        using (server)
+        await using (conn)
+        {
+            await SubscribeAndVerifyAsync(conn);
+
+            var before = server.AuthCommands;
+            var count = await conn.ReauthenticateAsync(flags: CommandFlags.FireAndForget);
+
+            Assert.Equal(2, count); // counted when issued, not when acknowledged
+            Assert.True(
+                await Poll.UntilAsync(() => server.AuthCommands - before >= 2),
+                "both fire-and-forget AUTHs should still arrive");
+            Assert.Equal(2, server.AuthCommands - before);
+            Assert.Equal(1, server.SubscriberAuthCommands);
+        }
+    }
+
+    [Fact]
+    public async Task MultiGroupReauthenticatesEveryMemberNotJustTheActiveOne()
+    {
+        using var alpha = new AuthCountingServer(log, new DnsEndPoint("reauth-alpha.example.com", 6379)) { Password = Password };
+        using var beta = new AuthCountingServer(log, new DnsEndPoint("reauth-beta.example.com", 6379)) { Password = Password };
+        ConnectionGroupMember[] members =
+        [
+            new(Configure(alpha), "alpha") { Weight = 9 },
+            new(Configure(beta), "beta") { Weight = 1 },
+        ];
+        await using var group = await ConnectionMultiplexer.ConnectGroupAsync(members);
+        Assert.True(
+            await Poll.UntilAsync(() => Array.TrueForAll(members, m => m.Multiplexer.IsConnected), timeoutMilliseconds: 10_000),
+            "both members should connect");
+
+        int alphaBefore = alpha.AuthCommands, betaBefore = beta.AuthCommands;
+        var count = await group.ReauthenticateAsync();
+
+        // one interactive connection each; no subscription connection exists, since nothing subscribed
+        Assert.Equal(2, count);
+        Assert.Equal(1, alpha.AuthCommands - alphaBefore);
+        Assert.Equal(1, beta.AuthCommands - betaBefore); // the standby too, or it would fail over unauthenticated
+
+        static ConfigurationOptions Configure(AuthCountingServer server)
+        {
+            var config = server.GetClientConfig();
+            config.Protocol = RedisProtocol.Resp3;
+            config.Password = Password;
+            return config;
         }
     }
 
