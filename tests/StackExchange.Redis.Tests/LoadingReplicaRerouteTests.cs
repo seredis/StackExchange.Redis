@@ -129,6 +129,29 @@ public class LoadingReplicaRerouteTests(ITestOutputHelper log)
         Assert.Equal(RedisErrorKind.Loading, ex.Kind);
     }
 
+    [Fact]
+    public async Task ServerTargetedCommandOnLoadingReplicaIsNotAnsweredElsewhere()
+    {
+        using var server = new PrimaryAndReplicasServer(log);
+        await using var conn = await server.ConnectAsync();
+        var key = Me();
+        await conn.GetDatabase().StringSetAsync(key, "from-primary");
+
+        server.SetReplicasLoading(true);
+        var replica = conn.GetServer(server.ReplicaA);
+        Assert.True(replica.IsReplica);
+
+        // IServer names the node; answering from the primary (or the other replica) would report that
+        // node's state as this one's, so the LOADING error must surface instead
+        var primaryGets = server.PrimaryGets;
+        var ex = await Assert.ThrowsAsync<RedisServerException>(() => replica.ExecuteAsync("GET", key));
+        Assert.Equal(RedisErrorKind.Loading, ex.Kind);
+        Assert.Equal(primaryGets, server.PrimaryGets);
+
+        ex = await Assert.ThrowsAsync<RedisServerException>(() => replica.DatabaseSizeAsync());
+        Assert.Equal(RedisErrorKind.Loading, ex.Kind);
+    }
+
     private static int CountReplicas(ConnectionMultiplexer conn)
     {
         var count = 0;

@@ -465,6 +465,12 @@ namespace StackExchange.Redis
             // stay on the server that answered; the transaction commands themselves must not be split across nodes
             if (message.IsInternalCall || message is IMultiMessage) return false;
             if ((message.Flags & CommandFlags.NoRedirect) != 0) return false;
+
+            // server-specific commands are tied to the endpoint that was asked: IServer (see RedisServer.FixFlags),
+            // a resumed SCAN cursor, CLIENT LIST, SLOWLOG etc. Re-issuing elsewhere would silently report another
+            // node's state as this one's, so the LOADING error must surface instead
+            if ((message.Flags & Message.CommandServerSpecific) != 0) return false;
+
             switch (message.Command)
             {
                 case RedisCommand.MULTI:
