@@ -1180,7 +1180,20 @@ namespace StackExchange.Redis
                 && server.GetBridge(ConnectionType.Subscription, create: false) is { IsConnected: true } subscription
                 && (subscription.Physical?.Protocol is >= RedisProtocol.Resp3 || subscription.SubscriptionCount == 0))
             {
-                var shadow = new RedisDatabase.ExecuteMessage(multiplexer.CommandMap, -1, flags, command, args);
+                // copy the arguments rather than sharing the caller's collection: the shadow can be written after
+                // Execute returns, when the caller is free to clear or reuse it - and ExecuteMessage writes the
+                // RESP header from Count before enumerating, so a late change would desync the connection
+                object[] snapshot;
+                if (args is null || args.Count == 0)
+                {
+                    snapshot = Array.Empty<object>();
+                }
+                else
+                {
+                    snapshot = new object[args.Count];
+                    args.CopyTo(snapshot, 0);
+                }
+                var shadow = new RedisDatabase.ExecuteMessage(multiplexer.CommandMap, -1, flags, command, snapshot);
                 shadow.SetInternalCall();
                 shadow.SetForSubscriptionBridge();
                 var pending = multiplexer.ExecuteAsyncImpl(shadow, ResultProcessor.DemandOK, state: null, server, defaultValue: false);

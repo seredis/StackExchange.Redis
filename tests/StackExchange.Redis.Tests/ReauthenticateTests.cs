@@ -326,6 +326,62 @@ public class ReauthenticateTests(ITestOutputHelper log)
         }
     }
 
+    /// <summary>
+    /// Allows a single enumeration. <see cref="ICollection{T}.CopyTo"/> - how the mirror takes its copy - does
+    /// not count, so this only throws if the arguments are enumerated twice: once for the caller's own
+    /// command, and again for a shadow that shares the caller's collection instead of copying it.
+    /// </summary>
+    private sealed class EnumerateOnce(params object[] items) : System.Collections.Generic.ICollection<object>
+    {
+        private int _enumerations;
+        public int Count => items.Length;
+        public bool IsReadOnly => true;
+        public void CopyTo(object[] array, int arrayIndex) => items.CopyTo(array, arrayIndex);
+        public System.Collections.Generic.IEnumerator<object> GetEnumerator()
+        {
+            if (Interlocked.Increment(ref _enumerations) > 1)
+            {
+                throw new InvalidOperationException("the caller's arguments were enumerated more than once");
+            }
+            return ((System.Collections.Generic.IEnumerable<object>)items).GetEnumerator();
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        public void Add(object item) => throw new NotSupportedException();
+        public void Clear() => throw new NotSupportedException();
+        public bool Contains(object item) => throw new NotSupportedException();
+        public bool Remove(object item) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MirroredAuthDoesNotShareTheCallersArguments(bool async)
+    {
+        // the shadow can be written after Execute returns, when the caller may clear or reuse their collection
+        // (and a change between the RESP header's count and the enumeration would desync the connection), so it
+        // must take its own copy up front rather than enumerate the caller's collection at write time
+        var logs = new CapturingLogger();
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3, logs: logs);
+        using (server)
+        await using (conn)
+        {
+            await SubscribeAndVerifyAsync(conn);
+            var target = conn.GetServer(conn.GetEndPoints()[0]);
+            var args = new EnumerateOnce(Password);
+
+            var before = server.AuthCommands;
+            var result = async ? await target.ExecuteAsync("AUTH", args) : target.Execute("AUTH", args);
+            Assert.Equal("OK", result.ToString());
+
+            Assert.True(
+                await Poll.UntilAsync(() => server.AuthCommands - before >= 2),
+                "the ad-hoc AUTH should be mirrored to the subscription connection; got:\n" + logs.All);
+            Assert.Equal(2, server.AuthCommands - before);
+            Assert.Equal(1, server.SubscriberAuthCommands);
+            Assert.Empty(logs.Matching("could not be applied to the subscription connection"));
+        }
+    }
+
     [Fact]
     public async Task FireAndForgetStillReachesEveryConnection()
     {

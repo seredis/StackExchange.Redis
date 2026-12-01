@@ -120,6 +120,13 @@ await muxer.ReauthenticateAsync(ReauthenticateOptions.AllowReconnect);
 A connection recycled this way raises `ConnectionFailed` with `FailureType == ConnectionFailureType.Reauthentication`.
 That is expected and does not indicate a fault; if you alert on `ConnectionFailed`, filter it out.
 
+Whether a RESP2 subscription connection is in subscriber mode is judged from the subscription counts the server
+last reported, so it can briefly be wrong - for example while a `SUBSCRIBE` is still in flight, or when the
+connection holds only sharded (`SSUBSCRIBE`) subscriptions, which the server counts separately. A connection
+misjudged as idle is sent an in-place `AUTH`, which the server rejects; that is logged as a warning (event id 142)
+and the connection is *not* recycled, even with `AllowReconnect`, so it keeps its old credentials until it next
+reconnects. If that matters, call `ReauthenticateAsync` again: the counts will by then have caught up.
+
 ### Multi-group connections
 
 For a multi-group connection (`ConnectGroupAsync`), `ReauthenticateAsync` refreshes every member, not just the
@@ -148,8 +155,6 @@ A few things to be aware of:
 - *Every* ad-hoc `AUTH` against an `IServer` is shadowed, including one used to switch to a different user; the
   subscription connection then also runs as that user until it next reconnects (when it reverts to the
   configured credentials).
-- The shadow reuses the arguments passed to `Execute`, and may be written after the call returns, so don't
-  modify or reuse that collection afterwards.
 
 ## Client certificates
 
