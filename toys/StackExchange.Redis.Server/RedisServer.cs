@@ -552,9 +552,9 @@ namespace StackExchange.Redis.Server
         public bool IsLoading { get; set; }
 
         /// <summary>
-        /// Commands Redis accepts while loading the dataset (<c>CMD_LOADING</c>). Kept in step with
-        /// <c>ProvesNotLoading</c> in the client: a successful reply to one of these must not be treated
-        /// as the server being ready for user traffic.
+        /// Commands Redis accepts while loading the dataset (<c>LOADING</c> / <c>CMD_LOADING</c> in
+        /// upstream <c>src/commands/*.json</c>). <c>PING</c> is deliberately absent: Redis refuses it
+        /// while loading, and the client uses it as a keepalive/tracer that surfaces <c>LOADING</c>.
         /// </summary>
         internal static bool IsAllowedWhileLoading(RedisCommand command) => command is
             RedisCommand.AUTH
@@ -565,7 +565,30 @@ namespace StackExchange.Redis.Server
             or RedisCommand.SLAVEOF
             or RedisCommand.COMMAND
             or RedisCommand.SHUTDOWN
-            or RedisCommand.DEBUG;
+            or RedisCommand.DEBUG
+            or RedisCommand.ECHO
+            or RedisCommand.SELECT
+            or RedisCommand.SUBSCRIBE
+            or RedisCommand.PSUBSCRIBE
+            or RedisCommand.SSUBSCRIBE
+            or RedisCommand.UNSUBSCRIBE
+            or RedisCommand.PUNSUBSCRIBE
+            or RedisCommand.SUNSUBSCRIBE
+            or RedisCommand.PUBLISH
+            or RedisCommand.SPUBLISH
+            or RedisCommand.CLIENT
+            or RedisCommand.ROLE
+            or RedisCommand.CLUSTER
+            or RedisCommand.TIME
+            or RedisCommand.READONLY
+            or RedisCommand.MULTI
+            or RedisCommand.EXEC
+            or RedisCommand.DISCARD
+            or RedisCommand.WATCH
+            or RedisCommand.UNWATCH
+            or RedisCommand.QUIT
+            or RedisCommand.LATENCY
+            or RedisCommand.SLOWLOG;
 
         public override TypedRedisValue Execute(RedisClient client, in RedisRequest request)
         {

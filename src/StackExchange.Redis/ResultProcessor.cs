@@ -288,13 +288,9 @@ namespace StackExchange.Redis
             var copy = reader;
             if (SetResultCore(connection, message, ref reader))
             {
-                // INFO / CONFIG / HELLO succeed while a server is still LOADING, so only a command the server
-                // refuses in that state is evidence that it can take traffic again
-                if (ProvesNotLoading(message.Command))
-                {
-                    bridge?.ServerEndPoint?.ClearLoadingSuppression();
-                }
-
+                // Loading suppression expires on its own after LoadingProbeIntervalMilliseconds. Do not clear
+                // it from a successful reply: Redis answers AUTH/HELLO/INFO/ECHO/SUBSCRIBE/etc. while still
+                // loading, so a hand-maintained exclusion list would clear too early and drift from upstream.
                 bridge?.Multiplexer.Trace("Completed with success: " + copy.GetOverview() + " (" + GetType().Name + ")", ToString());
             }
             else
@@ -440,24 +436,6 @@ namespace StackExchange.Redis
 
             return true;
         }
-
-        /// <summary>
-        /// Commands Redis accepts while it is loading the dataset. A successful reply to one of these does not
-        /// mean the server can serve user traffic.
-        /// </summary>
-        private static bool ProvesNotLoading(RedisCommand command) => command switch
-        {
-            RedisCommand.AUTH
-                or RedisCommand.HELLO
-                or RedisCommand.INFO
-                or RedisCommand.CONFIG
-                or RedisCommand.REPLICAOF
-                or RedisCommand.SLAVEOF
-                or RedisCommand.COMMAND
-                or RedisCommand.SHUTDOWN
-                or RedisCommand.DEBUG => false,
-            _ => true,
-        };
 
         private static bool CanReissueAfterLoading(Message message)
         {

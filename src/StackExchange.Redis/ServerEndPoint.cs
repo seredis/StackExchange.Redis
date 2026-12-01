@@ -988,20 +988,6 @@ namespace StackExchange.Redis
             Volatile.Write(ref _loadingSuppressedUntil, until);
         }
 
-        /// <summary>
-        /// The server answered a command it cannot answer while loading, so it can take traffic again.
-        /// </summary>
-        internal void ClearLoadingSuppression()
-        {
-            // The common case is "not suppressed", so the read stays in front of any interlocked operation.
-            // Exchange only against the value just observed: a newer LOADING deadline stored in between must survive.
-            var observed = Volatile.Read(ref _loadingSuppressedUntil);
-            if (observed != 0)
-            {
-                Interlocked.CompareExchange(ref _loadingSuppressedUntil, 0, observed);
-            }
-        }
-
         private bool IsLoadingSuppressed()
         {
             var until = Volatile.Read(ref _loadingSuppressedUntil);
@@ -1010,8 +996,7 @@ namespace StackExchange.Redis
 
         internal bool IsSelectable(RedisCommand command, bool allowDisconnected = false)
         {
-            // a replica that just answered LOADING is connected but cannot serve; skip it until the probe interval
-            // elapses (or a reply proves it has finished loading)
+            // Skip while the LOADING probe window is open (including a primary that was just promoted).
             if (IsLoadingSuppressed()) return false;
 
             // Until we've connected at least once, we're going to have a DidNotRespond unselectable reason present

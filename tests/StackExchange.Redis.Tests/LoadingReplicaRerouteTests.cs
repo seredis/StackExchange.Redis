@@ -22,30 +22,41 @@ public class LoadingReplicaRerouteTests(ITestOutputHelper log)
         private readonly Server.RedisServer.Node _replicaB;
         private int _primaryGets;
         private int _replicaGets;
+        private int _replicaAGets;
+        private int _replicaBGets;
 
         public EndPoint ReplicaA { get; }
+        public EndPoint ReplicaB { get; }
 
         public PrimaryAndReplicasServer(ITestOutputHelper log)
             : base(log)
         {
             ReplicaA = AddEmptyNode();
-            var replicaB = AddEmptyNode();
+            ReplicaB = AddEmptyNode();
             SetReplicaOf(ReplicaA, DefaultEndPoint);
-            SetReplicaOf(replicaB, DefaultEndPoint);
+            SetReplicaOf(ReplicaB, DefaultEndPoint);
             Assert.True(TryGetNode(DefaultEndPoint, out _primary!));
             Assert.True(TryGetNode(ReplicaA, out _replicaA!));
-            Assert.True(TryGetNode(replicaB, out _replicaB!));
+            Assert.True(TryGetNode(ReplicaB, out _replicaB!));
         }
 
         public int PrimaryGets => Volatile.Read(ref _primaryGets);
 
         public int ReplicaGets => Volatile.Read(ref _replicaGets);
 
+        public int ReplicaAGets => Volatile.Read(ref _replicaAGets);
+
+        public int ReplicaBGets => Volatile.Read(ref _replicaBGets);
+
         public void SetReplicasLoading(bool loading)
         {
             _replicaA.IsLoading = loading;
             _replicaB.IsLoading = loading;
         }
+
+        public void SetReplicaALoading(bool loading) => _replicaA.IsLoading = loading;
+
+        public void SetReplicaBLoading(bool loading) => _replicaB.IsLoading = loading;
 
         public override TypedRedisValue Execute(RedisClient client, in RedisRequest request)
         {
@@ -56,9 +67,15 @@ public class LoadingReplicaRerouteTests(ITestOutputHelper log)
                 {
                     Interlocked.Increment(ref _primaryGets);
                 }
-                else if (ReferenceEquals(client.Node, _replicaA) || ReferenceEquals(client.Node, _replicaB))
+                else if (ReferenceEquals(client.Node, _replicaA))
                 {
                     Interlocked.Increment(ref _replicaGets);
+                    Interlocked.Increment(ref _replicaAGets);
+                }
+                else if (ReferenceEquals(client.Node, _replicaB))
+                {
+                    Interlocked.Increment(ref _replicaGets);
+                    Interlocked.Increment(ref _replicaBGets);
                 }
             }
 
@@ -98,7 +115,7 @@ public class LoadingReplicaRerouteTests(ITestOutputHelper log)
         Assert.Equal(replicaGetsAfterReroute, server.ReplicaGets);
         Assert.True(server.PrimaryGets > primaryGetsAfterReroute);
 
-        // INFO is served while loading, and a successful INFO must not make the replica selectable again
+        // INFO is served while loading; suppression expires on the probe interval, not on a successful INFO
         var info = await conn.GetServer(server.ReplicaA).InfoAsync("replication");
         Assert.Contains(info, static section => section.Key.Equals("Replication", StringComparison.OrdinalIgnoreCase));
         Assert.Equal("from-primary", await db.StringGetAsync(key, CommandFlags.PreferReplica));
@@ -106,7 +123,7 @@ public class LoadingReplicaRerouteTests(ITestOutputHelper log)
 
         server.SetReplicasLoading(false);
 
-        // once a replica can answer again it is eligible, and a later read uses one
+        // once the probe interval elapses a replica is eligible again, and a later read uses one
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(8);
         while (server.ReplicaGets == replicaGetsAfterReroute && DateTime.UtcNow < deadline)
         {
@@ -116,6 +133,63 @@ public class LoadingReplicaRerouteTests(ITestOutputHelper log)
 
         Assert.True(server.ReplicaGets > replicaGetsWhileHealthy);
         Assert.True(server.ReplicaGets > replicaGetsAfterReroute);
+    }
+
+    [Fact]
+    public async Task PreferReplicaReadUsesHealthyReplicaWhenSiblingIsLoading()
+    {
+        using var server = new PrimaryAndReplicasServer(log);
+        await using var conn = await server.ConnectAsync();
+        var db = conn.GetDatabase();
+
+        var key = Me();
+        await db.StringSetAsync(key, "from-primary");
+
+        // seed selection onto replica A, then put only that replica into LOADING
+        Assert.Equal("from-primary", await db.StringGetAsync(key, CommandFlags.PreferReplica));
+        Assert.True(server.ReplicaGets > 0);
+
+        server.SetReplicaALoading(true);
+        server.SetReplicaBLoading(false);
+
+        var replicaBBefore = server.ReplicaBGets;
+        var primaryBefore = server.PrimaryGets;
+
+        Assert.Equal("from-primary", await db.StringGetAsync(key, CommandFlags.PreferReplica));
+
+        // the healthy sibling serves; the primary is not needed while a replica can answer
+        Assert.True(server.ReplicaBGets > replicaBBefore);
+        Assert.Equal(primaryBefore, server.PrimaryGets);
+
+        var replicaAAfter = server.ReplicaAGets;
+        Assert.Equal("from-primary", await db.StringGetAsync(key, CommandFlags.PreferReplica));
+        Assert.Equal(replicaAAfter, server.ReplicaAGets);
+        Assert.True(server.ReplicaBGets > replicaBBefore);
+    }
+
+    [Fact]
+    public async Task DemandReplicaSurfacesLoadingThenNoConnectionWhileReplicasAreSuppressed()
+    {
+        using var server = new PrimaryAndReplicasServer(log);
+        await using var conn = await server.ConnectAsync();
+        var db = conn.GetDatabase();
+
+        var key = Me();
+        await db.StringSetAsync(key, "from-primary");
+
+        server.SetReplicasLoading(true);
+
+        // DemandReplica cannot fall back to the primary, so the first walk surfaces LOADING
+        var loading = await Assert.ThrowsAsync<RedisServerException>(
+            () => db.StringGetAsync(key, CommandFlags.DemandReplica));
+        Assert.Equal(RedisErrorKind.Loading, loading.Kind);
+
+        // both replicas are now suppressed; selection finds nothing until the probe interval elapses,
+        // even though the sockets are still up. Deliberate: less informative than LOADING, but matches
+        // "no selectable server" for DemandReplica with every replica skipped.
+        var unavailable = await Assert.ThrowsAsync<RedisConnectionException>(
+            () => db.StringGetAsync(key, CommandFlags.DemandReplica));
+        Assert.Equal(ConnectionFailureType.UnableToResolvePhysicalConnection, unavailable.FailureType);
     }
 
     [Fact]
