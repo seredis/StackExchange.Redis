@@ -123,7 +123,7 @@ That is expected and does not indicate a fault; if you alert on `ConnectionFaile
 Whether a RESP2 subscription connection is in subscriber mode is judged from the subscription counts the server
 last reported, so it can briefly be wrong - for example while a `SUBSCRIBE` is still in flight, or when the
 connection holds only sharded (`SSUBSCRIBE`) subscriptions, which the server counts separately. A connection
-misjudged as idle is sent an in-place `AUTH`, which the server rejects; that is logged as a warning (event id 142)
+misjudged as interactive is sent an in-place `AUTH`, which the server rejects; that is logged as a warning (event id 142)
 and the connection is *not* recycled, even with `AllowReconnect`, so it keeps its old credentials until it next
 reconnects. If that matters, call `ReauthenticateAsync` again: the counts will by then have caught up.
 
