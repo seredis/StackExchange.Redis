@@ -107,11 +107,7 @@ public partial class ConnectionMultiplexer
         {
             if (task.Status is TaskStatus.RanToCompletion) return;
             _ = task.ContinueWith(
-                static (t, state) =>
-                {
-                    _ = t.Exception;
-                    ((ConnectionMultiplexer)state!).OnSubscribeAttemptFailed();
-                },
+                static (t, state) => ((ConnectionMultiplexer)state!).OnSubscribeAttemptFailed(t.Exception),
                 multiplexer,
                 CancellationToken.None,
                 TaskContinuationOptions.NotOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
@@ -557,9 +553,9 @@ public partial class ConnectionMultiplexer
                 {
                     _ = subscriber.ExecuteSync(message, Processor, selected);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    subscriber.multiplexer.OnSubscribeAttemptFailed();
+                    subscriber.multiplexer.OnSubscribeAttemptFailed(ex);
                     throw;
                 }
                 finally
@@ -630,9 +626,9 @@ public partial class ConnectionMultiplexer
                 // but watch the outcome so a failed attempt releases the claim for retry
                 ObserveClaim(subscriber.ExecuteAsync(message, Processor, server), claim, subscriber.multiplexer);
             }
-            catch
+            catch (Exception ex)
             {
-                subscriber.multiplexer.OnSubscribeAttemptFailed();
+                subscriber.multiplexer.OnSubscribeAttemptFailed(ex);
                 Release(claim);
                 throw;
             }
@@ -719,8 +715,8 @@ public partial class ConnectionMultiplexer
                     // (a closure rather than tuple state: the library must not reference System.ValueTuple)
                     if (t.Status is not TaskStatus.RanToCompletion)
                     {
-                        _ = t.Exception; // observed; the next heartbeat retries it (RetryFailedSubscriptions)
-                        multiplexer.OnSubscribeAttemptFailed();
+                        // observed; the next heartbeat retries it, if it can pass (RetryFailedSubscriptions)
+                        multiplexer.OnSubscribeAttemptFailed(t.Exception);
                     }
                     claim?.Release();
                 },
@@ -734,7 +730,13 @@ public partial class ConnectionMultiplexer
 
             var message = GetSubscriptionMessage(channel, SubscriptionAction.Subscribe, CommandFlags.None, internalCall: true, stripFireAndForget: true);
             var server = subscriber.multiplexer.SelectServer(message);
-            if (server is not { IsSubscriberConnected: true }) return; // restored when its subscription connection reconnects
+            if (server is not { IsSubscriberConnected: true })
+            {
+                // restored when that subscription connection reconnects; but if that server is never coming back, a
+                // later heartbeat may select one that is up
+                subscriber.multiplexer.MarkSubscribeRetryOwed();
+                return;
+            }
 
             // an internal restore: it defers to any attempt already in flight, and a failure is observed (and so
             // retried at the next heartbeat) by ExecuteFireAndObserve
@@ -789,9 +791,9 @@ public partial class ConnectionMultiplexer
                 {
                     await subscriber.ExecuteAsync(message, Processor, server).ForAwait();
                 }
-                catch
+                catch (Exception ex)
                 {
-                    subscriber.multiplexer.OnSubscribeAttemptFailed();
+                    subscriber.multiplexer.OnSubscribeAttemptFailed(ex);
                     throw;
                 }
                 finally
@@ -981,15 +983,23 @@ public partial class ConnectionMultiplexer
                 if (change is not null)
                 {
                     // make it so
-                    var message = GetSubscriptionMessage(channel, change.GetValueOrDefault(), flags, internalCall);
-                    try
+                    var action = change.GetValueOrDefault();
+                    if (action == SubscriptionAction.Subscribe && IsFireAndForget(flags))
                     {
-                        subscriber.ExecuteSync(message, Processor, server);
+                        SubscribeAndObserve(subscriber, channel, flags, internalCall, server);
                     }
-                    catch
+                    else
                     {
-                        muxer.OnSubscribeAttemptFailed();
-                        throw;
+                        var message = GetSubscriptionMessage(channel, action, flags, internalCall);
+                        try
+                        {
+                            subscriber.ExecuteSync(message, Processor, server);
+                        }
+                        catch (Exception ex)
+                        {
+                            if (action == SubscriptionAction.Subscribe) muxer.OnSubscribeAttemptFailed(ex);
+                            throw;
+                        }
                     }
                     delta++;
                 }
@@ -1009,10 +1019,29 @@ public partial class ConnectionMultiplexer
                 // (one merely slow to be acknowledged) is harmless, since the server treats it as a no-op
                 if (server.IsSubscriberConnected && GetSubscriptionChange(server, CommandFlags.None) == SubscriptionAction.Subscribe)
                 {
-                    var message = GetSubscriptionMessage(channel, SubscriptionAction.Subscribe, CommandFlags.None, internalCall: true);
-                    ObserveSubscribeFault(subscriber.ExecuteAsync(message, Processor, server), muxer);
+                    SubscribeAndObserve(subscriber, channel, CommandFlags.None, internalCall: true, server);
                 }
             }
+        }
+
+        private bool IsFireAndForget(CommandFlags flags) => ((Flags | flags) & CommandFlags.FireAndForget) != 0;
+
+        // a subscribe nobody waits for: it is still sent as a normal command (fire-and-forget would complete it when
+        // written, so a declined subscribe would go unseen), and watched, so that a failure is retried
+        private void SubscribeAndObserve(RedisSubscriber subscriber, in RedisChannel channel, CommandFlags flags, bool internalCall, ServerEndPoint server)
+        {
+            var message = GetSubscriptionMessage(channel, SubscriptionAction.Subscribe, flags, internalCall, stripFireAndForget: true);
+            Task task;
+            try
+            {
+                task = subscriber.ExecuteAsync(message, Processor, server);
+            }
+            catch (Exception ex)
+            {
+                subscriber.multiplexer.OnSubscribeAttemptFailed(ex);
+                throw;
+            }
+            ObserveSubscribeFault(task, subscriber.multiplexer);
         }
 
         private SubscriptionAction? GetSubscriptionChange(ServerEndPoint server, CommandFlags flags)
@@ -1048,15 +1077,23 @@ public partial class ConnectionMultiplexer
                     if (change is not null)
                     {
                         // make it so
-                        var message = GetSubscriptionMessage(channel, change.GetValueOrDefault(), flags, internalCall);
-                        try
+                        var action = change.GetValueOrDefault();
+                        if (action == SubscriptionAction.Subscribe && IsFireAndForget(flags))
                         {
-                            await subscriber.ExecuteAsync(message, Processor, loopServer).ForAwait();
+                            SubscribeAndObserve(subscriber, channel, flags, internalCall, loopServer);
                         }
-                        catch
+                        else
                         {
-                            muxer.OnSubscribeAttemptFailed();
-                            throw;
+                            var message = GetSubscriptionMessage(channel, action, flags, internalCall);
+                            try
+                            {
+                                await subscriber.ExecuteAsync(message, Processor, loopServer).ForAwait();
+                            }
+                            catch (Exception ex)
+                            {
+                                if (action == SubscriptionAction.Subscribe) muxer.OnSubscribeAttemptFailed(ex);
+                                throw;
+                            }
                         }
                         delta++;
                     }

@@ -18,10 +18,20 @@ public class FailedSubscribeUnitTests(ITestOutputHelper log)
     {
         private int _refusals;
         private int _delayMs;
+        private string _refusal = Busy;
         public int SubscribeCount;
+
+        private const string Busy = "BUSY Redis is busy running a script. You can only call SCRIPT KILL or SHUTDOWN NOSAVE.";
 
         /// <summary>Makes the server reply <c>BUSY</c> to the next <paramref name="count"/> subscribes.</summary>
         public void RefuseSubscribes(int count) => Volatile.Write(ref _refusals, count);
+
+        /// <summary>Makes the server refuse the next <paramref name="count"/> subscribes with <paramref name="error"/>.</summary>
+        public void RefuseSubscribes(int count, string error)
+        {
+            Volatile.Write(ref _refusal, error);
+            Volatile.Write(ref _refusals, count);
+        }
 
         /// <summary>Delays the next subscribe reply by <paramref name="milliseconds"/>.</summary>
         public void DelayNextSubscribe(int milliseconds) => Volatile.Write(ref _delayMs, milliseconds);
@@ -33,7 +43,7 @@ public class FailedSubscribeUnitTests(ITestOutputHelper log)
             if (delay > 0) Thread.Sleep(delay);
             if (Interlocked.Decrement(ref _refusals) >= 0)
             {
-                reply = TypedRedisValue.Error("BUSY Redis is busy running a script. You can only call SCRIPT KILL or SHUTDOWN NOSAVE.");
+                reply = TypedRedisValue.Error(Volatile.Read(ref _refusal));
                 return true;
             }
             reply = default;
@@ -140,6 +150,64 @@ public class FailedSubscribeUnitTests(ITestOutputHelper log)
         Assert.Equal(1, await PublishUntil(subscriber, channel, static received => received == 1));
     }
 
+    // keyspace subscriptions go to every node; one node declining a fire-and-forget subscribe must still be noticed
+    [Fact]
+    public async Task DeclinedFireAndForgetMultiNodeSubscribeIsRetried()
+    {
+        using var server = new BusyServer(log);
+        server.AddEmptyNode();
+        await using var conn = await server.ConnectAsync();
+        var subscriber = await WarmUpAsync(conn);
+        var channel = RedisChannel.KeySpacePrefix($"{nameof(DeclinedFireAndForgetMultiNodeSubscribeIsRetried)}:", 0);
+        var probe = RedisChannel.Literal($"__keyspace@0__:{nameof(DeclinedFireAndForgetMultiNodeSubscribeIsRetried)}:probe");
+
+        server.RefuseSubscribes(1);
+        await subscriber.SubscribeAsync(channel, static (_, _) => { }, CommandFlags.FireAndForget);
+        Assert.True(conn.TryGetSubscription(channel, out var sub));
+        Assert.IsType<ConnectionMultiplexer.MultiNodeSubscription>(sub);
+        Assert.Equal(2, await PublishUntil(subscriber, probe, static received => received == 2));
+    }
+
+    // a refusal that would recur every time (here, an ACL) is reported, and not retried
+    [Fact]
+    public async Task PermanentlyRefusedSubscribeIsNotRetried()
+    {
+        using var server = new BusyServer(log);
+        await using var conn = await server.ConnectAsync();
+        var subscriber = await WarmUpAsync(conn);
+        var channel = RedisChannel.Literal(nameof(PermanentlyRefusedSubscribeIsNotRetried));
+
+        server.RefuseSubscribes(int.MaxValue, "NOPERM User default has no permissions to access one of the channels used as arguments");
+        var ex = await Assert.ThrowsAsync<RedisServerException>(() => subscriber.SubscribeAsync(channel, static (_, _) => { }));
+        Assert.Equal(RedisErrorKind.NoPermission, ex.Kind);
+
+        int attempts = Volatile.Read(ref server.SubscribeCount);
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        Assert.Equal(attempts, Volatile.Read(ref server.SubscribeCount));
+    }
+
+    public static TheoryData<Exception?, bool> SubscribeFaults() => new()
+    {
+        { null, true },
+        { new TaskCanceledException(), true },
+        { new RedisTimeoutException(CommandFlags.None, "timeout", CommandStatus.Sent), true },
+        { new TimeoutException(), true },
+        { new RedisConnectionException(ConnectionFailureType.SocketFailure, CommandFlags.None, "gone"), true },
+        { new RedisServerException(RedisErrorKind.Busy, CommandFlags.None, "BUSY"), true },
+        { new RedisServerException(RedisErrorKind.Loading, CommandFlags.None, "LOADING"), true },
+        { new RedisServerException(RedisErrorKind.TryAgain, CommandFlags.None, "TRYAGAIN"), true },
+        { new RedisServerException(RedisErrorKind.NoPermission, CommandFlags.None, "NOPERM"), false },
+        { new RedisServerException(RedisErrorKind.Unknown, CommandFlags.None, "ERR unknown command"), false },
+        { new AggregateException(new RedisServerException(RedisErrorKind.Busy, CommandFlags.None, "BUSY")), true },
+        { new AggregateException(new RedisServerException(RedisErrorKind.NoPermission, CommandFlags.None, "NOPERM")), false },
+        { new InvalidOperationException(), false },
+    };
+
+    [Theory]
+    [MemberData(nameof(SubscribeFaults))]
+    public void TransientSubscribeFaultsAreRecognised(Exception? fault, bool transient)
+        => Assert.Equal(transient, ConnectionMultiplexer.IsTransientSubscribeFault(fault));
+
     // once the caller gives up and removes the handler, nothing is retried
     [Fact]
     public async Task AbandonedSubscribeIsNotRetried()
@@ -155,6 +223,8 @@ public class FailedSubscribeUnitTests(ITestOutputHelper log)
         await subscriber.UnsubscribeAsync(channel, handler);
         server.RefuseSubscribes(0);
 
+        // a heartbeat retry already past its retired check when we unsubscribed may still land; let it
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
         int attempts = Volatile.Read(ref server.SubscribeCount);
         await Task.Delay(TimeSpan.FromSeconds(3));
         Assert.Equal(attempts, Volatile.Read(ref server.SubscribeCount));
