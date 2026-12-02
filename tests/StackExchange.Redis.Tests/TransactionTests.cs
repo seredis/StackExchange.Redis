@@ -36,8 +36,10 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
         Assert.Throws<NotSupportedException>(() => redisTransaction.CreateTransaction(null));
     }
 
-    [Fact]
-    public async Task PrimaryOnlyWorkWithPreferReplicaRunsOnThePrimary()
+    [Theory]
+    [InlineData(CommandFlags.PreferReplica)]
+    [InlineData(CommandFlags.PreferAnyServer)]
+    public async Task PrimaryOnlyWorkWithPreferFlagsRunsOnThePrimary(CommandFlags flags)
     {
         await using var conn = Create(configuration: TestConfig.Current.PrimaryServerAndPort + "," + TestConfig.Current.ReplicaServerAndPort);
         Assert.SkipUnless(
@@ -55,13 +57,13 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
         var tran = db.CreateTransaction();
         tran.AddCondition(Condition.StringEqual(key, "abc"));
         var expire = tran.KeyExpireAsync(key, TimeSpan.FromMinutes(1));
-        Assert.True(tran.Execute(CommandFlags.PreferReplica));
+        Assert.True(tran.Execute(flags));
         Assert.True(await expire);
 
         tran = db.CreateTransaction();
         tran.AddCondition(Condition.StringEqual(key, "abc"));
         var set = tran.StringSetAsync(key, "def");
-        Assert.True(await tran.ExecuteAsync(CommandFlags.PreferReplica));
+        Assert.True(await tran.ExecuteAsync(flags));
         Assert.True(await set);
 
         Assert.Equal("def", db.StringGet(key, CommandFlags.DemandMaster));
@@ -92,6 +94,37 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
 
         var exec = Assert.Single(session.FinishProfiling(), cmd => cmd.Command == "EXEC");
         Assert.True(conn.GetServer(exec.EndPoint).IsReplica);
+    }
+
+    [Fact]
+    public async Task ReadOnlyWorkWithPreferAnyServerSpreadsOverPrimaryAndReplica()
+    {
+        await using var conn = Create(configuration: TestConfig.Current.PrimaryServerAndPort + "," + TestConfig.Current.ReplicaServerAndPort);
+        Assert.SkipUnless(
+            conn.GetEndPoints().Any(ep => conn.GetServer(ep).IsReplica),
+            "No replica in this configuration");
+
+        var db = conn.GetDatabase();
+        RedisKey key = Me();
+        db.KeyDelete(key);
+        db.StringSet(key, "abc");
+
+        var session = new ProfilingSession();
+        conn.RegisterProfiler(() => session);
+
+        const int attempts = 20;
+        for (int i = 0; i < attempts; i++)
+        {
+            var tran = db.CreateTransaction();
+            var get = tran.StringGetAsync(key);
+            Assert.True(await tran.ExecuteAsync(CommandFlags.PreferAnyServer));
+            Assert.Equal("abc", await get);
+        }
+
+        var execs = session.FinishProfiling().Where(cmd => cmd.Command == "EXEC").ToList();
+        Assert.Equal(attempts, execs.Count);
+        Assert.Contains(execs, exec => !conn.GetServer(exec.EndPoint).IsReplica);
+        Assert.Contains(execs, exec => conn.GetServer(exec.EndPoint).IsReplica);
     }
 
     [Theory]
