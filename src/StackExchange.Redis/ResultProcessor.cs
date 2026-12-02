@@ -111,6 +111,8 @@ namespace StackExchange.Redis
 
         public static readonly ResultProcessor<PersistResult[]> PersistResultArray = new PersistResultArrayProcessor();
 
+        public static readonly ResultProcessor<BlessFlags> BlessFlags = new BlessFlagsProcessor();
+
         public static readonly ResultProcessor<RedisChannel[]>
             RedisChannelArrayLiteral = new RedisChannelArrayProcessor(RedisChannel.RedisChannelOptions.None);
 
@@ -333,7 +335,7 @@ namespace StackExchange.Redis
                 log = false;
                 string[] parts = reader.ReadString()!.Split(StringSplits.Space, 3);
                 if (Format.TryParseInt32(parts[1], out int hashSlot)
-                    && Format.TryParseEndPoint(parts[2], out var endpoint)
+                    && Format.TryParseServerEndPoint(parts[2], out var endpoint)
                     && IsUnroutableRedirect(endpoint))
                 {
                     // the slot moved, but the reply does not say where to: a hostname-preferring node
@@ -350,7 +352,7 @@ namespace StackExchange.Redis
                         : "The server redirected to an endpoint that does not identify a node that can be connected to; a topology refresh has been requested. ";
                 }
                 else if (Format.TryParseInt32(parts[1], out hashSlot)
-                    && Format.TryParseEndPoint(parts[2], out endpoint))
+                    && Format.TryParseServerEndPoint(parts[2], out endpoint))
                 {
                     // Check if MOVED points to same endpoint
                     bool isSameEndpoint = Equals(server?.EndPoint, endpoint);
@@ -574,7 +576,24 @@ namespace StackExchange.Redis
                                     case RedisCommand.SUBSCRIBE:
                                     case RedisCommand.SSUBSCRIBE:
                                     case RedisCommand.PSUBSCRIBE:
-                                        Subscription?.AddEndpoint(ep);
+                                        if (Subscription is { } sub && !sub.TryAdoptEndpoint(ep))
+                                        {
+                                            // the subscription is already confirmed on a different live server:
+                                            // this ack is a stray from an overlapping restore (#3336); remove
+                                            // the server-side registration it created, or it would deliver
+                                            // duplicate messages indefinitely (fire-and-forget: we are on the
+                                            // read loop, so we must not block)
+                                            if (message is Message.CommandChannelBase channelMessage)
+                                            {
+                                                var unsubscribe = sub.GetSubscriptionMessage(
+                                                    channelMessage.Channel,
+                                                    ConnectionMultiplexer.SubscriptionAction.Unsubscribe,
+                                                    CommandFlags.FireAndForget,
+                                                    internalCall: true);
+                                                connection.BridgeCouldBeNull?.Multiplexer.ExecuteSyncImpl(unsubscribe, this, ep);
+                                            }
+                                        }
+
                                         break;
                                     default:
                                         Subscription?.TryRemoveEndpoint(ep);
@@ -1371,7 +1390,7 @@ namespace StackExchange.Redis
                         var bridge = connection.BridgeCouldBeNull;
                         var config = Parse(connection, nodes);
 
-                        // re multi-db: https://github.com/StackExchange/StackExchange.Redis/issues/2642
+                        // re multi-db: https://github.com/seredis/StackExchange.Redis/issues/2642
                         if (bridge != null && !connection.MultiDatabasesOverride)
                         {
                             bridge.ServerEndPoint.ServerType = ServerType.Cluster;
@@ -1834,6 +1853,27 @@ namespace StackExchange.Redis
                         },
                         scalar: true);
                     SetResult(message, arr!);
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        // BLESS GET: an array of active flag names; empty (not nil) for an unblessed key
+        private sealed class BlessFlagsProcessor : ResultProcessor<BlessFlags>
+        {
+            protected override bool SetResultCore(PhysicalConnection connection, Message message, ref RespReader reader)
+            {
+                if (reader.IsAggregate && !reader.IsNull)
+                {
+                    var result = StackExchange.Redis.BlessFlags.None;
+                    var iter = reader.AggregateChildren();
+                    while (iter.MoveNext())
+                    {
+                        // tokens from a newer server that we don't model are ignored, not fatal
+                        if (iter.Value.Is("NO-EVICT"u8)) result |= StackExchange.Redis.BlessFlags.NoEvict;
+                    }
+                    SetResult(message, result);
                     return true;
                 }
                 return false;

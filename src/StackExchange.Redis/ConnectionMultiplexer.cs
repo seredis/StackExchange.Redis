@@ -13,7 +13,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using StackExchange.Redis.Profiling;
 
 namespace StackExchange.Redis
 {
@@ -1071,6 +1070,29 @@ namespace StackExchange.Redis
 
                 if (survivor is not null)
                 {
+                    // the identity list is ordered with the deployment's stated dial preference first; when that
+                    // form is a hostname and the survivor dials something else, the node is held by a companion
+                    // address - typically the pod IP from CLUSTER NODES, which may be unreachable from the
+                    // client or reused after a restart (#3309) - and the hostname is also the form TLS can
+                    // validate (#2826). Re-home it: adopt a server at the preferred form and retire the one
+                    // dialing the companion address. Running here, on every applied topology, is what makes the
+                    // preference hold however the companion server came to exist (a MOVED redirect, a NODES-only
+                    // refresh, state inherited from an earlier preference) - not just on first discovery. A
+                    // configured endpoint stays: the user's explicit seed may never be retired.
+                    if (node.PreferredDialEndPoint is DnsEndPoint preferred
+                        && survivor.Provenance != ServerProvenance.Configured
+                        && !Equals(survivor.EndPoint, preferred))
+                    {
+                        // exactForm: the preferred name may still be aliased to the companion server - that
+                        // alias is the state being repaired, so resolution must not follow it here
+                        var adopted = GetServerEndPoint(preferred, ServerProvenance.ClusterTopology, log, exactForm: true);
+                        if (!ReferenceEquals(adopted, survivor))
+                        {
+                            (merge ??= new()).Add(new DuplicateServers(adopted, survivor));
+                            survivor = adopted;
+                        }
+                    }
+
                     survivor.OnSeenInTopology(generation);
                     seen.Add(survivor);
 
@@ -1200,10 +1222,14 @@ namespace StackExchange.Redis
             EndPoint? endpoint,
             ServerProvenance provenance,
             ILogger? log = null,
-            bool activate = true)
+            bool activate = true,
+            bool exactForm = false)
         {
             if (endpoint == null) return null;
-            var server = (ServerEndPoint?)servers[endpoint] ?? TryResolveServerEndPoint(endpoint);
+
+            // exactForm: a server keyed at this endpoint, created if absent, never one reached through an
+            // identity alias - for the caller whose job is to repair what an alias currently points at
+            var server = (ServerEndPoint?)servers[endpoint] ?? (exactForm ? null : TryResolveServerEndPoint(endpoint));
             if (server == null)
             {
                 bool isNew = false;
@@ -1523,7 +1549,23 @@ namespace StackExchange.Redis
         /// Compute the hash-slot of a specified key.
         /// </summary>
         /// <param name="key">The key to get a hash slot ID for.</param>
+        [OverloadResolutionPriority(1)] // strings and byte arrays convert implicitly to both RedisKey and RedisChannel; keep binding them to this one
         public int HashSlot(RedisKey key) => ServerSelectionStrategy.HashSlot(key);
+
+        /// <summary>
+        /// Compute the hash-slot of a specified channel, as used by this client to route it in a cluster; this accounts
+        /// for <see cref="ConfigurationOptions.ChannelPrefix"/>, and for key-routed channels (such as
+        /// <see cref="RedisChannel.KeySpaceSingleKey(in RedisKey, int)"/>) being routed by their key.
+        /// </summary>
+        /// <param name="channel">The channel to get a hash slot ID for.</param>
+        /// <remarks>
+        /// This reflects the slot this client routes the channel to (including plain literal and pattern channels,
+        /// where it determines which node the client subscribes on), rather than a server-side slot constraint.
+        /// Returns <c>-1</c> when not connected to a cluster or for multi-node channels (such as
+        /// <see cref="RedisChannel.KeySpacePattern(in RedisKey, int?)"/> and
+        /// <see cref="RedisChannel.KeySpacePrefix(in RedisKey, int?)"/>), which are subscribed on every node.
+        /// </remarks>
+        public int HashSlot(RedisChannel channel) => ServerSelectionStrategy.HashSlot(channel);
 
         internal ServerEndPoint? AnyServer(ServerType serverType, uint startOffset, RedisCommand command, CommandFlags flags, bool allowDisconnected)
         {
@@ -1758,18 +1800,19 @@ namespace StackExchange.Redis
         /// anything we are about to depend on being connected.
         /// </para>
         /// <para>
-        /// Both legs, where the subscription connection is a separate one (always under RESP2, and under RESP3
-        /// unless <see cref="ConfigurationOptions.SharedSubscriptionConnection"/> is enabled): under RESP2 the waiters registered
-        /// by <see cref="ServerEndPoint.OnConnectedAsync"/> are only completed once that second connection is
-        /// up, so activating the interactive bridge alone leaves such a wait hanging.
+        /// The dedicated subscription connection (always under RESP2, and under RESP3 unless
+        /// <see cref="ConfigurationOptions.SharedSubscriptionConnection"/> is enabled) is only opened here when there is
+        /// something for it to do straight away: the configuration channel, or existing subscriptions (see
+        /// <see cref="ServerEndPoint.RequiresEagerSubscriptionConnection"/>). Otherwise it is created on first use, so
+        /// an application that never subscribes never pays for the second socket. When it is opened here, the waiters
+        /// registered by <see cref="ServerEndPoint.OnConnectedAsync"/> are only completed once that second connection is
+        /// up, so activating the interactive bridge alone would leave such a wait hanging.
         /// </para>
         /// </remarks>
         internal static void ActivateServer(ServerEndPoint server, ILogger? log)
         {
-            // bool hasSubscriptions = GetSubscriptionsCount() != 0;
             server.Activate(ConnectionType.Interactive, log);
-            // if (hasSubscriptions && server.SupportsSubscriptions && !server.SharesSubscriptionConnection())
-            if (server.SupportsSubscriptions && !server.SharesSubscriptionConnection())
+            if (server.RequiresEagerSubscriptionConnection)
             {
                 // Intentionally not logging the sub connection
                 server.Activate(ConnectionType.Subscription, null);
@@ -1888,7 +1931,7 @@ namespace StackExchange.Redis
                     ValueStopwatch? watch = null;
 
                     int iterCount = first ? 2 : 1;
-                    // This is fix for https://github.com/StackExchange/StackExchange.Redis/issues/300
+                    // This is fix for https://github.com/seredis/StackExchange.Redis/issues/300
                     // auto discoverability of cluster nodes is made synchronous.
                     // We try to connect to endpoints specified inside the user provided configuration
                     // and when we encounter an endpoint to which we are able to successfully connect,
@@ -1958,7 +2001,7 @@ namespace StackExchange.Redis
                         // Log current state after await
                         foreach (var server in servers)
                         {
-                            log?.LogInformationEndpointState(new(server.EndPoint), server.InteractiveConnectionState, server.SubscriptionConnectionState);
+                            log?.LogInformationEndpointState(new(server.EndPoint), server.InteractiveConnectionState, server.SubscriptionConnectionStateDescription);
                         }
 
                         log?.LogInformationTaskSummary();
@@ -2262,6 +2305,7 @@ namespace StackExchange.Redis
                 var topology = ClusterTopology.From(slots);
                 var clusterEndpoints = new EndPointCollection();
                 HashSet<EndPoint>? listedInSlots = null;
+                Dictionary<EndPoint, EndPoint>? preferredDialForm = null;
 
                 if (topology is not null)
                 {
@@ -2276,7 +2320,17 @@ namespace StackExchange.Redis
 
                         // every name the node answers to, not just the one chosen above: NODES may well
                         // report it under a different form than SLOTS did
-                        foreach (var identity in node.Identities) listedInSlots.Add(identity);
+                        foreach (var identity in node.Identities)
+                        {
+                            listedInSlots.Add(identity);
+
+                            // ...and remember the stated dial preference for each secondary name, so the
+                            // NODES loop below can create a missing node at the form the deployment announced
+                            if (node.PreferredDialEndPoint is DnsEndPoint preferred && !Equals(identity, preferred))
+                            {
+                                (preferredDialForm ??= new())[identity] = preferred;
+                            }
+                        }
                     }
                 }
 
@@ -2302,9 +2356,13 @@ namespace StackExchange.Redis
                         // wait for it. Only the *existence* of a server was ever checked here, which a node
                         // in this state fails - a replica of a shard we have not reached yet is created by
                         // its primary's genealogy pass, and that has not run. Registering it inert then left
-                        // it waited on but undialled, for the whole ConnectTimeout (#3232)
-                        log?.LogInformationRegisteringSlotMapNode(new(node.EndPoint));
-                        GetServerEndPoint(node.EndPoint, ServerProvenance.ClusterTopology, log);
+                        // it waited on but undialled, for the whole ConnectTimeout (#3232).
+                        // Created at the announced dial form where the deployment prefers hostnames: the form
+                        // NODES reports here may be a companion pod IP not reachable from the client (#3309)
+                        EndPoint dial = node.EndPoint;
+                        if (preferredDialForm is not null && preferredDialForm.TryGetValue(dial, out var announced)) dial = announced;
+                        log?.LogInformationRegisteringSlotMapNode(new(dial));
+                        GetServerEndPoint(dial, ServerProvenance.ClusterTopology, log);
                     }
                     else
                     {
@@ -2641,11 +2699,7 @@ namespace StackExchange.Redis
 
             if (server != null)
             {
-                var profilingSession = _profilingSessionProvider?.Invoke();
-                if (profilingSession != null)
-                {
-                    message.SetProfileStorage(ProfiledCommand.NewWithContext(profilingSession, server));
-                }
+                AttachProfiling(message, server);
 
                 if (message.Db >= 0)
                 {
