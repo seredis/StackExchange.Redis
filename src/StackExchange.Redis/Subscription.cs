@@ -97,6 +97,28 @@ public partial class ConnectionMultiplexer
         internal abstract void RemoveDisconnectedEndpoints();
 
         /// <summary>
+        /// Retries the subscribe if this subscription is still wanted but has no server, on a server whose subscription
+        /// connection is up; see <see cref="ConnectionMultiplexer.RetryFailedSubscriptions"/>.
+        /// </summary>
+        internal abstract void RetryFailedSubscribe(RedisSubscriber subscriber, in RedisChannel channel);
+
+        // a subscribe nobody awaits: record a failure, so that the heartbeat retries it
+        private protected static void ObserveSubscribeFault(Task task, ConnectionMultiplexer multiplexer)
+        {
+            if (task.Status is TaskStatus.RanToCompletion) return;
+            _ = task.ContinueWith(
+                static (t, state) =>
+                {
+                    _ = t.Exception;
+                    ((ConnectionMultiplexer)state!).OnSubscribeAttemptFailed();
+                },
+                multiplexer,
+                CancellationToken.None,
+                TaskContinuationOptions.NotOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        /// <summary>
         /// Whether this active subscription is known not to want <paramref name="server"/> (e.g. a single-node
         /// subscription already confirmed on a different live server, or a multi-node subscription whose server
         /// filter excludes <paramref name="server"/>). Used to decide whether a retiring subscription for the same
@@ -535,6 +557,11 @@ public partial class ConnectionMultiplexer
                 {
                     _ = subscriber.ExecuteSync(message, Processor, selected);
                 }
+                catch
+                {
+                    subscriber.multiplexer.OnSubscribeAttemptFailed();
+                    throw;
+                }
                 finally
                 {
                     // normally already resolved by the ack; backstop for failures
@@ -601,10 +628,11 @@ public partial class ConnectionMultiplexer
             {
                 // fire-and-observe: never block (restore paths run inside result processing),
                 // but watch the outcome so a failed attempt releases the claim for retry
-                ObserveClaim(subscriber.ExecuteAsync(message, Processor, server), claim);
+                ObserveClaim(subscriber.ExecuteAsync(message, Processor, server), claim, subscriber.multiplexer);
             }
             catch
             {
+                subscriber.multiplexer.OnSubscribeAttemptFailed();
                 Release(claim);
                 throw;
             }
@@ -675,7 +703,7 @@ public partial class ConnectionMultiplexer
                 // favour; that restore is owed, so run it now
                 try
                 {
-                    ObserveClaim(EnsureSubscribedToServerAsync(subscriber, channel, CommandFlags.FireAndForget, internalCall: true), null);
+                    ObserveClaim(EnsureSubscribedToServerAsync(subscriber, channel, CommandFlags.FireAndForget, internalCall: true), null, subscriber.multiplexer);
                 }
                 catch (Exception ex)
                 {
@@ -684,15 +712,35 @@ public partial class ConnectionMultiplexer
             }
         }
 
-        private static void ObserveClaim(Task task, PendingClaim? claim)
+        private static void ObserveClaim(Task task, PendingClaim? claim, ConnectionMultiplexer multiplexer)
             => task.ContinueWith(
                 static (t, state) =>
                 {
-                    _ = t.Exception; // observed; the retry policy is simply "the next restore attempt"
-                    (state as PendingClaim)?.Release();
+                    var (claim, multiplexer) = ((PendingClaim?, ConnectionMultiplexer))state!;
+                    if (t.Status is not TaskStatus.RanToCompletion)
+                    {
+                        _ = t.Exception; // observed; the next heartbeat retries it (RetryFailedSubscriptions)
+                        multiplexer.OnSubscribeAttemptFailed();
+                    }
+                    claim?.Release();
                 },
-                claim,
-                TaskContinuationOptions.ExecuteSynchronously);
+                (claim, multiplexer),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+        internal override void RetryFailedSubscribe(RedisSubscriber subscriber, in RedisChannel channel)
+        {
+            if (IsRetired || IsConnectedAny()) return;
+
+            var message = GetSubscriptionMessage(channel, SubscriptionAction.Subscribe, CommandFlags.None, internalCall: true, stripFireAndForget: true);
+            var server = subscriber.multiplexer.SelectServer(message);
+            if (server is not { IsSubscriberConnected: true }) return; // restored when its subscription connection reconnects
+
+            // an internal restore: it defers to any attempt already in flight, and a failure is observed (and so
+            // retried at the next heartbeat) by ExecuteFireAndObserve
+            ObserveSubscribeFault(EnsureSubscribedToServerAsync(subscriber, channel, CommandFlags.FireAndForget, internalCall: true, server), subscriber.multiplexer);
+        }
 
         private void RemoveIncorrectRouting(RedisSubscriber subscriber, in RedisChannel channel, CommandFlags flags, bool internalCall)
         {
@@ -741,6 +789,11 @@ public partial class ConnectionMultiplexer
                 try
                 {
                     await subscriber.ExecuteAsync(message, Processor, server).ForAwait();
+                }
+                catch
+                {
+                    subscriber.multiplexer.OnSubscribeAttemptFailed();
+                    throw;
                 }
                 finally
                 {
@@ -930,12 +983,37 @@ public partial class ConnectionMultiplexer
                 {
                     // make it so
                     var message = GetSubscriptionMessage(channel, change.GetValueOrDefault(), flags, internalCall);
-                    subscriber.ExecuteSync(message, Processor, server);
+                    try
+                    {
+                        subscriber.ExecuteSync(message, Processor, server);
+                    }
+                    catch
+                    {
+                        muxer.OnSubscribeAttemptFailed();
+                        throw;
+                    }
                     delta++;
                 }
             }
 
             return delta;
+        }
+
+        internal override void RetryFailedSubscribe(RedisSubscriber subscriber, in RedisChannel channel)
+        {
+            if (IsRetired) return;
+
+            var muxer = subscriber.multiplexer;
+            foreach (var server in muxer.GetServerSnapshot())
+            {
+                // nodes whose subscription connection is down are restored when it reconnects; a duplicate subscribe
+                // (one merely slow to be acknowledged) is harmless, since the server treats it as a no-op
+                if (server.IsSubscriberConnected && GetSubscriptionChange(server, CommandFlags.None) == SubscriptionAction.Subscribe)
+                {
+                    var message = GetSubscriptionMessage(channel, SubscriptionAction.Subscribe, CommandFlags.None, internalCall: true);
+                    ObserveSubscribeFault(subscriber.ExecuteAsync(message, Processor, server), muxer);
+                }
+            }
         }
 
         private SubscriptionAction? GetSubscriptionChange(ServerEndPoint server, CommandFlags flags)
@@ -972,7 +1050,15 @@ public partial class ConnectionMultiplexer
                     {
                         // make it so
                         var message = GetSubscriptionMessage(channel, change.GetValueOrDefault(), flags, internalCall);
-                        await subscriber.ExecuteAsync(message, Processor, loopServer).ForAwait();
+                        try
+                        {
+                            await subscriber.ExecuteAsync(message, Processor, loopServer).ForAwait();
+                        }
+                        catch
+                        {
+                            muxer.OnSubscribeAttemptFailed();
+                            throw;
+                        }
                         delta++;
                     }
                 }

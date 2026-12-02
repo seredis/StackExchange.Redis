@@ -15,6 +15,7 @@ namespace StackExchange.Redis
 
         private readonly ConcurrentDictionary<RedisChannel, Subscription> subscriptions = new();
         private readonly ConcurrentDictionary<Subscription, RedisChannel> _retiringSubscriptions = new();
+        private int _subscribeRetryOwed; // a subscribe attempt failed since the last RetryFailedSubscriptions
 
         internal ConcurrentDictionary<RedisChannel, Subscription> GetSubscriptions() => subscriptions;
         ConcurrentDictionary<RedisChannel, Subscription> IInternalConnectionMultiplexer.GetSubscriptions() => GetSubscriptions();
@@ -133,6 +134,42 @@ namespace StackExchange.Redis
             if (completable != null && !completable.TryComplete(false))
             {
                 CompleteAsWorker(completable);
+            }
+        }
+
+        /// <summary>
+        /// Records that a subscribe attempt failed (declined, timed out, or never written), so that the next heartbeat
+        /// retries it; see <see cref="RetryFailedSubscriptions"/>.
+        /// </summary>
+        internal void OnSubscribeAttemptFailed() => Volatile.Write(ref _subscribeRetryOwed, 1);
+
+        /// <summary>
+        /// Retries, from the heartbeat, the subscriptions a failed subscribe left without a server (#3371).
+        /// </summary>
+        /// <remarks>
+        /// A failed subscribe keeps its handler registered: the server may have applied it with only the reply lost, and
+        /// the registration is what restores the subscription when the subscription connection is replaced. Until then,
+        /// though, nothing retried it while that connection stayed up, so a subscribe declined with <c>BUSY</c> (say) left
+        /// the caller deaf indefinitely. This runs only after a failure, retries at most once per heartbeat, and only
+        /// where the subscription connection is up; one that is down restores its subscriptions when it reconnects.
+        /// A retry that fails records another failure, so retries continue for as long as the server declines.
+        /// </remarks>
+        internal void RetryFailedSubscriptions()
+        {
+            if (_isDisposed || Interlocked.Exchange(ref _subscribeRetryOwed, 0) == 0) return;
+
+            var subscriber = DefaultSubscriber;
+            foreach (var pair in subscriptions)
+            {
+                try
+                {
+                    pair.Value.RetryFailedSubscribe(subscriber, pair.Key);
+                }
+                catch (Exception ex)
+                {
+                    OnSubscribeAttemptFailed();
+                    if (!_isDisposed) OnInternalError(ex);
+                }
             }
         }
 
