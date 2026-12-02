@@ -3090,9 +3090,12 @@ namespace StackExchange.Redis
 
         private Task[] QuitAllServers()
         {
-            var quits = new Task[2 * servers.Count];
+            Task[] quits;
             lock (servers)
             {
+                // sized under the lock that guards additions: a server added between reading the count and taking
+                // the lock (e.g. a redirect still being resolved while we dispose) would otherwise overrun the array
+                quits = new Task[2 * servers.Count];
                 var iter = servers.GetEnumerator();
                 int index = 0;
                 while (iter.MoveNext())
