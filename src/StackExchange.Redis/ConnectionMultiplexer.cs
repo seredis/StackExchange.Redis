@@ -1443,7 +1443,11 @@ namespace StackExchange.Redis
                 ClientCache?.SweepIfDue();
 
                 CheckTopologyRefreshDue(now);
-                if (_isSentinel) CheckManagedPrimariesDemoted();
+                if (_isSentinel)
+                {
+                    CheckManagedPrimariesDemoted();
+                    CheckManagedReplicasDue(now);
+                }
                 ProcessRetiringSubscriptions();
                 RetryFailedSubscriptions();
 
