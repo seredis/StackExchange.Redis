@@ -128,7 +128,7 @@ public class ReadOnlyReplyUnitTests(ITestOutputHelper log)
 
         // every write is refused, yet the node keeps reporting itself a primary - so nothing ever changes
         data.RefuseAllWrites = true;
-        int baseline = data.RoleReads;
+        int baseline = await SettledRoleReadsAsync(data);
         var timer = Stopwatch.StartNew();
         int refused = 0;
         while (timer.Elapsed < TimeSpan.FromSeconds(2.5))
@@ -154,11 +154,27 @@ public class ReadOnlyReplyUnitTests(ITestOutputHelper log)
         var replica = conn.GetServer(NodeB);
         Assert.True(replica.IsReplica);
 
-        int baseline = data.RoleReads;
+        int baseline = await SettledRoleReadsAsync(data);
         var ex = await Assert.ThrowsAsync<RedisServerException>(() => replica.ExecuteAsync("x.write", "k", "v"));
         Assert.StartsWith("READONLY", ex.Message);
         await Task.Delay(200);
 
         Assert.Equal(baseline, data.RoleReads);
+    }
+
+    // connecting reads each node's role more than once, and the last of those can land after ConnectAsync returns;
+    // wait for that to stop before taking a baseline, or it is counted against whatever the test does next
+    private static async Task<int> SettledRoleReadsAsync(ReadOnlyReplicaServer data)
+    {
+        var timer = Stopwatch.StartNew();
+        int last = data.RoleReads;
+        while (timer.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            await Task.Delay(250);
+            int now = data.RoleReads;
+            if (now == last) return now;
+            last = now;
+        }
+        return last;
     }
 }
