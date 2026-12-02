@@ -714,9 +714,9 @@ public partial class ConnectionMultiplexer
 
         private static void ObserveClaim(Task task, PendingClaim? claim, ConnectionMultiplexer multiplexer)
             => task.ContinueWith(
-                static (t, state) =>
+                t =>
                 {
-                    var (claim, multiplexer) = ((PendingClaim?, ConnectionMultiplexer))state!;
+                    // (a closure rather than tuple state: the library must not reference System.ValueTuple)
                     if (t.Status is not TaskStatus.RanToCompletion)
                     {
                         _ = t.Exception; // observed; the next heartbeat retries it (RetryFailedSubscriptions)
@@ -724,7 +724,6 @@ public partial class ConnectionMultiplexer
                     }
                     claim?.Release();
                 },
-                (claim, multiplexer),
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
