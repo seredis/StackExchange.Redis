@@ -1241,6 +1241,8 @@ namespace StackExchange.Redis
 
             public int HashSlot(RedisKey key) => Active.HashSlot(key);
 
+            public int HashSlot(RedisChannel channel) => Active.HashSlot(channel);
+
             private ISubscriber? _defaultSubscriber;
 
             public ISubscriber GetSubscriber(object? asyncState = null)
@@ -1368,6 +1370,33 @@ namespace StackExchange.Redis
             public IServer[] GetServers() => Active.GetServers();
 
             public Task<bool> ConfigureAsync(TextWriter? log = null) => Active.ConfigureAsync(log);
+
+            public async Task<int> ReauthenticateAsync(ReauthenticateOptions options = ReauthenticateOptions.None, CommandFlags flags = CommandFlags.None)
+            {
+                // credentials rotate for the deployment as a whole, so refresh every member,
+                // not just the active one - a stale standby would otherwise fail over unauthenticated;
+                // best effort, as for a single multiplexer: one failing member must not stop the rest
+                int total = 0;
+                Exception? firstFailure = null;
+                foreach (var member in _members)
+                {
+                    var muxer = member.Multiplexer;
+                    try
+                    {
+                        total += await muxer.ReauthenticateAsync(options, flags).ForAwait();
+                    }
+                    catch (Exception ex)
+                    {
+                        firstFailure ??= ex;
+                        muxer.Logger?.LogWarningReauthenticateFailed(ex, $"multi-group member '{member.Name}'");
+                    }
+                }
+                if (total == 0 && firstFailure is not null)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(firstFailure).Throw();
+                }
+                return total;
+            }
 
             public bool Configure(TextWriter? log = null) => Active.Configure(log);
 

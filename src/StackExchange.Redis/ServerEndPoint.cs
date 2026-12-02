@@ -66,6 +66,15 @@ namespace StackExchange.Redis
         private ServerType serverType;
         private TracerKeyCache? tracerKeyCache;
         private volatile UnselectableFlags unselectableReasons;
+
+        /// <summary>
+        /// How long a replica that answered <c>LOADING</c> stays out of selection before a command may try it
+        /// again. A reply that proves the server is no longer loading clears this early.
+        /// </summary>
+        internal const int LoadingProbeIntervalMilliseconds = 2000;
+
+        // tick count until which this server is left out of selection because it answered LOADING; 0 means not suppressed
+        private int _loadingSuppressedUntil;
         private Version version;
 
         internal void ResetNonConnected()
@@ -271,6 +280,12 @@ namespace StackExchange.Redis
         {
             get => isReplica;
             set => SetConfig(ref isReplica, value);
+        }
+
+        internal void MarkAsReplicaWithoutReconfigure()
+        {
+            Volatile.Write(ref isReplica, true);
+            ClearMemoized();
         }
 
         public bool ReplicaReadOnly
@@ -968,8 +983,28 @@ namespace StackExchange.Redis
 
         internal UnselectableFlags GetUnselectableFlags() => unselectableReasons;
 
+        /// <summary>
+        /// Leave this server out of selection until <see cref="LoadingProbeIntervalMilliseconds"/> have passed.
+        /// Refreshed on every <c>LOADING</c> reply, so a replica that is still loading stays out.
+        /// </summary>
+        internal void SuppressWhileLoading()
+        {
+            var until = unchecked(Environment.TickCount + LoadingProbeIntervalMilliseconds);
+            if (until == 0) until = 1; // 0 is the "not suppressed" sentinel
+            Volatile.Write(ref _loadingSuppressedUntil, until);
+        }
+
+        private bool IsLoadingSuppressed()
+        {
+            var until = Volatile.Read(ref _loadingSuppressedUntil);
+            return until != 0 && unchecked(Environment.TickCount - until) < 0;
+        }
+
         internal bool IsSelectable(RedisCommand command, bool allowDisconnected = false)
         {
+            // Skip while the LOADING probe window is open (including a primary that was just promoted).
+            if (IsLoadingSuppressed()) return false;
+
             // Until we've connected at least once, we're going to have a DidNotRespond unselectable reason present
             var bridge = unselectableReasons == 0 || (allowDisconnected && unselectableReasons == UnselectableFlags.DidNotRespond)
                 ? GetBridge(command, true)
@@ -1204,6 +1239,57 @@ namespace StackExchange.Redis
                 return true;
             }
             return false;
+        }
+
+        internal async ValueTask<bool> CheckInfoReplicationAsync()
+        {
+            if (!version.IsAtLeast(RedisFeatures.v2_8_0) || !Multiplexer.CommandMap.IsAvailable(RedisCommand.INFO)
+                || GetBridge(ConnectionType.Interactive, false) is not PhysicalBridge bridge) return false;
+
+            var msg = Message.Create(-1, CommandFlags.FireAndForget | CommandFlags.NoRedirect, RedisCommand.INFO, RedisLiterals.replication);
+            msg.SetInternalCall();
+            msg.SetSource(ResultProcessor.AutoConfigure, null);
+            if (await bridge.TryWriteAsync(msg, isReplica, bypassBacklog: true).ForAwait() != WriteResult.Success) return false;
+            lastInfoReplicationCheckTicks = Environment.TickCount;
+            ResetExponentiallyReplicationCheck();
+            return true;
+        }
+
+        /// <summary>
+        /// Called when this node refuses a command with <c>READONLY</c>. If we are still treating it as a primary,
+        /// our view of the roles is stale: typically a switch with no dropped connection (<c>REPLICAOF</c>), which
+        /// otherwise goes unnoticed until the next periodic <c>INFO replication</c> - and every write until then is
+        /// refused. Not used for a sentinel-managed connection, which marks the node as a replica and lets the sentinel
+        /// heartbeat resolve the primary instead.
+        /// </summary>
+        /// <remarks>
+        /// Re-reads the role of every connected node, not just this one: if it was demoted, another node was
+        /// presumably promoted, and we already think that one is a replica - a reconfigure does not re-read the role
+        /// of a node it is already connected to, so it would find no primary. A role change then triggers the usual
+        /// reconfigure. At most once a second per multiplexer, since every refused write reports here.
+        /// </remarks>
+        internal void OnReadOnlyReply()
+        {
+            // a known replica refusing a write is expected; and cluster replicas answer MOVED, not READONLY
+            if (isReplica || isDisposed || serverType == ServerType.Cluster) return;
+            if (!Multiplexer.TryClaimReadOnlyRoleCheck()) return;
+
+            Multiplexer.Logger?.LogInformationReadOnlyFromPrimary(new(this));
+
+            // off the read loop: this runs while processing a reply
+            ThreadPool.QueueUserWorkItem(
+                static state =>
+                {
+                    var muxer = (ConnectionMultiplexer)state!;
+                    foreach (var server in muxer.GetServerSnapshot())
+                    {
+                        if (server.ServerType != ServerType.Sentinel && server.IsConnected && !server.IsDisposed)
+                        {
+                            server.CheckInfoReplication();
+                        }
+                    }
+                },
+                Multiplexer);
         }
 
         private int lastInfoReplicationCheckTicks;
