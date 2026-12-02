@@ -238,6 +238,7 @@ namespace StackExchange.Redis
                                 resendVia = server.IsSelectable(command, isMoved) ? server : null;
                                 break;
                             case CommandFlags.PreferMaster:
+                            case CommandFlags.PreferAnyServer:
                                 resendVia = server.IsSelectable(command, isMoved) ? server : FindReplica(server, command);
                                 break;
                             case CommandFlags.PreferReplica:
@@ -398,6 +399,21 @@ namespace StackExchange.Redis
             return null;
         }
 
+        private static ServerEndPoint? FindAny(ServerEndPoint primary, RedisCommand command)
+        {
+            // round-robin over the primary and its replicas, treating the primary as one more candidate
+            var replicas = primary.Replicas;
+            var len = replicas.Length + 1;
+            uint startOffset = len <= 1 ? 0 : primary.NextReplicaOffset();
+            for (int i = 0; i < len; i++)
+            {
+                int index = (int)(((uint)i + startOffset) % len);
+                var endpoint = index == 0 ? primary : replicas[index - 1];
+                if ((index == 0 || endpoint.IsReplica) && endpoint.IsSelectable(command)) return endpoint;
+            }
+            return null;
+        }
+
         private ServerEndPoint[] MapForMutation()
         {
             var arr = map;
@@ -437,6 +453,10 @@ namespace StackExchange.Redis
                         return FindPrimary(endpoint, command) ?? Any(command, flags, allowDisconnected);
                     case CommandFlags.PreferMaster:
                         testing = FindPrimary(endpoint, command);
+                        if (testing is not null) return testing;
+                        break;
+                    case CommandFlags.PreferAnyServer:
+                        testing = FindAny(endpoint, command);
                         if (testing is not null) return testing;
                         break;
                 }
