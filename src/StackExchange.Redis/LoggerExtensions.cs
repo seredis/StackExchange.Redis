@@ -288,12 +288,6 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        EventId = 144,
-        Message = "Adding replica {EndPoint} that sentinel lists for {ServiceName}")]
-    internal static partial void LogInformationAddingSentinelReplica(this ILogger logger, EndPointLogValue endPoint, string serviceName);
-
-    [LoggerMessage(
-        Level = LogLevel.Information,
         EventId = 35,
         Message = "No subscription changes necessary")]
     internal static partial void LogInformationNoSubscriptionChanges(this ILogger logger);
@@ -387,6 +381,12 @@ internal static partial class LoggerExtensions
         EventId = 112,
         Message = "Retiring {EndPoint}: {Reason}")]
     internal static partial void LogInformationRetiringServer(this ILogger logger, EndPointLogValue endPoint, string reason);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 144,
+        Message = "Adding replica {EndPoint} that sentinel lists for {ServiceName}")]
+    internal static partial void LogInformationAddingSentinelReplica(this ILogger logger, EndPointLogValue endPoint, string serviceName);
 
     [LoggerMessage(
         Level = LogLevel.Information,
