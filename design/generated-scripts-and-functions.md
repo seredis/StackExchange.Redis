@@ -130,13 +130,77 @@ marked for cache invalidation. Everything else is an argument. A parameter of an
 **Rewrite target.** For a fixed parameter list the positions are constants: the *i*-th key is `KEYS[i]` and the
 *j*-th argument is `ARGV[j]`, so `@key` becomes `KEYS[1]`, and so on.
 
-**Variable-length lists**, which is the main thing that keeps this from being "simple scripts only": allow at most
-one key list (`ReadOnlySpan<RedisKey>` / `RedisKey[]`) and one argument list, each **after** the fixed parameters of
-its kind. Fixed positions then stay constant, and the list starts at a known offset. In the body, `@keys` (a list)
-would need to be a Lua value, not an index expression, so the generator adds a prologue line,
-`local __keys = { unpack(KEYS, 2) }` (`table.unpack` vs `unpack`: the server's Lua is 5.1, so `unpack`), and
-rewrites `@keys` to `__keys`. Fixed parameters don't need a prologue. Open: whether list parameters should allow
-`params`.
+### Lists
+
+Without lists this really is "simple scripts only": batch reads, multi-key checks, and "apply these N values"
+all need them.
+
+**On the C# side**, a list parameter is anything with a count known before rendering: `ReadOnlySpan<T>`, `T[]`,
+`IReadOnlyList<T>` / `IReadOnlyCollection<T>`. The count is needed up front for `numkeys` and the frame header.
+A bare `IEnumerable<T>` is not accepted (a diagnostic says to materialise it), because enumerating twice or
+buffering silently are both wrong defaults. **Spans work even though the method returns a `ValueTask`**,
+because the generated method isn't `async`: it renders the frame synchronously and returns the send's task. That
+only holds because nothing captures the arguments for later; the `NOSCRIPT` repair works from the sent frame
+(#3398), not from the parameters.
+
+- `ReadOnlySpan<RedisKey>` (or a `[RedisKey]`-marked list of `string` / `byte[]`) contributes keys: each element is
+  appended with `AppendFormatted(RedisKey)`, so every one is prefixed, slot-folded and marked for cache invalidation.
+  In a cluster they must all hash to one slot, as for any multi-key command; the existing routing reports a
+  cross-slot request before it is sent.
+- Any other element type contributes arguments, each formatted as a scalar parameter of that type would be.
+- **Pair types flatten**: `ReadOnlySpan<HashEntry>`, `ReadOnlySpan<SortedSetEntry>`, or a span of a 2-tuple each
+  contribute two arguments per element, in declaration order (name then value, element then score). The script
+  sees a flat list.
+- An empty list is fine: zero elements, and `numkeys` counts only what was sent. A script with no keys at all
+  routes to any primary (or any node, when read-only), as `EVAL` does today.
+
+**On the Lua side**, the problem is that `KEYS` and `ARGV` are flat. A list has to become something the body can
+iterate, without the body knowing where it starts. `@items` for a list parameter rewrites to a local table, built
+in a generated prologue:
+
+```lua
+-- generated prologue, ahead of the user's body
+local __items = {}
+for __i = 3, #ARGV do __items[#__items + 1] = ARGV[__i] end
+-- the body then reads naturally
+for _, v in ipairs(@items) do ... end   -- @items is rewritten to __items
+local n = #@items
+```
+
+A loop, not `{ unpack(ARGV, 3) }`. `unpack` pushes every element onto the Lua stack, and on Redis 8.12
+`return #{unpack(ARGV, 2)}` fails with `too many results to unpack` somewhere between 100 and 8,000 elements,
+where the loop copied 49,999 elements without complaint (checked). The prologue is part of the rewritten body, so
+it is in the hash; it costs a copy proportional to the list, in a script that is about to touch every element
+anyway.
+
+**Where each list starts** is the real design question. Two layouts:
+
+1. **One list per kind, after that kind's fixed parameters.** Every fixed position stays a compile-time constant,
+   and the list's start is too: with keys `a, b` then a key list, the list is `KEYS[3..#KEYS]`. Nothing is added
+   to the command. `KEYS` and `ARGV` hold exactly what the method declared, which is also what `MONITOR` and the
+   slow log show.
+2. **Any number of lists, in any order.** The generator adds each list's length as a hidden leading argument
+   (`ARGV[1]` = length of the first list, and so on), and the prologue slices with them. All fixed positions are
+   still constants, just shifted by the number of hidden counts. It costs one small argument per list, and makes
+   `ARGV` include values the caller didn't write.
+
+Suggestion: **layout 1 whenever it fits, layout 2 only when the declaration needs it.** The common case (one list,
+or one of each kind) pays nothing and stays readable on the wire; a declaration with two key lists, or a list ahead
+of a fixed parameter, gets the counts automatically. The generator knows which applies from the signature alone,
+so it is never a runtime decision.
+
+**Not proposed: encoding a list into one argument** (`cjson.encode` on our side, `cjson.decode(@items)` in the
+script). It can't work for keys, which have to be real keys to route and to be invalidated, and for arguments it
+adds an encoding step for no gain over the flat form. A caller who wants structured data can pass a JSON string
+explicitly.
+
+**Functions** get the flattening but no prologue and no hidden counts, because the body isn't ours: lists are
+appended in declaration order, and the deployed function has to know how to split them. More than one list of the
+same kind is a warning on a function declaration (the callee can't tell where one ends), unless the method also
+declares the lengths as ordinary parameters itself.
+
+`params` on the last list parameter: probably yes, for `params ReadOnlySpan<T>` (C# 13), since it reads well at
+call sites (`SumAsync(key, 1, 2, 3)`). Open.
 
 **Diagnostics** (build errors unless noted):
 
@@ -144,7 +208,8 @@ rewrites `@keys` to `__keys`. Fixed parameters don't need a prologue. Open: whet
 |---|---|
 | `@name` with no such parameter | `@cuont` |
 | parameter never referenced | `int seed` with no `@seed`, which is an error because it almost always means a typo |
-| more than one key list, or a list before a fixed parameter of the same kind | |
+| a list parameter of a type without a known count | `IEnumerable<RedisKey>`: materialise it first |
+| more than one list of the same kind on a **function** (warning) | the callee can't split them |
 | unterminated string or long bracket | the lexer can't tell code from text, so it refuses rather than guesses |
 | `[RedisKey]` on a type that can't be a key | |
 | body is not a constant | the attribute argument must be a compile-time string |
@@ -291,7 +356,9 @@ are two cases to generalise from, rather than adding a second case to code writt
 
 1. The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
    `RespScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
-2. Variable-length lists (§4): is one key list plus one argument list enough? `params`?
+2. Lists (§4): layout 1 by default with hidden counts only when needed, or always one layout? `params`? Should
+   the prologue variable be exposed under the parameter's own name (`local items`), so the body could use `items`
+   without the `@`?
 3. `RedisResult` as a supported reply type, or `RespResult` only?
 4. Unused script parameter as error vs warning.
 5. Should `Scripts.EvaluateAsync(string, ...)` move onto the same descriptor internally, so there is one path?
