@@ -729,8 +729,8 @@ namespace StackExchange.Redis
             ref RespRequestFrame request,
             CommandFlags flags,
             IRespHandler<TResult> handler,
-            IRespPreambleGate? gate = null,
-            CancellationToken cancellationToken = default)
+            IRespPreambleGate? gate,
+            CancellationToken cancellationToken)
         {
             if (handler is null) throw new ArgumentNullException(nameof(handler));
             flags = flags.WithDefaultCategory(request.Command); // see the note in SendAsync
@@ -776,7 +776,7 @@ namespace StackExchange.Redis
             IRespHandler<TResult> handler,
             IRespPreambleGate? gate,
             out RespRequest retained,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
             if (handler is null) throw new ArgumentNullException(nameof(handler));
             flags = flags.WithDefaultCategory(request.Command); // see the note in SendAsync
@@ -815,8 +815,8 @@ namespace StackExchange.Redis
             ref RespRequestFrame request,
             CommandFlags flags,
             IRespHandler<TResult> handler,
-            IRespPreambleGate? gate = null,
-            CancellationToken cancellationToken = default)
+            IRespPreambleGate? gate,
+            CancellationToken cancellationToken)
         {
             if (handler is null) throw new ArgumentNullException(nameof(handler));
             flags = flags.WithDefaultCategory(request.Command); // see the note in SendAsync
@@ -850,7 +850,7 @@ namespace StackExchange.Redis
             IRespHandler<TResult> handler,
             IRespPreambleGate? gate,
             out RespRequest retained,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
             if (handler is null) throw new ArgumentNullException(nameof(handler));
             flags = flags.WithDefaultCategory(request.Command); // see the note in SendAsync
