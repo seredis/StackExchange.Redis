@@ -153,16 +153,6 @@ jobs:
           # out a replica that has never synced, so the new core saw a cluster with no replicas.
           LOAD="--repl-diskless-load swapdb"
 
-          # Redis 8.12 refuses to start a cluster node whose bus port is unauthenticated - tls-cluster is off
-          # here - unless told the port is reachable by trusted hosts only, which on a CI runner it is. Older
-          # servers reject the option outright, so it is passed only to a server that knows it.
-          CLUSTER_OPTS=""
-          VERSION=$(redis-server --version | sed -n 's/.*v=\([0-9.]*\).*/\1/p')
-          if [ "$(printf '%s\n' 8.12 "$VERSION" | sort -V | head -n1)" = "8.12" ]; then
-            CLUSTER_OPTS="--cluster-bus-port-protected-mode no"
-          fi
-          echo "redis $VERSION; cluster options: ${CLUSTER_OPTS:-none}"
-
           redis-server ../Basic/primary-6379.conf $LOAD &
           redis-server ../Basic/replica-6380.conf $LOAD &
           redis-server ../Basic/secure-6381.conf $LOAD &
@@ -173,7 +163,7 @@ jobs:
 
           if [ "$TOPOLOGY" = "full" ]; then
             for p in 7000 7001 7002 7003 7004 7005; do
-              redis-server "../Cluster/cluster-$p.conf" --dir ../Cluster $LOAD $CLUSTER_OPTS &
+              redis-server "../Cluster/cluster-$p.conf" --dir ../Cluster $LOAD &
             done
             redis-server ../Sentinel/redis-7010.conf $LOAD &
             redis-server ../Sentinel/redis-7011.conf $LOAD &
