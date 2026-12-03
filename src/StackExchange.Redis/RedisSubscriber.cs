@@ -139,6 +139,31 @@ namespace StackExchange.Redis
         }
 
         /// <summary>
+        /// Gets which server to send a publish for this channel to: the server the channel is subscribed on, unless that
+        /// server does not satisfy the caller's primary/replica demand, in which case <see langword="null"/>, so that
+        /// normal server selection applies.
+        /// </summary>
+        /// <remarks>
+        /// A subscription stays where it was made, even after a role change (a subscription works on a replica too), so the
+        /// server it is on can be a replica by the time of a publish that demands a primary, or vice versa; sending the
+        /// publish there regardless would fail it, even though a suitable server is known (main #3357, #3380).
+        /// </remarks>
+        internal ServerEndPoint? GetPublishServer(in RedisChannel channel, CommandFlags flags)
+        {
+            var server = GetSubscribedServer(channel);
+            if (server is not null)
+            {
+                switch (CommandFlagsInternal.GetPrimaryReplicaFlags(flags))
+                {
+                    case CommandFlags.DemandMaster when server.IsReplica:
+                    case CommandFlags.DemandReplica when !server.IsReplica:
+                        return null;
+                }
+            }
+            return server;
+        }
+
+        /// <summary>
         /// Whether any subscription names this endpoint, whether or not it is connected there.
         /// </summary>
         /// <remarks>
