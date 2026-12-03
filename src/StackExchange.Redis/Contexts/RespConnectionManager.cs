@@ -1631,7 +1631,7 @@ namespace StackExchange.Redis
         /// the answer would profile the wrong session, or keep profiling after someone stopped.
         /// </remarks>
         private object? StartProfile(
-            RespPayloadOperation operation, RedisCommand command, CommandFlags flags, int database, EndPoint? endpoint)
+            IProfiledOperation operation, RedisCommand command, CommandFlags flags, int database, EndPoint? endpoint)
         {
             if (endpoint is null) return null;
 
@@ -1659,7 +1659,7 @@ namespace StackExchange.Redis
             // Claiming "interactive" would be right most of the time, which is not the same as right.
             profile.SetEnqueued(null);
 
-            operation.Profile = profile;
+            operation.Diagnostics.HostState = profile; // RespPayloadOperation.Profile, RespExecOperation.Profile
             return profile;
         }
 
