@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Buffers;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using RESPite;
 using RESPite.Buffers;
 using RESPite.Messages;
@@ -45,6 +47,10 @@ namespace StackExchange.Redis.Protocol
         // Without these a decorator can ask nothing about what it is sending.
         private readonly ulong _keyMarks;
 
+        // The content hash, or 0 while nobody has asked: see GetHashCode. Never 0 once known (ComputeHash), so 0 can
+        // mean "not yet". Carried to every request derived from this one, and from the frame it was rendered in.
+        private readonly int _hash;
+
         internal RespRequest(
             byte[] array,
             RefCountedBuffer? lease,
@@ -56,7 +62,8 @@ namespace StackExchange.Redis.Protocol
             CommandFlags flags = CommandFlags.None,
             RedisCommand command = RedisCommand.UNKNOWN,
             int database = -1,
-            byte[]? prefix = null)
+            byte[]? prefix = null,
+            int hash = 0)
         {
             _array = array;
             Prefix = prefix;
@@ -64,6 +71,7 @@ namespace StackExchange.Redis.Protocol
             _offset = offset;
             _length = length;
             _keyMarks = keyMarks;
+            _hash = hash;
             Slot = slot;
             ArgCount = argCount;
             Flags = flags;
@@ -151,6 +159,7 @@ namespace StackExchange.Redis.Protocol
             _offset = source._offset;
             _length = source._length;
             _keyMarks = source._keyMarks;
+            _hash = source._hash;
             Slot = source.Slot;
             ArgCount = source.ArgCount;
             Flags = flags;
@@ -169,7 +178,7 @@ namespace StackExchange.Redis.Protocol
             var array = ArrayPool<byte>.Shared.Rent(Math.Max(span.Length, 1));
             span.CopyTo(array);
             return new RespRequest(
-                array, RefCountedBuffer.Adopt(array, array.Length), 0, span.Length, _keyMarks, Slot, ArgCount, Flags, Command, Database, Prefix);
+                array, RefCountedBuffer.Adopt(array, array.Length), 0, span.Length, _keyMarks, Slot, ArgCount, Flags, Command, Database, Prefix, _hash);
         }
 
         /// <summary>Take a reference of our own on these bytes, rather than copying them.</summary>
@@ -234,7 +243,7 @@ namespace StackExchange.Redis.Protocol
         {
             var span = Span;
             var array = span.ToArray();
-            return new RespRequest(array, lease: null, 0, array.Length, _keyMarks, Slot, ArgCount, Flags, Command, Database);
+            return new RespRequest(array, lease: null, 0, array.Length, _keyMarks, Slot, ArgCount, Flags, Command, Database, hash: _hash);
         }
 
         /// <summary>
@@ -247,7 +256,7 @@ namespace StackExchange.Redis.Protocol
         {
             var span = Span;
             span.CopyTo(into.AsSpan(offset));
-            return new RespRequest(into, lease: null, offset, span.Length, _keyMarks, Slot, ArgCount, Flags, Command, Database);
+            return new RespRequest(into, lease: null, offset, span.Length, _keyMarks, Slot, ArgCount, Flags, Command, Database, hash: _hash);
         }
 
         /// <summary>
@@ -295,12 +304,60 @@ namespace StackExchange.Redis.Protocol
 
         /// <inheritdoc/>
         /// <remarks>
-        /// <b>Computed when asked, not when the request is made.</b> Only the client-side cache asks, and every
-        /// request used to pay for it at construction - a pass over the whole payload, so a large <c>SET</c> hashed
-        /// its value on every send, cached or not. <see cref="Equals(RespRequest)"/> loses nothing by not
-        /// comparing a stored hash first: a dictionary calls it only once the hash codes it stored already match.
+        /// <para>
+        /// <b>Computed once, and only when asked.</b> Only the client-side cache asks, and every request used to pay
+        /// for it at construction - a pass over the whole payload, so a large <c>SET</c> hashed its value on every
+        /// send, cached or not, and a cache miss hashed once per copy it made of the key.
+        /// </para>
+        /// <para>
+        /// So the hash lives on the <see cref="RespRequestFrame"/>, the one instance the cache path passes by
+        /// reference: the cache asks the frame (<see cref="RespRequestFrame.AsHashedLookupKey"/>), and every request
+        /// derived from it afterwards - lookup views, the detached fill key, the stored copy - carries the answer.
+        /// A request that arrives without one (built some other way) computes it here; the write-back keeps it for
+        /// that copy's later calls, and is a benign race, since every thread writes the same value.
+        /// </para>
+        /// <para>
+        /// <see cref="Equals(RespRequest)"/> does not compare hashes first: a dictionary calls it only once the hash
+        /// codes it stored already match.
+        /// </para>
         /// </remarks>
-        public override int GetHashCode() => RedisValue.GetHashCode(Span);
+        public override int GetHashCode()
+        {
+            var hash = _hash;
+            if (hash == 0) Unsafe.AsRef(in _hash) = hash = ComputeHash(Span);
+            return hash;
+        }
+
+        /// <summary>The hash, if it is already known; 0 otherwise. For passing on to a derived request.</summary>
+        internal int KnownHash => _hash;
+
+        /// <summary>The one place a request's content is hashed. Never 0, so 0 can mean "not computed".</summary>
+        internal static int ComputeHash(ReadOnlySpan<byte> span)
+        {
+            CountHash();
+            var hash = RedisValue.GetHashCode(span);
+            return hash == 0 ? 1 : hash;
+        }
+
+        /// <summary>How many times this thread has hashed request content: lets tests pin "once per request".</summary>
+        /// <remarks>
+        /// Per thread, so concurrent tests cannot see each other's work. Counted in DEBUG builds only (see
+        /// <see cref="CountsHashes"/>): always zero in Release, so tests that read it skip there.
+        /// </remarks>
+        internal static long HashComputations => t_hashComputations;
+
+        /// <summary>Whether <see cref="HashComputations"/> is maintained by this build.</summary>
+#if DEBUG
+        internal static bool CountsHashes => true;
+#else
+        internal static bool CountsHashes => false;
+#endif
+
+        [Conditional("DEBUG")]
+        private static void CountHash() => t_hashComputations++;
+
+        [ThreadStatic]
+        private static long t_hashComputations;
 
         /// <inheritdoc/>
         /// <remarks>

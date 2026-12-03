@@ -1341,7 +1341,7 @@ namespace StackExchange.Redis
                 // Not under CacheNoLocalServe: the in-flight reply answers a question asked before this
                 // one, and the wait resolves by re-probing the cache - both are what that flag declines.
                 if ((flags & CommandFlags.CacheNoLocalServe) == 0
-                    && cache.TryAwaitInFlight(request.AsLookupKey(), executor.Database, out var pending))
+                    && cache.TryAwaitInFlight(request.AsHashedLookupKey(), executor.Database, out var pending))
                 {
                     return AwaitShared(executor, request.Detach(flags), pending, handler, cache, context.CachePolicy, cancellationToken);
                 }
@@ -1669,7 +1669,7 @@ namespace StackExchange.Redis
                 return false;
             }
 
-            if (!cache.TryGet(request.AsLookupKey(), executor.Database, policy, out var hit, out var refresh, out var reuse))
+            if (!cache.TryGet(request.AsHashedLookupKey(), executor.Database, policy, out var hit, out var refresh, out var reuse))
             {
                 result = default;
                 return false;

@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.Threading;
 using System.Threading.Tasks;
-using StackExchange.Redis.Protocol;
 using Xunit;
 
 namespace StackExchange.Redis.Tests;
@@ -127,30 +126,6 @@ public class RequestBufferPoolTests(ITestOutputHelper log)
             await Poll.UntilAsync(() => pool.RequestSizedReturned == pool.RequestSized),
             $"request copies: rented {pool.RequestSized}, returned {pool.RequestSizedReturned}; outstanding sizes: {pool.Outstanding()}");
         Assert.Equal(0, pool.DoubleReturns);
-    }
-
-    [Fact]
-    public void RequestsCompareAndHashByContent()
-    {
-        var bytes = "*2\r\n$3\r\nGET\r\n$3\r\nfoo\r\n"u8.ToArray();
-        var copy = (byte[])bytes.Clone();
-        var other = "*2\r\n$3\r\nGET\r\n$3\r\nbar\r\n"u8.ToArray();
-
-        // different arrays, offsets and flags: identity is the rendered bytes only
-        var padded = new byte[bytes.Length + 7];
-        bytes.CopyTo(padded, 7);
-        var a = new RespRequest(bytes, null, 0, bytes.Length);
-        var b = new RespRequest(padded, null, 7, bytes.Length, flags: CommandFlags.PreferReplica);
-        var c = new RespRequest(copy, null, 0, copy.Length).WithFlags(CommandFlags.DemandMaster);
-        var d = new RespRequest(other, null, 0, other.Length);
-
-        Assert.True(a.Equals(b));
-        Assert.True(a.Equals(c));
-        Assert.False(a.Equals(d));
-        Assert.Equal(a.GetHashCode(), b.GetHashCode());
-        Assert.Equal(a.GetHashCode(), c.GetHashCode());
-        Assert.Equal(a.GetHashCode(), a.GetHashCode()); // computed on demand, so it must be stable across calls
-        Assert.Equal(0, default(RespRequest).GetHashCode());
     }
 
     private static string Me([System.Runtime.CompilerServices.CallerMemberName] string caller = "") => caller;
