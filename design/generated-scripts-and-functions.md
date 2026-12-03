@@ -43,7 +43,7 @@ generated code can do things a hand-written call can't, such as hashing at build
   it silently leaves stale cache entries.
 - **The same declaration model for every kind of server-side code.** Scripts and functions differ only in
   how the code gets onto the server and what the call is named; the binding and calling half should be
-  shared, so that anything else of the same shape later (see §9) is a new kind, not a
+  shared, so that anything else of the same shape later (see §10) is a new kind, not a
   new feature.
 
 **Non-goals**
@@ -345,14 +345,82 @@ and `RespFragmentGenerator` is the precedent for a consumer-facing generator tha
 protocol types. The Lua lexer is small and self-contained, so it belongs in that project with its own unit tests
 (strings, long brackets of every level, comments, `@` inside each, unterminated forms).
 
-## 9. Further engines
+## 9. The general case: declared commands
+
+The `marc/respite` branch (the v3 spike that became v4) had a general generator for **every** command, not just
+scripts: `eng/StackExchange.Redis.Build/RespCommandGenerator.cs` (about 1,400 lines), driving about 260 declarations in
+`src/RESPite.StackExchange.Redis`. The declaration model:
+
+```csharp
+[RespCommand]
+public static partial RespOperation<long> HDel(this in HashCommands context, RedisKey key, RedisValue[] fields);
+
+[RespCommand(Parser = "ExpireResultParser.Default")]
+private static partial RespOperation<ExpireResult[]> HExpire(this in HashCommands context,
+    RedisKey key, long seconds,
+    [RespIgnore(ExpireWhen.Always)] ExpireWhen when,      // omitted from the command when it has this value
+    [RespPrefix("FIELDS"), RespPrefix] RedisValue[] fields); // "FIELDS", then the count, then the fields
+```
+
+- the command name comes from the method name, or from `[RespCommand("NAME")]`;
+- a `RedisKey` parameter (or `[RespKey]`) is a key; everything else is an argument;
+- `[RespPrefix("TOKEN")]` writes a literal ahead of a parameter, and `[RespPrefix]` with no token writes a
+  collection's **count**: exactly the `numkeys` / `FIELDS n` shape;
+- `[RespIgnore(value)]` drops a parameter, and its prefixes, when it has that value; null and empty collections
+  are always dropped. So optional clauses are declared, not branched;
+- `Parser =` names the reply parser, and `Formatter =` is an escape hatch for shapes the attributes can't express.
+
+What it emitted: one formatter per distinct parameter shape (shared across methods with the same shape), which
+computes the argument count as constants plus each optional or collection parameter's contribution, writes literals
+and parameters in order, and honours the command map.
+
+**This is the same binding layer this note needs (§2, §4), already worked out for the general case.** A function
+call is just a declared command:
+
+```csharp
+// what [RedisFunction("count")] would mean, spelled as a declared command
+[RespCommand("FCALL")]
+partial ValueTask<long> CountAsync(this SomeContext ctx,
+    [RespPrefix("count"), RespPrefix] ReadOnlySpan<RedisKey> keys, long max);
+```
+
+`EVALSHA` is the same shape, plus the script-only provisioning and repair (§6). So the suggestion is to **build
+one generator for declared commands, and make `[RedisScript]` and `[RedisFunction]` specialisations of it**: the
+function attribute supplies the command and the leading literal; the script attribute adds the body, the
+`@name` rewrite and the provisioning. Lists (§4), key handling, reply handlers and the generated method shape are
+then defined once.
+
+**For external callers** this is the bigger prize. Today an ad-hoc or module command is `Execute(string, ...)`
+returning `RedisResult`, or a hand-written call through the interpolated builder (`docs/Execute.md`). A public
+`[RespCommand]` gives a third option: declare the command once, as a typed method, and get correct framing, key
+handling (prefix, slot, cache invalidation marks), command-map handling and typed replies without touching the
+protocol. That covers module commands as well as functions, and it targets the same public builder the library
+itself uses.
+
+**What to bring over, and what not to:**
+
+- *Bring:* the declaration model and its attributes (renamed to fit v4), the shared-formatter idea, the
+  count/optional/literal rules and their diagnostics.
+- *Retarget:* emit calls through v4's `RespRequestBuilder` (the interpolated writer that replaced the spike's manual
+  `RespWriter`), returning `ValueTask<T>` with `IRespHandler<T>` handlers, rather than `RespOperation<T>` and
+  parsers. The retry category and cache flags already follow from the command, as they do for hand-written
+  methods.
+- *Reconsider:* the spike's attributes are `[Conditional("DEBUG")]`, which suited a library generating its own
+  code. For consumers they need to be ordinary public attributes, part of the API review.
+- *Don't* mass-convert v4's hand-written group methods. They are already one-liners through the builder
+  (`$"{RedisCommand.HDEL}{key}{fields}"`), they carry documentation and edge cases (empty-list short-circuits,
+  command-map fallbacks, version gates), and they are tested. The generator earns its place on new commands with
+  option-heavy shapes, where hand-written counting is where mistakes happen, and on everything external.
+  Converting a sample of the existing methods is still worth doing as a test of the model's coverage.
+
+## 10. Further engines
 
 Separating binding from the kind (§2), with functions as opaque names, means other server-side code of the same
 shape ("call named code with keys and arguments") needs at most a new kind: the binding, keys, routing, reply
 handling and generated method stay as they are. That's the main argument for doing the split now, while there
 are two cases to generalise from, rather than adding a second case to code written for one.
 
-## 10. Open questions
+## 11. Open questions
 
 1. The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
    `RespScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
@@ -364,13 +432,17 @@ are two cases to generalise from, rather than adding a second case to code writt
 5. Should `Scripts.EvaluateAsync(string, ...)` move onto the same descriptor internally, so there is one path?
 6. The `IServer` function-administration surface (§7): method names and return shapes (`FUNCTION LIST` and
    `STATS` replies want types of their own), and the v4 context-surface equivalent.
+7. A general `[RespCommand]` generator (§9): agreed as the base for scripts and functions? Public for consumers
+   from the start, or internal first?
 
-## 11. Suggested spike order
+## 12. Suggested spike order
 
-1. The Lua lexer and `@name` rewrite, with tests. No runtime dependency, and it settles §4.
-2. The runtime descriptor and send path for scripts, reusing the existing gate and #3398's repair, called by hand.
-3. The generator for `[RedisScript]`, against step 2.
-4. `[RedisFunction]`: positional binding, `FCALL` / `FCALL_RO`, `FunctionNotFound` classification. Small once 1–3
-   exist.
-5. Independently of 1–4: the `IServer` function-administration commands, as ordinary commands (the
+1. The declared-command generator (§9), retargeted at v4's builder, proven on a sample of existing commands and on
+   `FCALL`.
+2. The Lua lexer and `@name` rewrite, with tests. No runtime dependency, and it settles §4.
+3. The runtime descriptor and send path for scripts, reusing the existing gate and #3398's repair, called by hand.
+4. `[RedisScript]`, as a specialisation of step 1, against step 3.
+5. `[RedisFunction]`, as a specialisation of step 1: positional binding, `FCALL` / `FCALL_RO`, `FunctionNotFound`
+   classification. Small once step 1 exists.
+6. Independently of the rest: the `IServer` function-administration commands, as ordinary commands (the
    `implement-resp-command` skill), and the coverage-ledger update.
