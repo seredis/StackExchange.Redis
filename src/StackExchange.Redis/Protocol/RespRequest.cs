@@ -39,7 +39,6 @@ namespace StackExchange.Redis.Protocol
         private readonly RefCountedBuffer? _lease;   // null => BORROWED: this key owns no reference
         private readonly int _offset;
         private readonly int _length;
-        private readonly int _hash;
 
         // carried over from the frame, because an executor decorator sees only a request. Routing needs the
         // slot; a cache needs the key marks to register dependencies; retry and cacheability need the flags.
@@ -64,7 +63,6 @@ namespace StackExchange.Redis.Protocol
             _lease = lease;
             _offset = offset;
             _length = length;
-            _hash = RedisValue.GetHashCode(array.AsSpan(offset, length));
             _keyMarks = keyMarks;
             Slot = slot;
             ArgCount = argCount;
@@ -144,8 +142,7 @@ namespace StackExchange.Redis.Protocol
         internal RespRequest WithFlags(CommandFlags flags)
             => flags == Flags ? this : new RespRequest(this, flags);
 
-        // the same bytes, lease and metadata - including the hash, which there is no reason to recompute - with
-        // different flags; a struct copy, so the lease is shared exactly as passing the request by value shares it
+        // the same bytes, lease and metadata with different flags; a struct copy, so the lease is shared exactly as passing the request by value shares it
         private RespRequest(in RespRequest source, CommandFlags flags)
         {
             _array = source._array;
@@ -153,7 +150,6 @@ namespace StackExchange.Redis.Protocol
             _lease = source._lease;
             _offset = source._offset;
             _length = source._length;
-            _hash = source._hash;
             _keyMarks = source._keyMarks;
             Slot = source.Slot;
             ArgCount = source.ArgCount;
@@ -292,14 +288,19 @@ namespace StackExchange.Redis.Protocol
         /// the same command with different <see cref="CommandFlags"/> are asking the same question.
         /// </remarks>
         public bool Equals(RespRequest other)
-            => _hash == other._hash && _length == other._length && Span.SequenceEqual(other.Span);
+            => _length == other._length && Span.SequenceEqual(other.Span);
 
         /// <inheritdoc/>
         public override bool Equals(object? obj) => obj is RespRequest other && Equals(other);
 
         /// <inheritdoc/>
-        /// <remarks>Computed once, when the key is detached, while the bytes are already in cache.</remarks>
-        public override int GetHashCode() => _hash;
+        /// <remarks>
+        /// <b>Computed when asked, not when the request is made.</b> Only the client-side cache asks, and every
+        /// request used to pay for it at construction - a pass over the whole payload, so a large <c>SET</c> hashed
+        /// its value on every send, cached or not. <see cref="Equals(RespRequest)"/> loses nothing by not
+        /// comparing a stored hash first: a dictionary calls it only once the hash codes it stored already match.
+        /// </remarks>
+        public override int GetHashCode() => RedisValue.GetHashCode(Span);
 
         /// <inheritdoc/>
         /// <remarks>

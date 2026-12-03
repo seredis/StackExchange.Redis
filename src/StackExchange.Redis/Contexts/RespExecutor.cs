@@ -60,6 +60,13 @@ namespace StackExchange.Redis
         /// </remarks>
         internal virtual ConnectionMultiplexer? Multiplexer => null;
 
+        /// <summary>Where a large request's own copy is rented from: the configured <c>RequestBufferPool</c>, or null.</summary>
+        /// <remarks>
+        /// Null means <see cref="System.Buffers.ArrayPool{T}.Shared"/>, as before. Only what an operation holds until
+        /// it is written comes from here; see <c>RespPayloadOperation.Attach</c> for which requests that is.
+        /// </remarks>
+        internal virtual System.Buffers.MemoryPool<byte>? RequestBufferPool => null;
+
         /// <summary>The multiplexer a context reports publicly, as <see cref="RespContext.Multiplexer"/>.</summary>
         /// <remarks>
         /// <para>
