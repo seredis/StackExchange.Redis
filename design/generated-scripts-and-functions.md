@@ -34,7 +34,7 @@ generated code can do things a hand-written call can't, such as hashing at build
 
 - One declaration gives a strongly-typed method that is correct by construction: argument order, key/arg
   split, `numkeys`, routing, read-only command choice and reply parsing are all derived, not hand-written.
-- Parameters bound **by name**, checked at build time: an unknown or unused name is a build error.
+- Script parameters bound **by name**, checked at build time: an unknown or unused name is a build error.
 - The send path does no more work than a hand-written `EVALSHA`: no argument arrays, hash computed at build
   time, no per-call allocation beyond what the frame itself needs.
 - Keys always go through the same path as every other command (`AppendFormatted(RedisKey)`), so the
@@ -43,7 +43,7 @@ generated code can do things a hand-written call can't, such as hashing at build
   it silently leaves stale cache entries.
 - **The same declaration model for every kind of server-side code.** Scripts and functions differ only in
   how the code gets onto the server and what the call is named; the binding and calling half should be
-  shared, so that anything else of the same shape later (see §9) is a new provisioning strategy, not a
+  shared, so that anything else of the same shape later (see §9) is a new kind, not a
   new feature.
 
 **Non-goals**
@@ -59,24 +59,25 @@ Every variant has the same **call shape**:
 > a named callable · its keys (which route the command) · its other arguments · whether it is read-only
 > · how to read the reply
 
-What differs is **provisioning**, i.e. how the code comes to exist on the server, and what the call command
-is:
+What differs is **who provisions the code**, and what the call command is:
 
 | | Provisioned by | Called by | Missing on the server | Persistence |
 |---|---|---|---|---|
-| Script | `SCRIPT LOAD <body>` (or `EVAL <body>`) | `EVALSHA <sha> numkeys keys... args...` / `EVALSHA_RO` | `NOSCRIPT ...` | none: lost on restart, `SCRIPT FLUSH` |
-| Function | `FUNCTION LOAD [REPLACE] <library>` | `FCALL <name> numkeys keys... args...` / `FCALL_RO` | `ERR Function not found` | persisted (AOF), replicated to replicas, **not** propagated across cluster shards |
+| Script | **the client**, on demand: `SCRIPT LOAD <body>` (or `EVAL <body>`) | `EVALSHA <sha> numkeys keys... args...` / `EVALSHA_RO` | `NOSCRIPT ...`, repaired by the client | none: lost on restart, `SCRIPT FLUSH` |
+| Function | **whoever deploys the server**: `FUNCTION LOAD`, outside the execution pipeline | `FCALL <name> numkeys keys... args...` / `FCALL_RO` | `ERR Function not found`, reported, not repaired | persisted (AOF), replicated to replicas, **not** propagated across cluster shards |
 
-So the generator should be two layers:
+So the generator has two layers:
 
-1. **Binding** (shared): read the method signature, bind parameters to keys/args by name, rewrite the body,
-   pick the reply handler, emit the method body that renders `<call> <id> numkeys keys... args...`.
-2. **Provisioning** (per kind): what `<call>` and `<id>` are, what the provisioning payload is, and how a
-   "missing" error is recognised and repaired.
+1. **Binding** (shared): read the method signature, bind parameters to keys and arguments, pick the reply
+   handler, and emit the method body that renders `<call> <id> numkeys keys... args...`.
+2. **Kind** (per kind): what `<call>` and `<id>` are, and what happens when the server doesn't have the code.
+   For a script the client can always repair that, because it holds the body. For a function it can't and
+   shouldn't (§7), so the function is an **opaque name**.
 
-Function libraries already name their engine in the payload (`#!lua name=mylib`); the server docs say only
-that "currently, `<engine name>` must be `lua`". So the provisioning layer is keyed by kind and engine, not
-hard-wired to Lua.
+That makes "an opaque named callable with keys and arguments" the general case, and scripts the one kind the
+client also provisions. Anything else of the same shape (function libraries already name their engine,
+`#!lua name=mylib`, and the server docs say only that "currently, `<engine name>` must be `lua`") is a new kind
+at most, and needs nothing from the binding layer.
 
 ## 3. Declaration
 
@@ -85,9 +86,9 @@ hard-wired to Lua.
 [RedisScript("<lua>", ReadOnly = true)]
 public static partial ValueTask<long> CountAsync(this SomeContext ctx, RedisKey key, CancellationToken cancellationToken = default);
 
-// a function: provisioned by its library, called by its name
-[RedisFunction("mylib", "<lua>", Flags = RedisFunctionFlags.NoWrites)]
-public static partial ValueTask<long> CountFnAsync(this SomeContext ctx, RedisKey key, CancellationToken cancellationToken = default);
+// a function: an opaque name, deployed by someone else; no body
+[RedisFunction("count", ReadOnly = true)]
+public static partial ValueTask<long> CountFnAsync(this SomeContext ctx, RedisKey key, long max, CancellationToken cancellationToken = default);
 ```
 
 - **The target type is specific, not generic** (`SomeContext`, not `<T> where T : IRespKeyspaceTarget`): an
@@ -97,14 +98,21 @@ public static partial ValueTask<long> CountFnAsync(this SomeContext ctx, RedisKe
   blocking-context mechanism rather than a generated twin.
 - **`CancellationToken` is optional on the generated public method**, following the public surface's
   convention, but always passed through internally.
-- **Read-only** is a named argument on the attribute (`ReadOnly = true` for scripts; `NoWrites` among the
-  function flags), not `System.ComponentModel.ReadOnlyAttribute`, which is about designers and property
-  grids. It selects `EVALSHA_RO` / `FCALL_RO`, and the read-only retry category, exactly as
-  `Scripts.EvaluateReadOnlyAsync` does today (including the command-map fallback in `ForReadOnlyScript`).
+- **Read-only** is a named argument on the attribute (`ReadOnly = true`), not
+  `System.ComponentModel.ReadOnlyAttribute`, which is about designers and property grids. It selects
+  `EVALSHA_RO` / `FCALL_RO` and the read-only retry category, exactly as `Scripts.EvaluateReadOnlyAsync` does
+  today (including the command-map fallback in `ForReadOnlyScript`). For a function it is a promise the server
+  checks: `FCALL_RO` against a function deployed without `no-writes` fails with an explicit error (§7), so a wrong
+  promise is caught, not acted on.
 
-## 4. Binding by name
+## 4. Binding
 
-**`@name` in the body refers to the parameter `name`.** `@` is not a token in Lua, so outside string literals
+**Functions bind positionally**, because there's no body to name things in: the `RedisKey` (or `[RedisKey]`)
+parameters, in declaration order, are the keys; the rest, in order, are the arguments. Nothing at build time can
+check that against the deployed function; a mismatch shows up when it runs, as with any stored-procedure client.
+The variable-length list rules below apply to functions too. Everything else in this section is about scripts.
+
+**For scripts, `@name` in the body refers to the parameter `name`.** `@` is not a token in Lua, so outside string literals
 and comments an `@identifier` can't be anything else. The generator needs a minimal lexer, not a parser: it must
 skip
 
@@ -142,25 +150,18 @@ rewrites `@keys` to `__keys`. Fixed parameters don't need a prologue. Open: whet
 | body is not a constant | the attribute argument must be a compile-time string |
 | a script that references `KEYS`/`ARGV` directly *and* uses `@names` (warning) | mixing makes the positions the reader sees wrong |
 
-**Functions use the same body text.** A function's callback receives its keys and arguments as parameters, and
-`KEYS`/`ARGV` are not available as globals in functions. But naming the callback's parameters `KEYS` and `ARGV`
-makes the same body text work unchanged:
-
-```lua
-#!lua name=mylib
-redis.register_function{function_name='count', callback=function(KEYS, ARGV) <rewritten body> end, flags={'no-writes'}}
-```
-
-Checked against Redis 8.12: a callback declared `function(KEYS, ARGV)` sees `KEYS[1]`, `ARGV[1]`, `#KEYS` and
-`#ARGV` as expected. So binding and rewriting are identical for both kinds; only the wrapping differs.
+An aside, in case generating function libraries is ever wanted as tooling (§7): a function's callback
+receives its keys and arguments as parameters, and `KEYS`/`ARGV` are not available as globals in functions, but
+declaring the callback as `function(KEYS, ARGV)` lets a script body run unchanged as a function. Checked against
+Redis 8.12: such a callback sees `KEYS[1]`, `ARGV[1]`, `#KEYS` and `#ARGV` as expected.
 
 ## 5. What the generator emits
 
 For each method:
 
-- a **static descriptor** holding what is constant: the rewritten body or library payload, the call id (the SHA1
-  hex for a script, the function name for a function), the read-only flag, and a lazily-rendered provisioning
-  frame (the cached `SCRIPT LOAD` frame, much as `RespScriptCache` holds one today);
+- a **static descriptor** holding what is constant: the call id (the SHA1 hex for a script, the function name
+  for a function) and the read-only flag; and, for a script only, the rewritten body and a lazily-rendered
+  `SCRIPT LOAD` frame (much as `RespScriptCache` holds one today);
 - the **method body**: build `<call> <id> numkeys`, append each key with `AppendFormatted(RedisKey)` and each
   argument with the matching `AppendFormatted` overload, then hand the frame and descriptor to a runtime entry
   point that sends it.
@@ -216,9 +217,45 @@ As today, with the hash now known at build time:
   shift the `EXEC` results.
 - `CommandFlags.NoScriptCache`, or a command map without `SCRIPT`, means `EVAL` every time.
 
-## 7. Provisioning: functions
+## 7. Functions: called, not provisioned
 
-Facts (from the server docs, and checked against Redis 8.12 where marked):
+**The execution pipeline never loads a function.** A function is an opaque name: the generated method sends
+`FCALL` / `FCALL_RO`, and if the server doesn't have it, that's reported, not repaired. Deploying functions is
+for whoever runs the server.
+
+Why:
+
+- **Functions are deployment artefacts, not client state.** They persist, replicate, and are shared by every
+  client of the server. The server docs already treat loading as an operational step: `redis-cli --cluster call
+  ... FUNCTION LOAD` across primaries, `--functions-rdb` for fresh nodes. It's the stored-procedure model: the
+  application calls procedures; it doesn't deploy them.
+- **Application credentials often can't load them.** `FUNCTION LOAD` is an administrative command that a
+  locked-down ACL denies to application users, so a client-side loader would fail exactly where it matters.
+- **Client-owned loading has no good answer to versioning.** Libraries are replaced as a whole and function
+  names are global, so two deployed versions of an application would either fight over `FUNCTION LOAD REPLACE`
+  during a rolling deploy, or need content-hashed names that persist until someone deletes them. A read-only call
+  served by a replica can't be repaired at all (a replica can't take a load), and neither can a call inside
+  `MULTI`.
+
+**What the client does:**
+
+- recognise `ERR Function not found` (a plain `ERR`, so by message) as a new `RedisErrorKind`, say
+  `FunctionNotFound`, with a message that says the function has to be deployed, rather than the server's bare
+  text;
+- send `FCALL_RO` for a read-only declaration and let the server enforce `no-writes`.
+
+**Administration goes on `IServer`**, outside the execution pipeline and alongside `ScriptLoad` / `ScriptFlush`,
+behind the same admin-mode guard: `FUNCTION LOAD [REPLACE]`, `DELETE`, `LIST`, `FLUSH`, `DUMP` / `RESTORE`,
+`STATS`, `KILL`. Each is a single server's operation, by design (functions don't propagate across shards, and
+`IServer` is per node), so deploying to a cluster is a loop over primaries in the caller's code, explicitly.
+This also settles the `FUNCTION *` rows in `docs/CommandCoverage.md`, currently deferred pending exactly this
+design (tracked from #2055).
+
+**Maybe, later: emitting a library from declarations.** If a declaration did carry a body, the generator could
+emit the library payload (using the `function(KEYS, ARGV)` wrapping from §4) as a constant or file for an admin
+to deploy. Tooling only, never loaded at runtime. Parked.
+
+Server facts this rests on (from the server docs, and checked against Redis 8.12 where marked):
 
 - `FUNCTION LOAD [REPLACE] <payload>`; the payload starts `#!lua name=<library>`. A library is loaded and replaced
   **as a whole**: selective updates of its functions aren't allowed.
@@ -233,45 +270,8 @@ Facts (from the server docs, and checked against Redis 8.12 where marked):
   primary needs its own load.
 - Redis 7.0 or later.
 
-**Grouping.** Every `[RedisFunction]` in a compilation with the same library name is generated into **one**
-library payload, since that's the unit the server loads. Each method contributes one `register_function`
-entry. Diagnostics: two methods with the same function name; a library split across inconsistent attributes.
-
-**Flags.** A `[Flags] enum RedisFunctionFlags { None, NoWrites, AllowOom, AllowStale, NoCluster, AllowCrossSlotKeys }`,
-mapped to the server's flag names. `NoWrites` also selects `FCALL_RO`.
-
-**Loading strategy.** Lazy, like scripts: send `FCALL`, and on `ERR Function not found`, load the library on
-the node that answered, then retry. The difference from scripts: a function call can't be repaired by sending the
-body inline (there's no `EVAL` equivalent), so the repair is load-then-retry, two round trips, once per primary.
-
-- Cluster: the call already went to the right shard's primary, so loading there is exactly the per-shard load
-  the docs ask for.
-- `FCALL_RO` served by a **replica**: a replica can't take `FUNCTION LOAD`. The load has to go to its primary and
-  replicate down, so the retry may race replication. Options: retry the call against the primary; or wait for
-  replication (`WAIT`); or treat "not found on a replica" as "go to the primary this once". Open.
-- A per-endpoint belief, as for scripts, so a known-loaded library skips nothing at all (there's no preamble to
-  skip; the belief only matters for deciding whether a "not found" is surprising).
-- An explicit, eager "provision now" entry point (load on every primary) is worth having for deployment
-  scripts, but isn't the default.
-
-**Versioning: the hard part.** Functions persist and are shared by every client of the server, so two
-deployed versions of an application can disagree about a library's contents.
-
-- *Replace in place* (`FUNCTION LOAD REPLACE`, library and function names as declared): simple, and the names are
-  readable in `FUNCTION LIST`. But during a rolling deploy, old and new instances keep replacing each other's
-  library, and an old instance can call a new function with old arguments.
-- *Content-addressed* (library and function names suffixed with a short hash of the library payload, such as
-  `mylib_3f2a9c1e` and `count_3f2a9c1e`): versions coexist safely, and the generated code only ever calls its
-  own. But every version persists until somebody deletes it, and `FUNCTION LIST` fills up.
-- Possibly both, chosen on the attribute (`Versioning = Replace | ContentHash`), with content hash as the default
-  and an explicit cleanup call that deletes `mylib_*` libraries other than the current one, opt-in only, since
-  it is a destructive server-wide operation.
-
-This needs a decision before any code.
-
-**Transactions.** `FCALL` inside `MULTI` works if the function exists; the load-and-retry repair can't run inside
-a transaction (the same constraint that makes scripts send `EVAL` there). So inside a transaction a missing
-function is an error, unless the library is provisioned first. Document it, or have the transaction pre-check.
+**Transactions.** `FCALL` inside `MULTI` is just another command; with no repair to run, there is nothing that
+can't happen inside a transaction (unlike scripts, which send `EVAL` there for that reason).
 
 ## 8. Lexer and rewriting: where it lives
 
@@ -282,27 +282,28 @@ protocol types. The Lua lexer is small and self-contained, so it belongs in that
 
 ## 9. Further engines
 
-Keeping provisioning separate from binding (§2) means another engine of the same shape ("load named code, call
-it by name with keys and arguments") is a new provisioning strategy plus whatever the payload header needs. The
-binding, keys, routing, reply handling and generated method shape stay as they are. That's the main argument
-for doing the split now, while there are two cases to generalise from, rather than adding a second case to code
-written for one.
+Separating binding from the kind (§2), with functions as opaque names, means other server-side code of the same
+shape ("call named code with keys and arguments") needs at most a new kind: the binding, keys, routing, reply
+handling and generated method stay as they are. That's the main argument for doing the split now, while there
+are two cases to generalise from, rather than adding a second case to code written for one.
 
 ## 10. Open questions
 
-1. Versioning for functions: replace, content-hash, or both (§7)?
-2. Read-only function calls served by replicas: how to provision (§7)?
-3. The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
-   `RespScript` also be a supported way to call a script by hand?
-4. Variable-length lists (§4): is one key list plus one argument list enough? `params`?
-5. `RedisResult` as a supported reply type, or `RespResult` only?
-6. Unused parameter as error vs warning.
-7. Should `Scripts.EvaluateAsync(string, ...)` move onto the same descriptor internally, so there is one path?
+1. The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
+   `RespScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
+2. Variable-length lists (§4): is one key list plus one argument list enough? `params`?
+3. `RedisResult` as a supported reply type, or `RespResult` only?
+4. Unused script parameter as error vs warning.
+5. Should `Scripts.EvaluateAsync(string, ...)` move onto the same descriptor internally, so there is one path?
+6. The `IServer` function-administration surface (§7): method names and return shapes (`FUNCTION LIST` and
+   `STATS` replies want types of their own), and the v4 context-surface equivalent.
 
 ## 11. Suggested spike order
 
 1. The Lua lexer and `@name` rewrite, with tests. No runtime dependency, and it settles §4.
 2. The runtime descriptor and send path for scripts, reusing the existing gate and #3398's repair, called by hand.
 3. The generator for `[RedisScript]`, against step 2.
-4. Functions: descriptor, `FunctionNotFound` classification, load-and-retry, grouping into libraries. After §7's
-   versioning decision.
+4. `[RedisFunction]`: positional binding, `FCALL` / `FCALL_RO`, `FunctionNotFound` classification. Small once 1–3
+   exist.
+5. Independently of 1–4: the `IServer` function-administration commands, as ordinary commands (the
+   `implement-resp-command` skill), and the coverage-ledger update.
