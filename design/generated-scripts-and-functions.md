@@ -364,11 +364,29 @@ private static partial RespOperation<ExpireResult[]> HExpire(this in HashCommand
 
 - the command name comes from the method name, or from `[RespCommand("NAME")]`;
 - a `RedisKey` parameter (or `[RespKey]`) is a key; everything else is an argument;
-- `[RespPrefix("TOKEN")]` writes a literal ahead of a parameter, and `[RespPrefix]` with no token writes a
-  collection's **count**: exactly the `numkeys` / `FIELDS n` shape;
-- `[RespIgnore(value)]` drops a parameter, and its prefixes, when it has that value; null and empty collections
-  are always dropped. So optional clauses are declared, not branched;
 - `Parser =` names the reply parser, and `Formatter =` is an escape hatch for shapes the attributes can't express.
+
+**The strongest part is keywords.** Most commands are a key or two plus a collection of keyword clauses, and that
+is exactly where hand-written counting and branching goes wrong. The spike made each clause part of the
+parameter it belongs to:
+
+| Attribute | Writes | Example |
+|---|---|---|
+| `[RespPrefix("TOKEN")]` | a literal before the parameter | `[RespPrefix("WEIGHTS")] double[]? weights` → `WEIGHTS 1 2` |
+| `[RespPrefix]` (no token) | the collection's **count** before it | `[RespPrefix("FIELDS"), RespPrefix] RedisValue[] fields` → `FIELDS 2 f1 f2` |
+| `[RespSuffix("TOKEN")]` | a literal after the parameter | `[RespSuffix("WITHSCORES")] RedisKey[] keys` → `k1 k2 WITHSCORES` |
+| `[RespIgnore(value)]` | nothing, parameter and its literals included, when it has that value | `[RespIgnore(ExpireWhen.Always)] ExpireWhen when` |
+| nullable type / empty collection | nothing, likewise | `[RespPrefix("AGGREGATE")] Aggregate? aggregate = null` |
+
+- the ignore value can be a bool, string, integer or enum value; for `RedisValue` / `RedisKey`, `null` means "has
+  no value";
+- enum values are written as their tokens (`AGGREGATE SUM`);
+- several literals can stack on one parameter (`FIELDS`, then the count);
+- the argument count follows automatically: constants, plus each optional parameter's contribution only when it
+  is present, including its literals.
+
+So an optional clause is declared once, next to its value, instead of being an `if` in the method body plus a
+matching adjustment to the argument count.
 
 What it emitted: one formatter per distinct parameter shape (shared across methods with the same shape), which
 computes the argument count as constants plus each optional or collection parameter's contribution, writes literals
@@ -399,8 +417,8 @@ itself uses.
 
 **What to bring over, and what not to:**
 
-- *Bring:* the declaration model and its attributes (renamed to fit v4), the shared-formatter idea, the
-  count/optional/literal rules and their diagnostics.
+- *Bring:* the declaration model and its attributes (renamed to fit v4), above all the keyword rules (prefix,
+  suffix, count, ignore-when, nullable-means-optional), the shared-formatter idea, and their diagnostics.
 - *Retarget:* emit calls through v4's `RespRequestBuilder` (the interpolated writer that replaced the spike's manual
   `RespWriter`), returning `ValueTask<T>` with `IRespHandler<T>` handlers, rather than `RespOperation<T>` and
   parsers. The retry category and cache flags already follow from the command, as they do for hand-written
