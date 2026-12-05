@@ -70,6 +70,14 @@ namespace StackExchange.Redis.Protocol
             return new RespPayload(RefCountedBuffer.Adopt(buffer, buffer.Length), 0, value.Length);
         }
 
+        internal static RespPayload Create(in ReadOnlySequence<byte> sequence)
+        {
+            var length = checked((int)sequence.Length);
+            var buffer = ArrayPool<byte>.Shared.Rent(Math.Max(1, length));
+            sequence.CopyTo(buffer);
+            return new RespPayload(RefCountedBuffer.Adopt(buffer, buffer.Length), 0, length);
+        }
+
         /// <summary>
         /// Copy a reply into an array of its own that is <b>never</b> returned to a pool, so the GC - not a count -
         /// decides when it goes.

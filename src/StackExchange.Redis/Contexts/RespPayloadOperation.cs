@@ -630,6 +630,16 @@ namespace StackExchange.Redis
         /// </remarks>
         internal void Attach(in RespRequest request, CancellationToken cancellationToken, MemoryPool<byte>? pool = null)
         {
+            // This is performed if the request is fixed or
+            // if the request has already been taken from the pool.
+            if (request.TryShare(pool, out var memory, out var owner))
+            {
+                _flags = request.Flags;
+                SetRequest(memory, owner, cancellationToken);
+                Prefix = request.Prefix;
+                return;
+            }
+
             var span = request.Span;
             if (span.Length <= InlineRequestLimit)
             {
@@ -646,18 +656,7 @@ namespace StackExchange.Redis
                 return;
             }
 
-            // Shared only when no pool was configured: sharing keeps the builder's ArrayPool array alive until the
-            // write, and a caller who configured RequestBufferPool asked for that memory to be theirs. Copying costs
-            // one memcpy of a large request, and only for them; everyone else keeps the zero-copy hand-off.
-            if (pool is null && request.TryShare(out var memory, out var owner))
-            {
-                _flags = request.Flags;
-                SetRequest(memory, owner, cancellationToken);
-                Prefix = request.Prefix;
-                return;
-            }
-
-            Attach(request.Span, request.Flags, cancellationToken, request.Prefix, pool);
+            Attach(span, request.Flags, cancellationToken, request.Prefix, pool);
         }
 
         /// <summary>Begin a life for a request given as raw bytes, which are copied.</summary>
@@ -783,19 +782,20 @@ namespace StackExchange.Redis
             return payload;
         }
 
-        protected override RespPayload ParseFrame(in ReadOnlySequence<byte> frame)
+        protected override RespPayload ParseFrame(in ReadOnlySequence<byte> frame, MemoryPool<byte>? pool = null)
         {
-            var length = checked((int)frame.Length);
-            var buffer = ArrayPool<byte>.Shared.Rent(length);
-            try
+            if (pool != null)
             {
-                frame.CopyTo(buffer);
-                return Stamp(RespPayload.Create(new ReadOnlySpan<byte>(buffer, 0, length)));
+                var length = checked((int)frame.Length);
+                if (length <= pool.MaxBufferSize)
+                {
+                    var buffer = RefCountedBuffer.Rent(length, pool);
+                    frame.CopyTo(buffer.GetSpan());
+                    return Stamp(new RespPayload(buffer, 0, length));
+                }
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
+
+            return Stamp(RespPayload.Create(frame));
         }
 
         /// <summary>Await and throw away an operation's reply, so it recycles.</summary>

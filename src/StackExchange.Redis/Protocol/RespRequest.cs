@@ -182,6 +182,7 @@ namespace StackExchange.Redis.Protocol
         }
 
         /// <summary>Take a reference of our own on these bytes, rather than copying them.</summary>
+        /// <param name="pool">Memory owner pool.</param>
         /// <param name="memory">The request bytes, valid until <paramref name="owner"/> is disposed.</param>
         /// <param name="owner">Disposing it releases the reference taken here, once.</param>
         /// <returns>False for a borrowed request, or one whose lease has already been released: copy instead.</returns>
@@ -190,9 +191,9 @@ namespace StackExchange.Redis.Protocol
         /// every command carried two arrays from the shared pool - and at pipeline depths beyond what the pool
         /// holds, allocated both. The frame is already reference-counted; sharing it is one interlocked add.
         /// </remarks>
-        internal bool TryShare(out ReadOnlyMemory<byte> memory, out IDisposable? owner)
+        internal bool TryShare(MemoryPool<byte>? pool, out ReadOnlyMemory<byte> memory, out IDisposable? owner)
         {
-            if (_lease is { } lease && _array is { } array && lease.TryAddRef())
+            if (_lease is { } lease && (lease.IsFixed || lease.BufferPool == pool) && _array is { } array && lease.TryAddRef())
             {
                 memory = new ReadOnlyMemory<byte>(array, _offset, _length);
                 owner = lease; // disposing a RefCountedBuffer releases one reference

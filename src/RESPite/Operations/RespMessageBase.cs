@@ -176,7 +176,7 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
     /// <summary>Turn a complete reply frame, spanning several segments, into the response value.</summary>
     /// <param name="frame">The whole frame, including its prefix.</param>
     /// <remarks>See <see cref="ParseFrame(ReadOnlySpan{byte})"/>; this is the multi-segment twin.</remarks>
-    protected virtual TResponse ParseFrame(in ReadOnlySequence<byte> frame)
+    protected virtual TResponse ParseFrame(in ReadOnlySequence<byte> frame, MemoryPool<byte>? pool = null)
     {
         var reader = new RespReader(frame);
         if ((Volatile.Read(ref _state) & Flag_MetadataParser) == 0) reader.MoveNext();
