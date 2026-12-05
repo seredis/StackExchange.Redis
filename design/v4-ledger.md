@@ -104,7 +104,8 @@ Closed since the last update:
   Windows, PR #3427 (2026-12-04), a ledger-only change; green on re-run.
 - **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu), 2026-10-12
   (Windows net10.0), and again 2026-12-04 (Ubuntu, PR #3424, a docs-only change: `ChurnDoesNotDisableTheCache`
-  benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), purely async tests, clean locally over 25 class runs + 5 full suites. If it recurs,
+  benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), and 2026-12-05 (Ubuntu, PR #3431, also
+  docs-only: the same case, 16 sent, 10 KiB inbound), purely async tests, clean locally over 25 class runs + 5 full suites. If it recurs,
   take a dump mid-stall (the 2026-10-09 inline-completion stall was found that way) rather than retrying.
 - **`BacklogTests.TotalOutstandingIncludesBacklogQueue`** — intermittent and pre-existing (bisect put an
   unrelated commit at the same failure rate as the head). First suspect: the pings completing or faulting
