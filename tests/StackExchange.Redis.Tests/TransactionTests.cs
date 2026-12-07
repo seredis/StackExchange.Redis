@@ -108,6 +108,9 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
         RedisKey key = Me();
         db.KeyDelete(key);
         db.StringSet(key, "abc");
+        // PreferAny may go to the replica; wait until the write is there
+        await UntilConditionAsync(TimeSpan.FromSeconds(10), () => (string?)db.StringGet(key, CommandFlags.DemandReplica) == "abc");
+        Assert.Equal("abc", (string?)db.StringGet(key, CommandFlags.DemandReplica));
 
         var session = new ProfilingSession();
         conn.RegisterProfiler(() => session);
