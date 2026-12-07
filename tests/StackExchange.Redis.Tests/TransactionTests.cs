@@ -38,7 +38,7 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
 
     [Theory]
     [InlineData(CommandFlags.PreferReplica)]
-    [InlineData(CommandFlags.PreferAnyServer)]
+    [InlineData(CommandFlags.PreferAny)]
     public async Task PrimaryOnlyWorkWithPreferFlagsRunsOnThePrimary(CommandFlags flags)
     {
         await using var conn = Create(configuration: TestConfig.Current.PrimaryServerAndPort + "," + TestConfig.Current.ReplicaServerAndPort);
@@ -97,7 +97,7 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
     }
 
     [Fact]
-    public async Task ReadOnlyWorkWithPreferAnyServerSpreadsOverPrimaryAndReplica()
+    public async Task ReadOnlyWorkWithPreferAnySpreadsOverPrimaryAndReplica()
     {
         await using var conn = Create(configuration: TestConfig.Current.PrimaryServerAndPort + "," + TestConfig.Current.ReplicaServerAndPort);
         Assert.SkipUnless(
@@ -117,7 +117,7 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
         {
             var tran = db.CreateTransaction();
             var get = tran.StringGetAsync(key);
-            Assert.True(await tran.ExecuteAsync(CommandFlags.PreferAnyServer));
+            Assert.True(await tran.ExecuteAsync(CommandFlags.PreferAny));
             Assert.Equal("abc", await get);
         }
 

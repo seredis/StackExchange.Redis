@@ -82,7 +82,7 @@ public abstract class GetServerTestsBase(ITestOutputHelper output, SharedConnect
     }
 
     [Fact]
-    public async Task PreferAnyServerReadsFromPrimaryAndReplica() // #2974
+    public async Task PreferAnyReadsFromPrimaryAndReplica() // #2974
     {
         await using var conn = Create();
         var db = conn.GetDatabase();
@@ -91,7 +91,7 @@ public abstract class GetServerTestsBase(ITestOutputHelper output, SharedConnect
         for (int i = 0; i < 100; i++)
         {
             // NoRedirect: a read sent to a node that does not serve the slot fails rather than being quietly resent
-            var endpoint = await db.IdentifyEndpointAsync(key.Append(i.ToString()), CommandFlags.PreferAnyServer | CommandFlags.NoRedirect);
+            var endpoint = await db.IdentifyEndpointAsync(key.Append(i.ToString()), CommandFlags.PreferAny | CommandFlags.NoRedirect);
             Assert.NotNull(endpoint);
             if (conn.GetServer(endpoint).IsReplica) replica = true;
             else primary = true;

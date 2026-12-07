@@ -87,9 +87,11 @@ namespace StackExchange.Redis
         /// <summary>
         /// This operation can be performed on any available server, primary or replica, so that the load is spread over all of them;
         /// one server is picked per operation. Suitable for read operations only; operations that must run on a primary
-        /// still go to the primary. If combined with DemandMaster, PreferReplica or DemandReplica, that option takes precedence.
+        /// still go to the primary. Combining this with DemandMaster, PreferReplica or DemandReplica is not supported.
+        /// Because the chosen server can switch between the primary and replicas from call to call, a read may see
+        /// your own write on one call and not on the next.
         /// </summary>
-        PreferAnyServer = 16,
+        PreferAny = 16,
 
         // 32: used for "asking" flag; never user-specified, so not visible on the public API
 

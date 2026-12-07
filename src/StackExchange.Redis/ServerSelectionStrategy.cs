@@ -238,7 +238,7 @@ namespace StackExchange.Redis
                                 resendVia = server.IsSelectable(command, isMoved) ? server : null;
                                 break;
                             case CommandFlags.PreferMaster:
-                            case CommandFlags.PreferAnyServer:
+                            case CommandFlags.PreferAny:
                                 resendVia = server.IsSelectable(command, isMoved) ? server : FindReplica(server, command);
                                 break;
                             case CommandFlags.PreferReplica:
@@ -455,7 +455,7 @@ namespace StackExchange.Redis
                         testing = FindPrimary(endpoint, command);
                         if (testing is not null) return testing;
                         break;
-                    case CommandFlags.PreferAnyServer:
+                    case CommandFlags.PreferAny:
                         testing = FindAny(endpoint, command);
                         if (testing is not null) return testing;
                         break;

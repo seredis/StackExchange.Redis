@@ -185,8 +185,8 @@ public class FormatTests(ITestOutputHelper output) : TestBase(output)
 #else
     [InlineData(CommandFlags.PreferReplica, "PreferReplica")] // 2-bit flag is hit-and-miss
     [InlineData(CommandFlags.DemandReplica, "DemandReplica")] // 2-bit flag is hit-and-miss
-    [InlineData(CommandFlags.PreferAnyServer, "PreferAnyServer")]
-    [InlineData(CommandFlags.PreferAnyServer | CommandFlags.FireAndForget, "FireAndForget, PreferAnyServer")]
+    [InlineData(CommandFlags.PreferAny, "PreferAny")]
+    [InlineData(CommandFlags.PreferAny | CommandFlags.FireAndForget, "FireAndForget, PreferAny")]
 #endif
 
 #if NET8_0_OR_GREATER

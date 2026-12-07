@@ -78,7 +78,7 @@ namespace StackExchange.Redis
                                                                  | CommandFlags.DemandReplica
                                                                  | CommandFlags.PreferMaster
                                                                  | CommandFlags.PreferReplica
-                                                                 | CommandFlags.PreferAnyServer;
+                                                                 | CommandFlags.PreferAny;
 
         // the 5-bit retry-category severity region (bits 13-17); numerically equal to CommandRetryNever.
         // deliberately excludes CommandServerSpecific (bit 18), which is an orthogonal flag, not part of
@@ -90,7 +90,7 @@ namespace StackExchange.Redis
                                                          | CommandFlags.DemandReplica
                                                          | CommandFlags.PreferMaster
                                                          | CommandFlags.PreferReplica
-                                                         | CommandFlags.PreferAnyServer
+                                                         | CommandFlags.PreferAny
                                                          | (CommandFlags)1 // CommandFlags.HighPriority; obsolete-as-error, but still tolerated from callers
                                                          | CommandFlags.FireAndForget
                                                          | CommandFlags.NoRedirect
@@ -144,6 +144,7 @@ namespace StackExchange.Redis
             // apply the user-selectable flags, then fill in the default retry-category for this command
             // (WithDefaultCategory is a no-op if the caller already specified a CommandRetry* category)
             Flags = (flags & UserSelectableFlags).WithDefaultCategory(command);
+            ThrowIfPreferAnyCombined(Flags);
             if (primaryOnly) SetPrimaryOnly();
 
             CreatedDateTime = DateTime.UtcNow;
@@ -162,7 +163,7 @@ namespace StackExchange.Redis
                     break;
                 case CommandFlags.PreferMaster:
                 case CommandFlags.PreferReplica:
-                case CommandFlags.PreferAnyServer:
+                case CommandFlags.PreferAny:
                 default: // we will run this on the primary, then
                     Flags = SetPrimaryReplicaFlags(Flags, CommandFlags.DemandMaster);
                     break;
@@ -682,13 +683,20 @@ namespace StackExchange.Redis
             return new CommandKeyValuesKeyMessage(db, flags, command, key0, values, key1);
         }
 
+        private static void ThrowIfPreferAnyCombined(CommandFlags flags)
+        {
+            var preference = flags & MaskPrimaryServerPreference;
+            if ((preference & CommandFlags.PreferAny) != 0 && (preference & ~CommandFlags.PreferAny) != 0)
+            {
+                throw new ArgumentException("PreferAny cannot be combined with DemandMaster, PreferReplica or DemandReplica.", nameof(flags));
+            }
+        }
+
         internal static CommandFlags GetPrimaryReplicaFlags(CommandFlags flags)
         {
             // for the purposes of the switch, we only care about these bits
-            flags &= MaskPrimaryServerPreference;
-
-            // "any server" only applies on its own; any more specific primary/replica option wins
-            return flags == CommandFlags.PreferAnyServer ? flags : flags & ~CommandFlags.PreferAnyServer;
+            ThrowIfPreferAnyCombined(flags);
+            return flags & MaskPrimaryServerPreference;
         }
 
         internal static CommandFlags GetRetryCategory(CommandFlags flags)

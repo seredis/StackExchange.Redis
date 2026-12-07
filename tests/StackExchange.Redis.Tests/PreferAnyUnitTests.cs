@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Threading.Tasks;
 using Xunit;
@@ -7,11 +8,11 @@ using static StackExchange.Redis.Server.RedisServer;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// <see cref="CommandFlags.PreferAnyServer"/> lets a read go to the primary or a replica, so the primary takes part
+/// <see cref="CommandFlags.PreferAny"/> lets a read go to the primary or a replica, so the primary takes part
 /// in spreading reads instead of only being the fallback for <see cref="CommandFlags.PreferReplica"/>. See #2974.
 /// </summary>
 [RunPerProtocol]
-public class PreferAnyServerUnitTests(ITestOutputHelper log)
+public class PreferAnyUnitTests(ITestOutputHelper log)
 {
     private const int Attempts = 20;
 
@@ -47,7 +48,7 @@ public class PreferAnyServerUnitTests(ITestOutputHelper log)
             await using var conn = await server.ConnectAsync(withPubSub: false);
             Assert.True(conn.GetServer(replica).IsReplica);
 
-            Assert.Equal(new HashSet<EndPoint> { primary, replica }, Select(conn, key, CommandFlags.PreferAnyServer));
+            Assert.Equal(new HashSet<EndPoint> { primary, replica }, Select(conn, key, CommandFlags.PreferAny));
         }
     }
 
@@ -63,7 +64,7 @@ public class PreferAnyServerUnitTests(ITestOutputHelper log)
             for (int i = 0; i < Attempts; i++)
             {
                 // PING; the endpoint comes back from the connection that actually answered
-                var endpoint = await db.IdentifyEndpointAsync(flags: CommandFlags.PreferAnyServer);
+                var endpoint = await db.IdentifyEndpointAsync(flags: CommandFlags.PreferAny);
                 Assert.NotNull(endpoint);
                 seen.Add(endpoint);
             }
@@ -72,18 +73,21 @@ public class PreferAnyServerUnitTests(ITestOutputHelper log)
     }
 
     [Theory]
-    [InlineData(CommandFlags.PreferAnyServer | CommandFlags.DemandReplica, false, true)]
-    [InlineData(CommandFlags.PreferAnyServer | CommandFlags.PreferReplica, false, true)]
-    [InlineData(CommandFlags.PreferAnyServer | CommandFlags.DemandMaster, true, false)]
-    public async Task OtherPrimaryReplicaOptionsTakePrecedence(CommandFlags flags, bool expectPrimary, bool expectReplica)
+    [InlineData(CommandFlags.PreferAny | CommandFlags.DemandReplica)]
+    [InlineData(CommandFlags.PreferAny | CommandFlags.PreferReplica)]
+    [InlineData(CommandFlags.PreferAny | CommandFlags.DemandMaster)]
+    public async Task CombiningPreferAnyWithOtherPrimaryReplicaOptionsThrows(CommandFlags flags)
     {
-        var (server, primary, replica) = Create(log, ServerType.Standalone);
+        var (server, _, _) = Create(log, ServerType.Standalone);
         using (server)
         {
             await using var conn = await server.ConnectAsync(withPubSub: false);
-            var seen = Select(conn, "key", flags);
-            Assert.Equal(expectPrimary, seen.Contains(primary));
-            Assert.Equal(expectReplica, seen.Contains(replica));
+            var ex = Assert.Throws<ArgumentException>(() => conn.GetServer("key", flags: flags));
+            Assert.Equal("flags", ex.ParamName);
+
+            var db = conn.GetDatabase();
+            ex = await Assert.ThrowsAsync<ArgumentException>(() => db.StringGetAsync("key", flags));
+            Assert.Equal("flags", ex.ParamName);
         }
     }
 
@@ -100,8 +104,8 @@ public class PreferAnyServerUnitTests(ITestOutputHelper log)
             server.Migrate(otherKey, otherPrimary);
 
             await using var conn = await server.ConnectAsync(withPubSub: false);
-            Assert.Equal(new HashSet<EndPoint> { primary, replica }, Select(conn, "key", CommandFlags.PreferAnyServer));
-            Assert.Equal(new HashSet<EndPoint> { otherPrimary, otherReplica }, Select(conn, otherKey, CommandFlags.PreferAnyServer));
+            Assert.Equal(new HashSet<EndPoint> { primary, replica }, Select(conn, "key", CommandFlags.PreferAny));
+            Assert.Equal(new HashSet<EndPoint> { otherPrimary, otherReplica }, Select(conn, otherKey, CommandFlags.PreferAny));
         }
     }
 
@@ -110,7 +114,7 @@ public class PreferAnyServerUnitTests(ITestOutputHelper log)
     {
         using var server = new InProcessTestServer(log);
         await using var conn = await server.ConnectAsync(withPubSub: false);
-        Assert.Equal(new HashSet<EndPoint> { server.DefaultEndPoint }, Select(conn, "key", CommandFlags.PreferAnyServer));
+        Assert.Equal(new HashSet<EndPoint> { server.DefaultEndPoint }, Select(conn, "key", CommandFlags.PreferAny));
     }
 
     [Theory]
@@ -125,8 +129,8 @@ public class PreferAnyServerUnitTests(ITestOutputHelper log)
             var db = conn.GetDatabase();
             for (int i = 0; i < Attempts; i++)
             {
-                Assert.True(await db.StringSetAsync("key", i, flags: CommandFlags.PreferAnyServer));
-                Assert.True(db.StringSet("key", i, flags: CommandFlags.PreferAnyServer));
+                Assert.True(await db.StringSetAsync("key", i, flags: CommandFlags.PreferAny));
+                Assert.True(db.StringSet("key", i, flags: CommandFlags.PreferAny));
             }
             Assert.Equal(Attempts - 1, (int)await db.StringGetAsync("key", CommandFlags.DemandMaster));
         }
@@ -135,21 +139,18 @@ public class PreferAnyServerUnitTests(ITestOutputHelper log)
     [Fact]
     public void PrimaryOnlyMessagesDemandThePrimary()
     {
-        var message = Message.Create(0, CommandFlags.PreferAnyServer | CommandFlags.FireAndForget, RedisCommand.SET, (RedisKey)"key", (RedisValue)"value");
+        var message = Message.Create(0, CommandFlags.PreferAny | CommandFlags.FireAndForget, RedisCommand.SET, (RedisKey)"key", (RedisValue)"value");
         Assert.True(message.IsPrimaryOnly());
         Assert.Equal(CommandFlags.DemandMaster | CommandFlags.FireAndForget, message.Flags & (CommandFlags)0x1F);
 
-        var read = Message.Create(0, CommandFlags.PreferAnyServer, RedisCommand.GET, (RedisKey)"key");
+        var read = Message.Create(0, CommandFlags.PreferAny, RedisCommand.GET, (RedisKey)"key");
         Assert.False(read.IsPrimaryOnly());
-        Assert.Equal(CommandFlags.PreferAnyServer, Message.GetPrimaryReplicaFlags(read.Flags));
+        Assert.Equal(CommandFlags.PreferAny, Message.GetPrimaryReplicaFlags(read.Flags));
     }
 
     [Theory]
-    [InlineData(CommandFlags.PreferAnyServer, CommandFlags.PreferAnyServer)]
-    [InlineData(CommandFlags.PreferAnyServer | CommandFlags.FireAndForget | CommandFlags.NoRedirect, CommandFlags.PreferAnyServer)]
-    [InlineData(CommandFlags.PreferAnyServer | CommandFlags.DemandMaster, CommandFlags.DemandMaster)]
-    [InlineData(CommandFlags.PreferAnyServer | CommandFlags.PreferReplica, CommandFlags.PreferReplica)]
-    [InlineData(CommandFlags.PreferAnyServer | CommandFlags.DemandReplica, CommandFlags.DemandReplica)]
+    [InlineData(CommandFlags.PreferAny, CommandFlags.PreferAny)]
+    [InlineData(CommandFlags.PreferAny | CommandFlags.FireAndForget | CommandFlags.NoRedirect, CommandFlags.PreferAny)]
     [InlineData(CommandFlags.PreferMaster, CommandFlags.PreferMaster)]
     [InlineData(CommandFlags.DemandMaster, CommandFlags.DemandMaster)]
     [InlineData(CommandFlags.PreferReplica, CommandFlags.PreferReplica)]
@@ -158,12 +159,24 @@ public class PreferAnyServerUnitTests(ITestOutputHelper log)
         => Assert.Equal(expected, Message.GetPrimaryReplicaFlags(flags));
 
     [Theory]
+    [InlineData(CommandFlags.PreferAny | CommandFlags.DemandMaster)]
+    [InlineData(CommandFlags.PreferAny | CommandFlags.PreferReplica)]
+    [InlineData(CommandFlags.PreferAny | CommandFlags.DemandReplica)]
+    public void CombiningPreferAnyWithOtherPrimaryReplicaOptionsThrowsAtMessageCreation(CommandFlags flags)
+    {
+        var ex = Assert.Throws<ArgumentException>(() => Message.Create(0, flags, RedisCommand.GET, (RedisKey)"key"));
+        Assert.Equal("flags", ex.ParamName);
+        ex = Assert.Throws<ArgumentException>(() => Message.GetPrimaryReplicaFlags(flags));
+        Assert.Equal("flags", ex.ParamName);
+    }
+
+    [Theory]
     [InlineData(CommandFlags.DemandMaster)]
     [InlineData(CommandFlags.PreferReplica)]
     [InlineData(CommandFlags.PreferMaster)]
-    public void SetPrimaryReplicaFlagsReplacesPreferAnyServer(CommandFlags replacement)
+    public void SetPrimaryReplicaFlagsReplacesPreferAny(CommandFlags replacement)
     {
-        var flags = Message.SetPrimaryReplicaFlags(CommandFlags.PreferAnyServer | CommandFlags.FireAndForget, replacement);
+        var flags = Message.SetPrimaryReplicaFlags(CommandFlags.PreferAny | CommandFlags.FireAndForget, replacement);
         Assert.Equal(replacement | CommandFlags.FireAndForget, flags);
     }
 }

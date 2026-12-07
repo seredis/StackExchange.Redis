@@ -1,2 +1,2 @@
 #nullable enable
-StackExchange.Redis.CommandFlags.PreferAnyServer = 16 -> StackExchange.Redis.CommandFlags
+StackExchange.Redis.CommandFlags.PreferAny = 16 -> StackExchange.Redis.CommandFlags
