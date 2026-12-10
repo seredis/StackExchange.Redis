@@ -871,3 +871,6 @@ StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Take(out StackExchange.Re
 static StackExchange.Redis.ConnectionMultiplexer.SetFeatureFlag(string! flag, long value) -> void
 virtual StackExchange.Redis.Configuration.Tunnel.BeforeAuthenticateAsync(System.Net.EndPoint! endpoint, System.Net.EndPoint! connectTo, StackExchange.Redis.ConnectionType connectionType, System.Net.Sockets.Socket? socket, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.IO.Stream?>
 virtual StackExchange.Redis.Configuration.Tunnel.GetSocketConnectEndpointAsync(System.Net.EndPoint! endpoint, System.Net.EndPoint! connectTo, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Net.EndPoint?>
+StackExchange.Redis.ConfigurationOptions.MaxReplySize.get -> long
+StackExchange.Redis.ConfigurationOptions.MaxReplySize.set -> void
+virtual StackExchange.Redis.Configuration.DefaultOptionsProvider.MaxReplySize.get -> long

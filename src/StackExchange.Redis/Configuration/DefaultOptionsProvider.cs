@@ -185,6 +185,18 @@ namespace StackExchange.Redis.Configuration
         public virtual bool HighIntegrity => false;
 
         /// <summary>
+        /// The default <see cref="ConfigurationOptions.MaxReplySize"/>: 512 MiB, matching the server's own default
+        /// <c>proto-max-bulk-len</c>.
+        /// </summary>
+        internal const long DefaultMaxReplySize = 512L * 1024 * 1024;
+
+        /// <summary>
+        /// The largest single reply, in bytes, that a connection will accept from a server; <c>0</c> or a negative value
+        /// means no limit. See <see cref="ConfigurationOptions.MaxReplySize"/>.
+        /// </summary>
+        public virtual long MaxReplySize => DefaultMaxReplySize;
+
+        /// <summary>
         /// A Boolean value that specifies whether, under RESP3, pub/sub should share the interactive connection rather than
         /// using a dedicated subscription connection; see <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>.
         /// </summary>

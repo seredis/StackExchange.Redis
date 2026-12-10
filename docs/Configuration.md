@@ -128,6 +128,7 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | protocol={string}      | `Protocol`             | `null`                       | Redis protocol to use; see section below                                                                  |
 | sharedSubscriptionConnection={bool} | `SharedSubscriptionConnection` | `false` | Under RESP3, share the interactive connection with pub/sub rather than using a dedicated one; see section below |
 | highIntegrity={bool}   | `HighIntegrity`        | `false`                      | High integrity (incurs overhead) sequence checking on every command; see section below                    |
+| maxReplySize={long}    | `MaxReplySize`         | `536870912` (512 MiB)        | Largest single reply, in bytes, accepted from a server; a larger one fails the connection with a protocol failure. `0` or negative: no limit |
 | defaults={string}      | `Defaults`             | `null`                       | Selects a named defaults provider; see section below                                                      |
 | maintNotifications={string} | `MaintenanceNotifications` | `disabled`           | Whether to ask servers for maintenance notifications; see section below                                    |
 | maintRelaxedTimeout={int}   | `MaintenanceRelaxedTimeout` | `10`                | **Seconds** that command timeouts are relaxed to during announced maintenance; see section below           |

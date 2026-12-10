@@ -1144,7 +1144,8 @@ namespace StackExchange.Redis
                     => coreRef.TryGetTarget(out var core) && core.Follow(endpoint, in redirect, operation),
                 config.IncludeDetailInExceptions,
                 config.ResponseBufferPool,
-                (from, operation) => coreRef.TryGetTarget(out var core) && core.OnReplicaLoading(from, operation))
+                (from, operation) => coreRef.TryGetTarget(out var core) && core.OnReplicaLoading(from, operation),
+                config.MaxReplySize)
             {
                 // before anything is written: the handshake is the first sender
                 CombineWrites = ConnectionMultiplexer.CombineWrites,
