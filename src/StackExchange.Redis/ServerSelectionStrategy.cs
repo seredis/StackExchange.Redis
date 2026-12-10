@@ -190,12 +190,14 @@ namespace StackExchange.Redis
 
         public ServerEndPoint? Select(RedisCommand command, in RedisKey key, CommandFlags flags, bool allowDisconnected = false)
         {
+            Message.ThrowIfPreferAnyCombined(flags); // raw caller flags; a Message validates its own in the constructor
             int slot = ServerType == ServerType.Cluster ? HashSlot(key) : NoSlot;
             return Select(slot, command, flags, allowDisconnected);
         }
 
         public ServerEndPoint? Select(RedisCommand command, in RedisChannel channel, CommandFlags flags, bool allowDisconnected = false)
         {
+            Message.ThrowIfPreferAnyCombined(flags); // raw caller flags; a Message validates its own in the constructor
             int slot = ServerType == ServerType.Cluster ? HashSlot(channel) : NoSlot;
             return Select(slot, command, flags, allowDisconnected);
         }

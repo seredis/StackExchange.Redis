@@ -683,7 +683,7 @@ namespace StackExchange.Redis
             return new CommandKeyValuesKeyMessage(db, flags, command, key0, values, key1);
         }
 
-        private static void ThrowIfPreferAnyCombined(CommandFlags flags)
+        internal static void ThrowIfPreferAnyCombined(CommandFlags flags)
         {
             var preference = flags & MaskPrimaryServerPreference;
             if ((preference & CommandFlags.PreferAny) != 0 && (preference & ~CommandFlags.PreferAny) != 0)
@@ -695,7 +695,6 @@ namespace StackExchange.Redis
         internal static CommandFlags GetPrimaryReplicaFlags(CommandFlags flags)
         {
             // for the purposes of the switch, we only care about these bits
-            ThrowIfPreferAnyCombined(flags);
             return flags & MaskPrimaryServerPreference;
         }
 

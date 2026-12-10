@@ -166,8 +166,6 @@ public class PreferAnyUnitTests(ITestOutputHelper log)
     {
         var ex = Assert.Throws<ArgumentException>(() => Message.Create(0, flags, RedisCommand.GET, (RedisKey)"key"));
         Assert.Equal("flags", ex.ParamName);
-        ex = Assert.Throws<ArgumentException>(() => Message.GetPrimaryReplicaFlags(flags));
-        Assert.Equal("flags", ex.ParamName);
     }
 
     [Theory]

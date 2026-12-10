@@ -105,9 +105,7 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
             "No replica in this configuration");
 
         var db = conn.GetDatabase();
-        RedisKey key = Me();
-        db.KeyDelete(key);
-        db.StringSet(key, "abc");
+        RedisKey key = Me(); // never written, so the read gives the same answer on either node, without racing replication
 
         var session = new ProfilingSession();
         conn.RegisterProfiler(() => session);
@@ -116,10 +114,10 @@ public class TransactionTests(ITestOutputHelper output, SharedConnectionFixture 
         for (int i = 0; i < attempts; i++)
         {
             var tran = db.CreateTransaction();
+            tran.AddCondition(Condition.KeyNotExists(key));
             var get = tran.StringGetAsync(key);
             Assert.True(await tran.ExecuteAsync(CommandFlags.PreferAny));
-            // the value itself is not asserted here - reading from a replica makes that a race with replication
-            await get;
+            Assert.True((await get).IsNull);
         }
 
         var execs = session.FinishProfiling().Where(cmd => cmd.Command == "EXEC").ToList();
