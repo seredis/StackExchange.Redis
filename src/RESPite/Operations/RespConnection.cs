@@ -1315,7 +1315,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     {
         // TRANSPORT-OWNED and valid only for this call, so it is copied before anything else happens
         Volatile.Write(ref _bytesReceived, _bytesReceived + payload.Length);
-        Append(payload);
+        if (!Append(payload)) return false;
         Drain();
         return true;
     }
@@ -1417,12 +1417,16 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     protected virtual bool IsOutOfBand(ReadOnlySpan<byte> frame)
         => !frame.IsEmpty && (RespPrefix)frame[0] == RespPrefix.Push;
 
-    private void Append(ReadOnlySpan<byte> payload)
+    private bool Append(ReadOnlySpan<byte> payload)
     {
-        EnsureSpace(payload.Length);
+        if (!EnsureSpace(payload.Length)) return false;
         payload.CopyTo(_inbound!.GetSpan().Slice(_end));
         _end += payload.Length;
+        return true;
     }
+
+    /// <summary>The largest receive buffer we will rent: the largest byte array the runtime allows.</summary>
+    private const int MaxBufferSize = 0x7FFFFFC7; // Array.MaxLength, which down-level TFMs lack
 
     /// <summary>Make room for <paramref name="incoming"/> more bytes, moving as little as possible.</summary>
     /// <remarks>
@@ -1431,17 +1435,23 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// against this buffer, so it must be left exactly where it is and we roll forward to a new one. The
     /// old buffer returns to the pool by itself when its last reader is done.
     /// </remarks>
-    /// <summary>The largest receive buffer we will rent: the largest byte array the runtime allows.</summary>
-    private const int MaxBufferSize = 0x7FFFFFC7; // Array.MaxLength, which down-level TFMs lack
-
-    private void EnsureSpace(int incoming)
+    private bool EnsureSpace(int incoming)
     {
         var pending = _end - _start;
         var buffer = _inbound;
+        var capacity = buffer is null ? 0 : buffer.GetSpan().Length;
+        long needed = (long)pending + incoming; // long: with no MaxReplySize, pending alone can approach int.MaxValue
 
-        if (buffer is not null && _end + incoming <= buffer.GetSpan().Length) return;
+        if (buffer is not null && (long)_end + incoming <= capacity) return true;
 
-        if (buffer is not null && pending + incoming <= buffer.GetSpan().Length && buffer.RefCount == 1)
+        if (needed > MaxBufferSize)
+        {
+            // one frame bigger than any buffer can be; only reachable with MaxReplySize raised or unlimited
+            Close(CreateReplyTooLargeFault(MaxBufferSize, needed, declared: false));
+            return false;
+        }
+
+        if (buffer is not null && needed <= capacity && buffer.RefCount == 1)
         {
             // sole holder: nothing is reading this, so the tail can move. RefCount can only FALL from
             // another thread (a reader releasing), never rise - reservations are only taken here, on the
@@ -1449,7 +1459,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             if (pending != 0) buffer.GetSpan().Slice(_start, pending).CopyTo(buffer.GetSpan());
             _start = 0;
             _end = pending;
-            return;
+            return true;
         }
 
         // Sized for what is NEEDED, not doubled. Doubling on every roll was the first version, and it is
@@ -1461,9 +1471,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         // But when it does, grow GEOMETRICALLY: one large frame arriving a receive at a time needs more room on
         // every receive, and growing to exactly what was needed copied the whole pending frame each time -
         // quadratic in the frame (measured: 1.8s for a 64 MiB reply, 26s for 256 MiB; 0.1s and 0.2s doubling).
-        var needed = pending + incoming;
-        var capacity = buffer is null ? 0 : buffer.GetSpan().Length;
-        var size = needed > capacity ? (int)Math.Min(Math.Max(needed, 2L * capacity), MaxBufferSize) : needed;
+        var size = needed > capacity ? (int)Math.Min(Math.Max(needed, 2L * capacity), MaxBufferSize) : (int)needed;
         var replacement = RefCountedBuffer.Rent(Math.Max(size, DefaultBufferSize), _receiveBufferPool);
         if (pending != 0) buffer!.GetSpan().Slice(_start, pending).CopyTo(replacement.GetSpan());
 
@@ -1471,6 +1479,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         _inbound = replacement;
         _start = 0;
         _end = pending;
+        return true;
     }
 
     private void Drain()
