@@ -432,7 +432,9 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         {
             return false; // malformed or null: the scanner's business, not ours
         }
-        length = 1 + end + 2 + body + 2; // prefix, digits, CRLF, payload, CRLF
+        // prefix, digits, CRLF, payload, CRLF; saturating, so a 19-digit length cannot wrap negative and slip past
+        // the limit (end is at most 20, so the overhead is at most 25)
+        length = body > long.MaxValue - 25 ? long.MaxValue : 1 + end + 2 + body + 2;
         return true;
     }
 

@@ -182,6 +182,9 @@ public class MaxReplySizeUnitTests(ITestOutputHelper log)
     [InlineData("$2000000000\r\n", 2000000015)]
     [InlineData("!3\r\nERR\r\n", 9)]
     [InlineData("=7\r\ntxt:abc\r\n", 13)]
+    [InlineData("$9223372036854775807\r\n", long.MaxValue)] // saturates rather than wrapping negative
+    [InlineData("$9223372036854775783\r\n", long.MaxValue)]
+    [InlineData("$9223372036854775782\r\n", 9223372036854775782L + 1 + 19 + 2 + 2)] // the largest that still fits
     public void DeclaredScalarFrameLength(string frame, long expected)
     {
         Assert.True(RespConnection.TryGetDeclaredScalarFrameLength(Encoding.ASCII.GetBytes(frame), out var length));
