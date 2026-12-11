@@ -12,10 +12,10 @@ namespace StackExchange.Redis.Tests;
 /// </summary>
 public class MaxReplySizeUnitTests(ITestOutputHelper log)
 {
-    private const long DefaultLimit = 512L * 1024 * 1024;
+    private const long DefaultLimit = 2L * 1024 * 1024 * 1024;
 
     [Fact]
-    public void DefaultIs512MiB()
+    public void DefaultIs2GiB()
     {
         Assert.Equal(DefaultLimit, new ConfigurationOptions().MaxReplySize);
         Assert.Equal(DefaultLimit, Configuration.DefaultOptionsProvider.GetProvider(new System.Net.DnsEndPoint("localhost", 6379)).MaxReplySize);

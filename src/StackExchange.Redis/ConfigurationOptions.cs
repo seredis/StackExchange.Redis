@@ -723,8 +723,8 @@ namespace StackExchange.Redis
         /// amount of memory for one reply.
         /// </para>
         /// <para>
-        /// The default (<see cref="DefaultOptionsProvider.MaxReplySize"/>) is 512 MiB, matching the server's own default
-        /// <c>proto-max-bulk-len</c>. Raise it if you legitimately read larger replies, for example a very large aggregate.
+        /// The default (<see cref="DefaultOptionsProvider.MaxReplySize"/>) is 2 GiB. Lower it to be more cautious, or
+        /// raise it if you legitimately read larger replies.
         /// </para>
         /// </remarks>
         public long MaxReplySize

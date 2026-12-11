@@ -185,10 +185,11 @@ namespace StackExchange.Redis.Configuration
         public virtual bool HighIntegrity => false;
 
         /// <summary>
-        /// The default <see cref="ConfigurationOptions.MaxReplySize"/>: 512 MiB, matching the server's own default
-        /// <c>proto-max-bulk-len</c>.
+        /// The default <see cref="ConfigurationOptions.MaxReplySize"/>: 2 GiB. That is above anything a default-configured
+        /// server sends in a single bulk string (<c>proto-max-bulk-len</c> is 512 MiB) with room for large aggregates;
+        /// callers can lower it to be more cautious.
         /// </summary>
-        internal const long DefaultMaxReplySize = 512L * 1024 * 1024;
+        internal const long DefaultMaxReplySize = 2L * 1024 * 1024 * 1024;
 
         /// <summary>
         /// The largest single reply, in bytes, that a connection will accept from a server; <c>0</c> or a negative value
