@@ -66,6 +66,7 @@ Documentation
 - [Timeouts](Timeouts) - guidance on dealing with timeout problems
 - [Thread Theft](ThreadTheft) - guidance on avoiding TPL threading problems
 - [Sync over async](SyncOverAsync) - why blocking on an async redis call starves the thread-pool, and what to do
+- [Feature flags](FeatureFlags) - process-wide switches (`SetFeatureFlag`, `SEREDIS_*`), including the Windows receive buffer
 - [RESP Logging](RespLogging) - capturing and validating RESP streams
 - [Analyzer rules](rules/) - the `SER3xx` suggestions reported by the analyzer shipped in the package
 

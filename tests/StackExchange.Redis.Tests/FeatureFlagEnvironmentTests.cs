@@ -51,6 +51,30 @@ public class FeatureFlagEnvironmentTests
         }
     }
 
+    [Theory]
+    [InlineData("4194304", true, 4194304)] // a number of bytes: on, at that size
+    [InlineData("1", true, ConnectionMultiplexer.LargeReceiveBufferBytes)] // "1" is "on", not one byte
+    [InlineData("true", true, ConnectionMultiplexer.LargeReceiveBufferBytes)]
+    [InlineData("00", false, ConnectionMultiplexer.LargeReceiveBufferBytes)] // any zero is off
+    [InlineData("-1", true, 0)] // non-positive: set no size, as today
+    [InlineData("99999999999", true, ConnectionMultiplexer.LargeReceiveBufferBytes)] // too big for a buffer size
+    public void ANumberSetsTheFlagAndIsKeptAsItsValue(string value, bool expected, int expectedSize)
+    {
+        var original = ConnectionMultiplexer.GetFeatureFlag("LargeReceiveBuffer");
+        try
+        {
+            ConnectionMultiplexer.SetFeatureFlag("LargeReceiveBuffer", !expected);
+            ConnectionMultiplexer.ApplyEnvironmentFeatureFlags(name => name == "SEREDIS_LARGERECEIVEBUFFER" ? value : null);
+            Assert.Equal(expected, ConnectionMultiplexer.GetFeatureFlag("LargeReceiveBuffer"));
+            Assert.Equal(expectedSize, ConnectionMultiplexer.LargeReceiveBufferSize);
+        }
+        finally
+        {
+            ConnectionMultiplexer.ApplyEnvironmentFeatureFlags(name => name == "SEREDIS_LARGERECEIVEBUFFER" ? "1" : null); // drops any value
+            ConnectionMultiplexer.SetFeatureFlag("LargeReceiveBuffer", original);
+        }
+    }
+
     [Fact]
     public void EveryFlagIsLookedUpByItsUpperCaseName()
     {
@@ -64,6 +88,7 @@ public class FeatureFlagEnvironmentTests
         Assert.Contains("SEREDIS_DEDICATEDTHREADS", asked);
         Assert.Contains("SEREDIS_PREVENTTHREADTHEFT", asked);
         Assert.Contains("SEREDIS_SINGLEREADLOOP", asked);
+        Assert.Contains("SEREDIS_LARGERECEIVEBUFFER", asked);
         Assert.DoesNotContain("SEREDIS_NONE", asked);
     }
 }

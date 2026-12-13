@@ -113,7 +113,26 @@ namespace StackExchange.Redis
                 : new Socket(addressFamily, SocketType.Stream, protocolType);
             TrySetNoDelay(socket);
             if (tcpKeepAlive) TryEnableTcpKeepAlive(socket, endpoint);
+            if (protocolType == ProtocolType.Tcp && ConnectionMultiplexer.LargeReceiveBuffer && ConnectionMultiplexer.LargeReceiveBufferSize is > 0 and var size)
+            {
+                TrySetReceiveBuffer(socket, size);
+            }
             return socket;
+        }
+
+        /// <summary>Fix the receive buffer at a size, where the auto-tuned one stalls; see <c>FeatureFlags.LargeReceiveBuffer</c>.</summary>
+        internal static bool TrySetReceiveBuffer(Socket socket, int bytes)
+        {
+            try
+            {
+                socket.ReceiveBufferSize = bytes;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex.Message, nameof(Socket));
+                return false;
+            }
         }
 
         internal static bool TrySetNoDelay(Socket socket)

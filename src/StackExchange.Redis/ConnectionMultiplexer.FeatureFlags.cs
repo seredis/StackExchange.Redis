@@ -1,6 +1,9 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Globalization;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace StackExchange.Redis;
@@ -73,6 +76,53 @@ public partial class ConnectionMultiplexer
         /// </para>
         /// </remarks>
         InlineSends = 16,
+
+        /// <summary>
+        /// On by default on Windows: TCP sockets get a fixed 1MiB receive buffer (<see cref="LargeReceiveBufferBytes"/>),
+        /// rather than the operating system's auto-tuned one. <c>SEREDIS_LARGERECEIVEBUFFER=0</c> restores the default;
+        /// a number of bytes (<c>SEREDIS_LARGERECEIVEBUFFER=4194304</c>, or <c>SetFeatureFlag("LargeReceiveBuffer", 4194304)</c>)
+        /// sets it, at that size, on any platform; a negative number sets no size, as with the flag off.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// With enough reply bytes in flight on one connection (8KiB x 64 callers, 16KiB x 32) the auto-tuned receive window
+        /// on Windows fills while replies are being parsed; the server stops at a zero window, and Windows takes about a
+        /// timer tick (~15ms) to start it again. Measured on loopback against Garnet, 16KiB GETs x 64 callers: 51.7k ops/s
+        /// with a 15.3ms p99 by default, 164.5k with 0.63ms at 1MiB. See <c>toys/TcpStallBench</c>.
+        /// </para>
+        /// <para>
+        /// Not the default elsewhere: setting a size turns off auto-tuning, and on Linux the size is capped by
+        /// <c>net.core.rmem_max</c> (about 208KiB by default), so it would shrink the window rather than grow it. A
+        /// caller wanting a different size sets it in <see cref="ConfigurationOptions.BeforeSocketConnect"/>, which runs
+        /// after this. Connections made after it is changed use the new setting.
+        /// </para>
+        /// </remarks>
+        LargeReceiveBuffer = 32,
+    }
+
+    /// <summary>The receive buffer size <see cref="FeatureFlags.LargeReceiveBuffer"/> applies by default.</summary>
+    internal const int LargeReceiveBufferBytes = 1024 * 1024;
+
+    /// <summary>
+    /// The number a flag was given, beyond on and off: <c>SetFeatureFlag("Foo", 4194304)</c> or <c>SEREDIS_FOO=4194304</c>
+    /// sets <c>Foo</c> and records 4194304 against it. Only some flags read one; see each flag.
+    /// </summary>
+    private static readonly ConcurrentDictionary<FeatureFlags, long> s_featureValues = new();
+
+    /// <summary>
+    /// The receive buffer size <see cref="FeatureFlags.LargeReceiveBuffer"/> applies, or zero to leave the operating
+    /// system's own: the flag's value when it is a number of bytes (2 to <see cref="int.MaxValue"/>), zero when the value
+    /// is negative (don't set one - the behaviour without the flag), and otherwise <see cref="LargeReceiveBufferBytes"/>.
+    /// </summary>
+    internal static int LargeReceiveBufferSize
+    {
+        get
+        {
+            if (!s_featureValues.TryGetValue(FeatureFlags.LargeReceiveBuffer, out var bytes)) return LargeReceiveBufferBytes;
+            if (bytes < 0) return 0; // don't set one
+            if (bytes > 1 && bytes <= int.MaxValue) return (int)bytes;
+            return LargeReceiveBufferBytes; // 1 is "on", and anything bigger is not a size a socket takes
+        }
     }
 
     private static void SetAutodetectFeatureFlags()
@@ -87,6 +137,13 @@ public partial class ConnectionMultiplexer
         catch { }
         SetFeatureFlag(nameof(FeatureFlags.PreventThreadTheft), value);
         SetFeatureFlag(nameof(FeatureFlags.InlineSends), true); // on by default; the environment can still clear it
+        bool windows = false;
+        try
+        {
+            windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        }
+        catch { }
+        SetFeatureFlag(nameof(FeatureFlags.LargeReceiveBuffer), windows); // where auto-tuning stalls; see the flag
         ApplyEnvironmentFeatureFlags();
     }
 
@@ -94,9 +151,10 @@ public partial class ConnectionMultiplexer
     /// Each flag can also be set from the environment: flag <c>Foo</c> reads <c>SEREDIS_FOO</c>.
     /// </summary>
     /// <remarks>
-    /// <c>1</c>/<c>true</c>/<c>yes</c> sets it and <c>0</c>/<c>false</c>/<c>no</c> clears it; anything else, or
-    /// nothing, leaves it alone. Applied after autodetection, so the environment overrides a guess; a later
-    /// <see cref="SetFeatureFlag"/> call in code overrides both. For support and benchmarking, where changing
+    /// <c>1</c>/<c>true</c>/<c>yes</c> sets it and <c>0</c>/<c>false</c>/<c>no</c> clears it; any other non-zero integer
+    /// also sets it, and is kept as the flag's value for flags that take one (see <see cref="LargeReceiveBufferSize"/>).
+    /// Anything else, or nothing, leaves it alone. Applied after autodetection, so the environment overrides a guess; a later
+    /// <see cref="SetFeatureFlag(string, bool)"/> call in code overrides both. For support and benchmarking, where changing
     /// the environment is easier than changing the code - a flag set this way is the same flag as one set in code.
     /// </remarks>
     private static void ApplyEnvironmentFeatureFlags() => ApplyEnvironmentFeatureFlags(Environment.GetEnvironmentVariable);
@@ -127,6 +185,9 @@ public partial class ConnectionMultiplexer
                 case "0" or "false" or "no":
                     SetFeatureFlag(name, false);
                     break;
+                case { } text when long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number):
+                    SetFeatureFlag(name, number); // any other integer: non-zero sets the flag and is kept as its value
+                    break;
             }
         }
     }
@@ -143,6 +204,28 @@ public partial class ConnectionMultiplexer
         {
             if (enabled) s_featureFlags |= flags;
             else s_featureFlags &= ~flags;
+            s_featureValues.TryRemove(flags, out _); // on or off, at the flag's default
+        }
+    }
+
+    /// <summary>
+    /// Enables a feature flag with a value, or disables it with zero.
+    /// This should only be used under support guidance, and should not be rapidly toggled.
+    /// </summary>
+    /// <param name="flag">The flag's name, not case-sensitive.</param>
+    /// <param name="value">
+    /// Non-zero enables the flag and is kept as its value, for the flags that take one (for example
+    /// <c>LargeReceiveBuffer</c>, a number of bytes); a flag that takes no value treats any non-zero as enabled.
+    /// Zero disables it. The environment's <c>SEREDIS_FOO=4194304</c> is the same as <c>SetFeatureFlag("Foo", 4194304)</c>.
+    /// </param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [Browsable(false)]
+    public static void SetFeatureFlag(string flag, long value)
+    {
+        if (Enum.TryParse<FeatureFlags>(flag, true, out var flags))
+        {
+            SetFeatureFlag(flag, value != 0);
+            if (value != 0) s_featureValues[flags] = value;
         }
     }
 
@@ -165,6 +248,8 @@ public partial class ConnectionMultiplexer
     internal static bool CombineWrites => (s_featureFlags & FeatureFlags.CombineWrites) != 0;
 
     internal static bool InlineSends => (s_featureFlags & FeatureFlags.InlineSends) != 0;
+
+    internal static bool LargeReceiveBuffer => (s_featureFlags & FeatureFlags.LargeReceiveBuffer) != 0;
 
     /// <summary>
     /// Whether the connection of this type to this endpoint is read by a thread we own; <c>null</c> if there
