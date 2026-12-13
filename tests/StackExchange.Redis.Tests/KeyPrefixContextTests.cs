@@ -189,6 +189,27 @@ public class KeyPrefixContextTests
     }
 
     /// <summary>
+    /// The read-only script forms stay read-only through a prefix, async included: v3's per-member wrapper
+    /// sent the async ones as EVAL/EVALSHA (main #3448), which also made them primary-only.
+    /// </summary>
+    [Fact]
+    public async Task ReadOnlyScriptsStayReadOnlyThroughThePrefix()
+    {
+        var executor = new FakeExecutor(":1\r\n");
+        var db = Target(executor).WithKeyPrefix("p:");
+
+        await db.ScriptEvaluateReadOnlyAsync(new byte[20], [(RedisKey)"k"], ["v"], CommandFlags.PreferReplica);
+        var frame = executor.Sent[executor.Sent.Count - 1];
+        Assert.Contains("|EVALSHA_RO|", frame);
+        Assert.Contains("|p:k|", frame);
+
+        await db.ScriptEvaluateReadOnlyAsync("return 1", [(RedisKey)"k"], ["v"], CommandFlags.PreferReplica);
+        frame = executor.Sent[executor.Sent.Count - 1];
+        Assert.Contains("_RO|", frame);
+        Assert.Contains("|p:k|", frame);
+    }
+
+    /// <summary>
     /// The routing questions never render a frame, so the render-time prefix cannot reach them; they
     /// prefix the key before asking, or in a cluster they would answer about a slot no command uses.
     /// </summary>
