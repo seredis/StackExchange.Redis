@@ -113,7 +113,10 @@ namespace StackExchange.Redis
                 : new Socket(addressFamily, SocketType.Stream, protocolType);
             TrySetNoDelay(socket);
             if (tcpKeepAlive) TryEnableTcpKeepAlive(socket, endpoint);
-            if (protocolType == ProtocolType.Tcp && ConnectionMultiplexer.LargeReceiveBuffer) TrySetReceiveBuffer(socket, ConnectionMultiplexer.LargeReceiveBufferSize);
+            if (protocolType == ProtocolType.Tcp && ConnectionMultiplexer.LargeReceiveBuffer && ConnectionMultiplexer.LargeReceiveBufferSize is > 0 and var size)
+            {
+                TrySetReceiveBuffer(socket, size);
+            }
             return socket;
         }
 

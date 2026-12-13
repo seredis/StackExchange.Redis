@@ -49,7 +49,8 @@ It is off elsewhere because fixing the size turns off the operating system's aut
 is capped by `net.core.rmem_max` (about 208KiB by default), so it would make the window smaller rather than larger.
 
 To use a different size, or to fix one on another platform, give the flag a number of bytes:
-`SetFeatureFlag("LargeReceiveBuffer", 4 * 1024 * 1024)`, or `SEREDIS_LARGERECEIVEBUFFER=4194304`. Per connection,
+`SetFeatureFlag("LargeReceiveBuffer", 4 * 1024 * 1024)`, or `SEREDIS_LARGERECEIVEBUFFER=4194304`. Zero, or any
+negative number, sets no size at all - the operating system's own, as before this flag existed. Per connection,
 `ConfigurationOptions.BeforeSocketConnect` runs after the socket is created, so a size set there has the last word:
 
 ```csharp

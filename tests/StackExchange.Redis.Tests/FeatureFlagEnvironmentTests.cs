@@ -56,7 +56,7 @@ public class FeatureFlagEnvironmentTests
     [InlineData("1", true, ConnectionMultiplexer.LargeReceiveBufferBytes)] // "1" is "on", not one byte
     [InlineData("true", true, ConnectionMultiplexer.LargeReceiveBufferBytes)]
     [InlineData("00", false, ConnectionMultiplexer.LargeReceiveBufferBytes)] // any zero is off
-    [InlineData("-1", true, ConnectionMultiplexer.LargeReceiveBufferBytes)] // non-zero is on; not a usable size
+    [InlineData("-1", true, 0)] // non-positive: set no size, as today
     [InlineData("99999999999", true, ConnectionMultiplexer.LargeReceiveBufferBytes)] // too big for a buffer size
     public void ANumberSetsTheFlagAndIsKeptAsItsValue(string value, bool expected, int expectedSize)
     {

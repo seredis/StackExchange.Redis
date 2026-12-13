@@ -81,7 +81,7 @@ public partial class ConnectionMultiplexer
         /// On by default on Windows: TCP sockets get a fixed 1MiB receive buffer (<see cref="LargeReceiveBufferBytes"/>),
         /// rather than the operating system's auto-tuned one. <c>SEREDIS_LARGERECEIVEBUFFER=0</c> restores the default;
         /// a number of bytes (<c>SEREDIS_LARGERECEIVEBUFFER=4194304</c>, or <c>SetFeatureFlag("LargeReceiveBuffer", 4194304)</c>)
-        /// sets it, at that size, on any platform.
+        /// sets it, at that size, on any platform; a negative number sets no size, as with the flag off.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -109,12 +109,21 @@ public partial class ConnectionMultiplexer
     /// </summary>
     private static readonly ConcurrentDictionary<FeatureFlags, long> s_featureValues = new();
 
-    /// <summary>The receive buffer size <see cref="FeatureFlags.LargeReceiveBuffer"/> applies: the flag's value, when it was
-    /// given a number of bytes that fits, otherwise <see cref="LargeReceiveBufferBytes"/>.</summary>
+    /// <summary>
+    /// The receive buffer size <see cref="FeatureFlags.LargeReceiveBuffer"/> applies, or zero to leave the operating
+    /// system's own: the flag's value when it is a number of bytes (2 to <see cref="int.MaxValue"/>), zero when the value
+    /// is negative (don't set one - the behaviour without the flag), and otherwise <see cref="LargeReceiveBufferBytes"/>.
+    /// </summary>
     internal static int LargeReceiveBufferSize
-        => s_featureValues.TryGetValue(FeatureFlags.LargeReceiveBuffer, out var bytes) && bytes > 1 && bytes <= int.MaxValue
-            ? (int)bytes
-            : LargeReceiveBufferBytes;
+    {
+        get
+        {
+            if (!s_featureValues.TryGetValue(FeatureFlags.LargeReceiveBuffer, out var bytes)) return LargeReceiveBufferBytes;
+            if (bytes < 0) return 0; // don't set one
+            if (bytes > 1 && bytes <= int.MaxValue) return (int)bytes;
+            return LargeReceiveBufferBytes; // 1 is "on", and anything bigger is not a size a socket takes
+        }
+    }
 
     private static void SetAutodetectFeatureFlags()
     {

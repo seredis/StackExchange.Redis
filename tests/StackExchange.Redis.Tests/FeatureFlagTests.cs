@@ -55,6 +55,16 @@ public class FeatureFlagTests
             ConnectionMultiplexer.SetFeatureFlag("LargeReceiveBuffer", true);
             Assert.Equal(ConnectionMultiplexer.LargeReceiveBufferBytes, ConnectionMultiplexer.LargeReceiveBufferSize);
 
+            // negative: no size is set, which is the behaviour without the flag
+            ConnectionMultiplexer.SetFeatureFlag("LargeReceiveBuffer", -1L);
+            Assert.Equal(0, ConnectionMultiplexer.LargeReceiveBufferSize);
+#pragma warning disable CS0618 // SocketManager the type is obsolete for callers; CreateSocket is the live path
+            using (var socket = SocketManager.CreateSocket(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 6379), tcpKeepAlive: false))
+#pragma warning restore CS0618
+            {
+                Assert.NotEqual(ConnectionMultiplexer.LargeReceiveBufferBytes, socket.ReceiveBufferSize);
+            }
+
             ConnectionMultiplexer.SetFeatureFlag("LargeReceiveBuffer", 0L);
             Assert.False(ConnectionMultiplexer.GetFeatureFlag("largereceivebuffer"));
 
