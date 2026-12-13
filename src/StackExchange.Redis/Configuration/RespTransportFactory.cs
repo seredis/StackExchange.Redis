@@ -68,6 +68,7 @@ namespace StackExchange.Redis
         /// <param name="log">The connect log, told about TLS: when it starts, what it negotiated, and why it failed.</param>
         /// <param name="cancellationToken">Cancels the connect attempt.</param>
         /// <param name="attempt">Records the stages reached and what TLS saw, when attempts are being reported (#3257).</param>
+        /// <param name="handoffTarget">Where a <c>MOVING</c> said to dial in place of <paramref name="endpoint"/>, while its window lasts.</param>
         internal static async Task<ConnectedTransport> ConnectAsync(
             EndPoint endpoint,
             ConfigurationOptions config,
@@ -75,7 +76,8 @@ namespace StackExchange.Redis
             Action<Exception>? onAuthSuspect = null,
             ILogger? log = null,
             CancellationToken cancellationToken = default,
-            ConnectionAttempt? attempt = null)
+            ConnectionAttempt? attempt = null,
+            EndPoint? handoffTarget = null)
         {
             var tunnel = config.Tunnel;
 
@@ -111,7 +113,11 @@ namespace StackExchange.Redis
             // supplies the whole connection itself answers null here and hands back a stream from
             // BeforeAuthenticateAsync; coalescing to the endpoint instead sends us to an address that
             // exists only as a name, which is exactly what an in-process server is
-            EndPoint? connectTo = endpoint;
+            // A MOVING may name where to go next (ServerEndPoint.HandoffTarget); dial it rather than resolving the
+            // endpoint again, since not waiting for DNS is the point. This changes only the SOCKET TARGET: the
+            // endpoint itself still drives identity, the hooks and - importantly - the TLS host and SNI below. As
+            // on main, a tunnel's own answer wins: a proxy is asked about the logical endpoint, not the target.
+            EndPoint? connectTo = handoffTarget ?? endpoint;
             if (tunnel is not null)
             {
                 connectTo = await tunnel.GetSocketConnectEndpointAsync(endpoint, cancellationToken).ConfigureAwait(false);

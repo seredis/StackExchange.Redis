@@ -1123,7 +1123,8 @@ namespace StackExchange.Redis
                 _multiplexer.SetAuthSuspect,
                 logger,
                 cancellationToken,
-                attempt).ConfigureAwait(false);
+                attempt,
+                ModelledServer(endpoint)?.HandoffTarget).ConfigureAwait(false);
 
             logger?.LogInformationTransportConnected(logName, connected.IsEncrypted);
             if (attempt is not null) attempt.Stage = ConnectionAttemptStage.Handshake;
