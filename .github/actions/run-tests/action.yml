@@ -56,6 +56,7 @@ runs:
           6.0.x
           8.0.x
           10.0.x
+          11.0.x
 
     # Restore is ~80s of the build step on a cold runner, and the package set changes rarely.
     - name: Cache NuGet packages
