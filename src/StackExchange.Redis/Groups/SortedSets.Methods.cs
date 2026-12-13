@@ -918,7 +918,8 @@ public static partial class SortedSets
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask<long> RemoveRangeByValueAsync(this RespSortedSets sortedSets, RedisKey key, RedisValue min, RedisValue max, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
-        SortedSets.ReverseLimits(Order.Ascending, ref exclude, ref min, ref max);
+        // deliberately not reordered (unlike range/length), as v3: bounds the wrong way round remove nothing, rather
+        // than everything between them as text - "2" and "10" would otherwise also remove "15" and "100"
         return sortedSets.Context.SendAsync<long>(
             $"{RedisCommand.ZREMRANGEBYLEX}{key}{Lex(min, exclude, isStart: true)}{Lex(max, exclude, isStart: false)}",
             flags,
@@ -1426,7 +1427,8 @@ public static partial class SortedSets
     /// </summary>
     internal static void ReverseLimits(Order order, ref Exclude exclude, ref RedisValue start, ref RedisValue stop)
     {
-        bool reverseLimits = (order == Order.Ascending) == (stop != default && start.CompareTo(stop) > 0);
+        // order by raw bytes, as redis does; CompareTo would read numeric-looking text such as "0123" as a number
+        bool reverseLimits = (order == Order.Ascending) == (stop != default && RedisValue.LexCompare(start, stop) > 0);
         if (reverseLimits)
         {
             var tmp = start;
