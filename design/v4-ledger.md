@@ -185,12 +185,16 @@ Closed since the last update:
 - **`IServer` overload audit:** the overload-minimalism audit (`notes/api-surface/overload-audit.md`, acted
   on in #3356) deliberately did not examine `IServer` — large, node-scoped, mostly one method per command,
   but unexamined.
-- **.NET 11 TFM:** try runtime async; prototype caller-driven TLS (`TlsBufferSession`); run the suite and
-  RespFest on 11 early. **The RC2 thread-pool regression (dotnet/runtime#135855) lands mostly on our own
-  hops** (2026-10-15, 64 callers, GET 1 KiB): v4 default 762k → 532k ops/s (−30%) at 5µs caller work, but
-  `SEREDIS_DEDICATEDTHREADS=1` on RC2 gives 758k (.NET 10 dedicated: 798k). The Redis-free repro splits its
-  −36% about 1/3 IO hop, 2/3 caller continuations. Next: dedicated reader (+writer) by default on net11+,
-  with a cap for wide clusters; 1 caller costs −7% ops but less CPU per op.
+- **.NET 11:** the build uses the stable 11 SDK (#3463); the package has no `net11.0` target yet (`IncludePreviewTargets`
+  opts in locally, for runtime async and caller-driven TLS (`TlsBufferSession`) experiments). **The thread-pool
+  regression** (dotnet/runtime#135855, assigned VSadov, milestone 12.0.0) is measured on 11.0.0 GA: on Linux, 64
+  callers with 5µs of work run 36% below .NET 10 (992k → 639k ops/s, 7900X, 2026-12-08); Windows does not regress
+  (11.0.0 is 17-28% ahead). dotnet/runtime#138808 plus the follow-up changes on the issue restores Linux to .NET 10
+  parity. In v4 itself (RC2, 2026-10-15, 64 callers, GET 1 KiB, 5µs caller work) it lands mostly on our own hops:
+  default 762k → 532k ops/s, but `SEREDIS_DEDICATEDTHREADS=1` gives 758k (.NET 10 dedicated: 798k) - the mitigation
+  if 11.0.x stays unfixed, capped for wide clusters (1 caller costs −7% ops, less CPU per op). Open: whether that
+  fix reaches 11.0.x servicing or only 12.0, which decides whether 4.0 ships `net11.0`
+  (and whether dedicated threads become its default) or it waits for 4.1.
 
 ## Status
 
