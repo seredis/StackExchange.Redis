@@ -114,7 +114,11 @@ Closed since the last update:
   log before anything else.
 - **`BacklogTests.TotalOutstandingIncludesBacklogQueue`** — intermittent and pre-existing (bisect put an
   unrelated commit at the same failure rate as the head). First suspect: the pings completing or faulting
-  before the counters are read.
+  before the counters are read. Seen again 2026-12-13 (Ubuntu, net10.0, RESP2, PR #3462 - notes only):
+  `Expected PendingUnsentItems >= 3, got 0` at line 453, 4ms in, right after "asserting disconnected counters" -
+  consistent with that suspect.
+- **`ConnectionAttemptUnitTests.AbandonedAttemptIsNotReportedAsAFailureToConnect`** (RESP2, net10.0) — once,
+  Ubuntu, 2026-12-13, PR #3462 (notes only): `Condition not met before timeout` after 19s. First sighting.
 - **`QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`** — 2026-10-08 (net8.0, full
   suite) and again 2026-11-13 (Windows push run of 0d18c571, RESP2, `Assert.True` failure). It asserts the
   per-command tasks are settled when `ExecuteAsync` returns, which the retrying transaction executor
