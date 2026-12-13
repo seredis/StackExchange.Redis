@@ -189,16 +189,11 @@ Closed since the last update:
 - **`IServer` overload audit:** the overload-minimalism audit (`notes/api-surface/overload-audit.md`, acted
   on in #3356) deliberately did not examine `IServer` — large, node-scoped, mostly one method per command,
   but unexamined.
-- **.NET 11:** the build uses the stable 11 SDK (#3463); the package has no `net11.0` target yet (`IncludePreviewTargets`
-  opts in locally, for runtime async and caller-driven TLS (`TlsBufferSession`) experiments). **The thread-pool
-  regression** (dotnet/runtime#135855, assigned VSadov, milestone 12.0.0) is measured on 11.0.0 GA: on Linux, 64
-  callers with 5µs of work run 36% below .NET 10 (992k → 639k ops/s, 7900X, 2026-12-08); Windows does not regress
-  (11.0.0 is 17-28% ahead). dotnet/runtime#138808 plus the follow-up changes on the issue restores Linux to .NET 10
-  parity. In v4 itself (RC2, 2026-10-15, 64 callers, GET 1 KiB, 5µs caller work) it lands mostly on our own hops:
-  default 762k → 532k ops/s, but `SEREDIS_DEDICATEDTHREADS=1` gives 758k (.NET 10 dedicated: 798k) - the mitigation
-  if 11.0.x stays unfixed, capped for wide clusters (1 caller costs −7% ops, less CPU per op). Open: whether that
-  fix reaches 11.0.x servicing or only 12.0, which decides whether 4.0 ships `net11.0`
-  (and whether dedicated threads become its default) or it waits for 4.1.
+- **.NET 11 APIs:** runtime async and caller-driven TLS (`TlsBufferSession`), behind `IncludePreviewTargets`
+  locally. A `net11.0` target only if one of them earns it: a TFM is added to use an API, not because of how a
+  runtime performs, and consumers choose their runtime (decided 2026-12-13). The build already uses the stable 11
+  SDK (#3463). The Linux thread-pool regression is the runtime's (dotnet/runtime#135855; fix in
+  dotnet/runtime#138808); `SEREDIS_DEDICATEDTHREADS=1` remains the documented workaround for anyone hit by it.
 
 ## Status
 
