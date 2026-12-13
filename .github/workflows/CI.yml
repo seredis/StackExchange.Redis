@@ -61,6 +61,15 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0  # Fetch the full history
+      # Before anything that runs dotnet: global.json pins the 11 SDK, which the runner image may not carry yet;
+      # 8 and 10 are the runtimes the test TFMs run on.
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+            11.0.x
       # Surfaced early, and before restore/build, so the version to release is visible even if
       # something later in this (long) job fails. Cutting a release means creating a GitHub Release
       # tagged with whatever this prints; release.yml then verifies the tag agrees with nbgv.
