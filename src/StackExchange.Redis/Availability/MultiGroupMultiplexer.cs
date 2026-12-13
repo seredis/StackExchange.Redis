@@ -806,6 +806,12 @@ namespace StackExchange.Redis
                 }
 
                 await Task.WhenAll(pending).TimeoutAfter(totalTimeoutMillis).ForAwait();
+                if (_disposed)
+                {
+                    HealthCheck.PutReusablePending(ref _reusableHealthCheckBuffer, ref pending);
+                    return;
+                }
+
                 for (int i = 0; i < pending.Length; i++)
                 {
                     HealthCheckResult result;
@@ -819,6 +825,13 @@ namespace StackExchange.Redis
                         result = HealthCheckResult.Unhealthy;
                     }
 
+                    if (_disposed || Array.IndexOf(_members, members[i]) < 0)
+                    {
+                        continue;
+                    }
+
+                    // Best-effort guard against a concurrent Dispose landing before OnConnectionChanged;
+                    // SelectPreferredGroup also bails on _disposed.
                     var delta = members[i].UpdateState(result, GetFailbackFailureCutoff(members[i]));
                     if (delta != GroupConnectionChangedEventArgs.ChangeType.Unknown)
                     {
@@ -827,6 +840,7 @@ namespace StackExchange.Redis
                 }
 
                 HealthCheck.PutReusablePending(ref _reusableHealthCheckBuffer, ref pending);
+                if (_disposed) return;
                 await RunFailbackChecksAsync(members).ForAwait();
             }
 
@@ -845,6 +859,8 @@ namespace StackExchange.Redis
                 int totalTimeoutMillis = 0;
                 foreach (var member in members)
                 {
+                    if (_disposed || Array.IndexOf(_members, member) < 0) continue;
+
                     var check = member.ResolveFailbackHealthCheck(_options);
                     if (check is null) continue;
 
@@ -978,13 +994,14 @@ namespace StackExchange.Redis
                 foreach (var member in members)
                 {
                     var muxer = member.ClearMultiplexer();
+                    RemoveEventHandlers(muxer);
                     if (muxer is not null) muxers.Add(muxer);
                 }
 
                 return muxers;
             }
 
-            private bool _disposed;
+            private volatile bool _disposed;
 
             public void Dispose()
             {
@@ -1618,6 +1635,8 @@ namespace StackExchange.Redis
 
             public async Task AddAsync(ConnectionGroupMember member, TextWriter? log = null)
             {
+                if (_disposed) throw new ObjectDisposedException(ToString());
+
                 // connect
                 DemandNoMemberCache(member, _members.Length);
                 member.Init(_members.Length);
@@ -1656,6 +1675,14 @@ namespace StackExchange.Redis
                 // update the members array
                 while (true)
                 {
+                    if (_disposed)
+                    {
+                        RemoveEventHandlers(muxer);
+                        member.ClearMultiplexer();
+                        await muxer.DisposeAsync().ConfigureAwait(false);
+                        throw new ObjectDisposedException(ToString());
+                    }
+
                     var arr = _members;
                     var newArr = new ConnectionGroupMember[arr.Length + 1];
                     Array.Copy(arr, 0, newArr, 0, arr.Length);
@@ -1663,7 +1690,19 @@ namespace StackExchange.Redis
                     if (Interlocked.CompareExchange(ref _members, newArr, arr) == arr) break;
                 }
 
+                if (_disposed)
+                {
+                    // DropAll() raced concurrently with our CAS above; drop and dispose the newly added member.
+                    foreach (var dropped in DropAll())
+                    {
+                        await dropped.DisposeAsync().ConfigureAwait(false);
+                    }
+                    throw new ObjectDisposedException(ToString());
+                }
+
                 LinkCaches();
+
+                // Best-effort guard above against concurrent Dispose; SelectPreferredGroup also bails on _disposed.
                 OnConnectionChanged(GroupConnectionChangedEventArgs.ChangeType.Added, member);
                 SelectPreferredGroup();
 
