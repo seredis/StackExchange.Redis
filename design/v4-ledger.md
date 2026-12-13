@@ -30,8 +30,11 @@ Closed since the last update:
   overstates. Measure drift from the newest `main` commit the last port covered: the 3.5.0 absorption
   (#3403-#3415) covered through e56835e2 (#3396), and since then #3429 (50c59fc7, SslHost) was cherry-picked
   and #3433 (826b8431, twemproxy) was itself a backport of #3428/#3430, and #3449 (b8e062b4, package pins incl.
-  System.Text.Json 10.0.16) was cherry-picked 2026-12-13 keeping v4's v3 baseline pin, so **true drift right now is
-  #3334, #3447 and #3448**. The final landing on
+  System.Text.Json 10.0.16) was cherry-picked 2026-12-13 keeping v4's v3 baseline pin (#3457). On 2026-12-13
+  the rest was ported, through 8f28c5e9 (#3454): #3448 and #3447 as pinning tests (v4 was already correct; #3447's
+  mechanism test drives v3's write lock and was not ported), #3452 directly, #3454's `TimeoutAfter` half (its
+  heartbeat half has no v4 counterpart), and #3334, which also stops `ZREMRANGEBYLEX` reordering its bounds, as
+  v3 never did. #3435 (release.yml) was already on v4. **True drift right now is none.** The final landing on
   `main` must be a real merge, never a squash.
 - **Cache performance — ideas still to explore** (the design as built, with reasons and rejections:
   `design/client-side-cache.md`; tools: `CacheHitSendBenchmarks` with `--inProcess`, `cache-scaling`,
@@ -279,5 +282,5 @@ Newest first; closed entries are deleted (this file's git history holds them).
   Mechanism and tests: `design/command-flow.md`, `RespSequenceCheckTests`, `HighIntegrityWireTests`.
 - `v4` branched 2026-10-06 from `marc/v4-core-operation`; packages compute as `4.0.N-alpha` (latest
   4.0.196-alpha, 2026-12-04), assembly version `4.0.0.0`. `main` drift: none (the 3.5.0 absorption covered
-  through #3396, then #3429 and #3433; the rev-list count overstates since the squashed intent-ports). CI at the branch head
+  through #3396, then #3429, #3433, #3449 and the 2026-12-13 ports through #3454; the rev-list count overstates since the squashed intent-ports). CI at the branch head
   75992dad (#3425): green on Ubuntu and Windows, after one re-run of a flake (see Watch).
