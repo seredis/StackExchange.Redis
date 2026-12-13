@@ -29,7 +29,9 @@ Closed since the last update:
   intent-ports squash-merged onto v4, so ancestry is not joined and `git rev-list --count v4..origin/main`
   overstates. Measure drift from the newest `main` commit the last port covered: the 3.5.0 absorption
   (#3403-#3415) covered through e56835e2 (#3396), and since then #3429 (50c59fc7, SslHost) was cherry-picked
-  and #3433 (826b8431, twemproxy) was itself a backport of #3428/#3430, so **true drift right now is zero**. The final landing on
+  and #3433 (826b8431, twemproxy) was itself a backport of #3428/#3430, and #3449 (b8e062b4, package pins incl.
+  System.Text.Json 10.0.16) was cherry-picked 2026-12-13 keeping v4's v3 baseline pin, so **true drift right now is
+  #3334, #3447 and #3448**. The final landing on
   `main` must be a real merge, never a squash.
 - **Cache performance — ideas still to explore** (the design as built, with reasons and rejections:
   `design/client-side-cache.md`; tools: `CacheHitSendBenchmarks` with `--inProcess`, `cache-scaling`,
