@@ -10,22 +10,14 @@ Last updated: 2026-12-05 (later).
 
 ## Decisions waiting on Marc
 
-- **D9: the plain-TCP stall on Windows is the receive window, not a bug - set `SO_RCVBUF`?** (found 2026-12-13,
-  `toys/TcpStallBench`). With enough reply bytes in flight on one connection (about 512KiB: 64 callers x 8KiB,
-  or 32 x 16KiB), plain TCP on Windows loopback drops to ~50k ops/s at 16KiB with a ~15ms p99, against
-  ~150k for TLS and for 16 callers. Reproduced against **Garnet**, so not the toy server. Instrumented: every
-  request was already written, the long gaps had *nothing* in the socket, and the short ones had a full 64KiB
-  waiting - the receive window fills while we parse, the server stops at zero window, and Windows takes about
-  a timer tick to restart it. A bare-socket client with a 16KiB or 64KiB buffer stalls the same way; ours
-  just drains slowly enough (copy + scan) to hit it with the auto-tuned default. Neither v3 nor v4 sets a
-  socket buffer size. Client `ReceiveBufferSize` at 16KiB x 64: default 51.7k ops/s (8,666 requests over
-  10ms); 64KiB 11.9k; 256KiB 62.1k; **1MiB 164.5k, p99 0.63ms, none over 10ms**; 4MiB 196.7k.
-  Options: (a) a 1MiB (or 4MiB) `ReceiveBufferSize` on TCP sockets, **Windows only** - setting it turns off
-  auto-tuning, and on Linux it is capped by `net.core.rmem_max` (~208KiB by default), so it would shrink the
-  window there; (b) leave it, and document `BeforeSocketConnect` as the workaround; (c) both, with a
-  configuration knob. Untested: Linux, and a real (non-loopback) network.
+None open.
 
 Closed since the last update:
+- **D9** (the Windows plain-TCP stall, 2026-12-13): option (a) behind a feature flag. `LargeReceiveBuffer`, on by
+  default on Windows, gives TCP sockets a fixed 1MiB receive buffer; `SEREDIS_LARGERECEIVEBUFFER=0` restores
+  auto-tuning. Flags now take integers: a new `SetFeatureFlag(string, long)` (and any non-zero integer in
+  `SEREDIS_*`) enables a flag and keeps the number as its value - here, the buffer size in bytes.
+  Documented in `docs/FeatureFlags.md`. The evidence is in Status.
 - **D4** (post the v4-port findings to #3251): posted 2026-12-05
   (https://github.com/seredis/StackExchange.Redis/pull/3251#issuecomment-7435973477).
 - **D3** (alpha cadence): cut whenever CI is green; what matters is that the GitHub Release is marked
@@ -204,6 +196,18 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-13: the Windows plain-TCP stall is the receive window; `LargeReceiveBuffer` fixes it (D9).** With
+  enough reply bytes in flight on one connection (about 512KiB: 64 callers x 8KiB, or 32 x 16KiB), plain TCP on
+  Windows loopback dropped to ~50k ops/s at 16KiB with a ~15ms p99, against ~150k for TLS or 16 callers.
+  Reproduced against Garnet, so not the toy server. Instrumented (since removed): every request was already
+  written, the long gaps had nothing in the socket, the short ones a full 64KiB waiting - the window fills
+  while we copy and scan, the server stops at zero window, and Windows takes about a tick to restart it. A
+  bare-socket client with a 16KiB or 64KiB buffer stalls the same way. Not GC, leases, the read/write modes or
+  Nagle. Client `ReceiveBufferSize` at 16KiB x 64: default 51.7k ops/s (8,666 requests over 10ms); 64KiB
+  11.9k; 256KiB 62.1k; 1MiB 164.5k (p99 0.63ms, none over 10ms); 4MiB 196.7k. Windows only: fixing the size
+  turns off auto-tuning, and on Linux `net.core.rmem_max` (~208KiB) caps it. Untested: Linux, real networks.
+  `toys/TcpStallBench` reproduces it (`BENCH_RCVBUF` varies the buffer; `SEREDIS_LARGERECEIVEBUFFER=0` shows
+  the stall again).
 - **2026-12-13: a `MOVING` that names a successor dials it again (#3456).** On `main`, `PhysicalConnection`
   dials `ServerEndPoint.HandoffTarget` in place of the endpoint for as long as the announced window lasts; that
   went with the old core, and `RespTransportFactory.ConnectAsync` took the logical endpoint only, so v4 recorded

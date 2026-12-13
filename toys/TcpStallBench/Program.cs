@@ -1,5 +1,6 @@
 ﻿// Plain TCP on Windows stalls once enough reply bytes are in flight on one connection (8KiB GETs x 64 callers:
-// ~15ms p99, about one timer tick) - the receive window fills and recovers late. See D9 in design/v4-ledger.md.
+// ~15ms p99, about one timer tick) - the receive window fills and recovers late. Fixed by the LargeReceiveBuffer feature
+// flag (on by default on Windows); SEREDIS_LARGERECEIVEBUFFER=0 shows the stall again. See docs/FeatureFlags.md.
 //   dotnet run -c Release --project toys/TcpStallBench -- serve        (toy server: TCP 7379, TLS 7380)
 //   dotnet run -c Release --project toys/TcpStallBench -- client <port> <size> <callers> [seconds]
 //   dotnet run -c Release --project toys/TcpStallBench -- mux <port> <size> <callers> [seconds]
