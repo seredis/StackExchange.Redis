@@ -10,7 +10,20 @@ Last updated: 2026-12-05 (later).
 
 ## Decisions waiting on Marc
 
-None open.
+- **D9: the plain-TCP stall on Windows is the receive window, not a bug - set `SO_RCVBUF`?** (found 2026-12-13,
+  `toys/TcpStallBench`). With enough reply bytes in flight on one connection (about 512KiB: 64 callers x 8KiB,
+  or 32 x 16KiB), plain TCP on Windows loopback drops to ~50k ops/s at 16KiB with a ~15ms p99, against
+  ~150k for TLS and for 16 callers. Reproduced against **Garnet**, so not the toy server. Instrumented: every
+  request was already written, the long gaps had *nothing* in the socket, and the short ones had a full 64KiB
+  waiting - the receive window fills while we parse, the server stops at zero window, and Windows takes about
+  a timer tick to restart it. A bare-socket client with a 16KiB or 64KiB buffer stalls the same way; ours
+  just drains slowly enough (copy + scan) to hit it with the auto-tuned default. Neither v3 nor v4 sets a
+  socket buffer size. Client `ReceiveBufferSize` at 16KiB x 64: default 51.7k ops/s (8,666 requests over
+  10ms); 64KiB 11.9k; 256KiB 62.1k; **1MiB 164.5k, p99 0.63ms, none over 10ms**; 4MiB 196.7k.
+  Options: (a) a 1MiB (or 4MiB) `ReceiveBufferSize` on TCP sockets, **Windows only** - setting it turns off
+  auto-tuning, and on Linux it is capped by `net.core.rmem_max` (~208KiB by default), so it would shrink the
+  window there; (b) leave it, and document `BeforeSocketConnect` as the workaround; (c) both, with a
+  configuration knob. Untested: Linux, and a real (non-loopback) network.
 
 Closed since the last update:
 - **D4** (post the v4-port findings to #3251): posted 2026-12-05
