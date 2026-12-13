@@ -1341,6 +1341,9 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// against this buffer, so it must be left exactly where it is and we roll forward to a new one. The
     /// old buffer returns to the pool by itself when its last reader is done.
     /// </remarks>
+    /// <summary>The largest receive buffer we will rent: the largest byte array the runtime allows.</summary>
+    private const int MaxBufferSize = 0x7FFFFFC7; // Array.MaxLength, which down-level TFMs lack
+
     private void EnsureSpace(int incoming)
     {
         var pending = _end - _start;
@@ -1364,8 +1367,14 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         // a reservation, not because the buffer was too small, so the size ratcheted upward with traffic
         // and every roll rented a larger array than the last. Measured at 4KB replies it turned a saved
         // memcpy into a net allocation LOSS. Grow only when one message genuinely needs more room.
-        var size = Math.Max(pending + incoming, DefaultBufferSize);
-        var replacement = RefCountedBuffer.Rent(size, _receiveBufferPool);
+        //
+        // But when it does, grow GEOMETRICALLY: one large frame arriving a receive at a time needs more room on
+        // every receive, and growing to exactly what was needed copied the whole pending frame each time -
+        // quadratic in the frame (measured: 1.8s for a 64 MiB reply, 26s for 256 MiB; 0.1s and 0.2s doubling).
+        var needed = pending + incoming;
+        var capacity = buffer is null ? 0 : buffer.GetSpan().Length;
+        var size = needed > capacity ? (int)Math.Min(Math.Max(needed, 2L * capacity), MaxBufferSize) : needed;
+        var replacement = RefCountedBuffer.Rent(Math.Max(size, DefaultBufferSize), _receiveBufferPool);
         if (pending != 0) buffer!.GetSpan().Slice(_start, pending).CopyTo(replacement.GetSpan());
 
         buffer?.Release(); // our reference; any reservations keep it alive until they are done
