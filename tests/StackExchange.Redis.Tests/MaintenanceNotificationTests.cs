@@ -1072,7 +1072,7 @@ public class MaintenanceNotificationTests(ITestOutputHelper log)
 
             // The handoff should have recorded where to go next. Note the in-process transport routes by
             // *endpoint* rather than by socket address, so the fake cannot observe the redirection itself -
-            // that is what the live scenario test covers. What is checked here is the intent.
+            // HandoffDialTests does, over real sockets. What is checked here is the intent.
             var endpoint = ((IInternalConnectionMultiplexer)conn).GetServerEndPoint(server.DefaultEndPoint);
             Assert.True(
                 await Poll.UntilAsync(() => endpoint.HandoffTarget is not null || endpoint.HandoffRecycles > 0, timeoutMilliseconds: 10_000),

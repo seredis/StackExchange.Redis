@@ -191,6 +191,16 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-13: a `MOVING` that names a successor dials it again (#3456).** On `main`, `PhysicalConnection`
+  dials `ServerEndPoint.HandoffTarget` in place of the endpoint for as long as the announced window lasts; that
+  went with the old core, and `RespTransportFactory.ConnectAsync` took the logical endpoint only, so v4 recorded
+  the successor and then reconnected to the node being retired. The factory now takes the target as a separate
+  dial address; identity, the hooks and the TLS host/SNI stay on the logical endpoint, and (as on `main`) a
+  tunnel's own answer wins. Pinned by `HandoffDialTests`, which puts the in-process server behind two real
+  loopback listeners - the in-process transport routes by endpoint, so it could only ever check the intent.
+  Transport-owning tunnels follow when `main`'s #3455 (a `connectTo` overload and `DuplexTransport.RemoteEndPoint`)
+  is ported. **Lesson:** the core swap dropped a behaviour that only a socket could observe; other "recorded but
+  not acted on" state deserves the same check.
 - **2026-12-07: a multi-segment raw reply is copied once.** `RespPayloadOperation.ParseFrame` linearized a
   frame that straddles buffer segments into a scratch array and then copied it again into the payload;
   `RespPayload.Create(in ReadOnlySequence<byte>)` copies it straight in. From #3364.
