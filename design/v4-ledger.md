@@ -36,7 +36,7 @@ Closed since the last update:
   (#3403-#3415) covered through e56835e2 (#3396), and since then #3429 (50c59fc7, SslHost) was cherry-picked
   and #3433 (826b8431, twemproxy) was itself a backport of #3428/#3430, and #3449 (b8e062b4, package pins incl.
   System.Text.Json 10.0.16) was cherry-picked 2026-12-13 keeping v4's v3 baseline pin (#3457). On 2026-12-13
-  the rest was ported, through 8f28c5e9 (#3454): #3448 and #3447 as pinning tests (v4 was already correct; #3447's
+  the rest was ported, through 8f28c5e9 (#3454), and #3460 (4b1f7336, tunnels told the handoff target) on 2026-12-13: #3448 and #3447 as pinning tests (v4 was already correct; #3447's
   mechanism test drives v3's write lock and was not ported), #3452 directly, #3454's `TimeoutAfter` half (its
   heartbeat half has no v4 counterpart), and #3334, which also stops `ZREMRANGEBYLEX` reordering its bounds, as
   v3 never did. #3435 (release.yml) was already on v4. **True drift right now is none.** The final landing on
@@ -196,6 +196,13 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-13: tunnels are told the handoff target (#3460 from `main`).** After #3458 a plain socket dialled a
+  `MOVING`'s named successor, but a tunnel was still asked only about the logical endpoint - and a proxied client
+  does get a successor, since the endpoint type is classified from the proxy's address. `Tunnel` gains
+  `GetSocketConnectEndpointAsync(endpoint, connectTo, ct)` (the default dials `connectTo` where it would have
+  dialled the endpoint) and `BeforeAuthenticateAsync(endpoint, connectTo, ...)`; `HttpProxy` `CONNECT`s to
+  `connectTo`, `LoggingTunnel` forwards both. `RespTransportFactory` passes `HandoffTarget ?? endpoint` to both.
+  Transport-owning tunnels still wait on #3455.
 - **2026-12-13: the Windows plain-TCP stall is the receive window; `LargeReceiveBuffer` fixes it (D9).** With
   enough reply bytes in flight on one connection (about 512KiB: 64 callers x 8KiB, or 32 x 16KiB), plain TCP on
   Windows loopback dropped to ~50k ops/s at 16KiB with a ~15ms p99, against ~150k for TLS or 16 callers.
@@ -309,5 +316,5 @@ Newest first; closed entries are deleted (this file's git history holds them).
   Mechanism and tests: `design/command-flow.md`, `RespSequenceCheckTests`, `HighIntegrityWireTests`.
 - `v4` branched 2026-10-06 from `marc/v4-core-operation`; packages compute as `4.0.N-alpha` (latest
   4.0.196-alpha, 2026-12-04), assembly version `4.0.0.0`. `main` drift: none (the 3.5.0 absorption covered
-  through #3396, then #3429, #3433, #3449 and the 2026-12-13 ports through #3454; the rev-list count overstates since the squashed intent-ports). CI at the branch head
+  through #3396, then #3429, #3433, #3449 and the 2026-12-13 ports through #3460; the rev-list count overstates since the squashed intent-ports). CI at the branch head
   75992dad (#3425): green on Ubuntu and Windows, after one re-run of a flake (see Watch).

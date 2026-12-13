@@ -115,12 +115,14 @@ namespace StackExchange.Redis
             // exists only as a name, which is exactly what an in-process server is
             // A MOVING may name where to go next (ServerEndPoint.HandoffTarget); dial it rather than resolving the
             // endpoint again, since not waiting for DNS is the point. This changes only the SOCKET TARGET: the
-            // endpoint itself still drives identity, the hooks and - importantly - the TLS host and SNI below. As
-            // on main, a tunnel's own answer wins: a proxy is asked about the logical endpoint, not the target.
-            EndPoint? connectTo = handoffTarget ?? endpoint;
+            // endpoint itself still drives identity, the hooks and - importantly - the TLS host and SNI below. A
+            // tunnel is told both: its default dials the target where it would have dialled the endpoint, and a
+            // proxy dials itself and asks its next hop for the target (BeforeAuthenticateAsync, below).
+            var dialTarget = handoffTarget ?? endpoint;
+            EndPoint? connectTo = dialTarget;
             if (tunnel is not null)
             {
-                connectTo = await tunnel.GetSocketConnectEndpointAsync(endpoint, cancellationToken).ConfigureAwait(false);
+                connectTo = await tunnel.GetSocketConnectEndpointAsync(endpoint, dialTarget, cancellationToken).ConfigureAwait(false);
             }
 
             // SocketManager.CreateSocket, not a hand-rolled socket: it picks the address family from the
@@ -171,7 +173,7 @@ namespace StackExchange.Redis
                 // or instead of one entirely
                 var stream = tunnel is null
                     ? null
-                    : await BeforeAuthenticateAsync(tunnel, endpoint, connectionType, socket, attempt, cancellationToken).ConfigureAwait(false);
+                    : await BeforeAuthenticateAsync(tunnel, endpoint, dialTarget, connectionType, socket, attempt, cancellationToken).ConfigureAwait(false);
 
                 if (stream is null)
                 {
@@ -460,10 +462,10 @@ namespace StackExchange.Redis
 
         /// <summary>The tunnel's pre-authentication step, recorded as the attempt's <see cref="ConnectionAttemptStage.Tunnel"/> stage.</summary>
         private static ValueTask<Stream?> BeforeAuthenticateAsync(
-            Tunnel tunnel, EndPoint endpoint, ConnectionType connectionType, Socket? socket, ConnectionAttempt? attempt, CancellationToken cancellationToken)
+            Tunnel tunnel, EndPoint endpoint, EndPoint connectTo, ConnectionType connectionType, Socket? socket, ConnectionAttempt? attempt, CancellationToken cancellationToken)
         {
             if (attempt is not null) attempt.Stage = ConnectionAttemptStage.Tunnel;
-            return tunnel.BeforeAuthenticateAsync(endpoint, connectionType, socket, cancellationToken);
+            return tunnel.BeforeAuthenticateAsync(endpoint, connectTo, connectionType, socket, cancellationToken);
         }
 
         private static Task ConnectSocketAsync(Socket socket, EndPoint endpoint) => endpoint switch
