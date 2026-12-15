@@ -23,7 +23,14 @@ namespace StackExchange.Redis
     /// <c>long</c> compare - no hashing, no second lookup. The cost of that is an invariant: a node that
     /// leaves this table must be stamped invalid FIRST, or entries still referencing it would never learn
     /// and would serve stale data forever. Everything that removes here goes through
-    /// <c>Node.Invalidate</c> on the way out.
+    /// <c>Node.Retire</c> on the way out.
+    /// </para>
+    /// <para>
+    /// <b>A removed node stays dead.</b> Stamping is not enough on its own, because a lock-free lookup can
+    /// find a node just before it is removed and revive it just after (<see cref="Node.EnsureLive"/>): a
+    /// fill would then record a fresh generation against a node that no later invalidation can find, and
+    /// serve its reply until the entry expires. So removal marks the node retired as well, and a retired
+    /// node refuses to revive; the lookup goes back through the locked path and gets the live node.
     /// </para>
     /// <para>
     /// <b>Lookups are lock-free and allocation-free</b>, because in broadcasting mode this is fed every key
@@ -65,6 +72,7 @@ namespace StackExchange.Redis
             private long _generation;
             private long _localWriteAt;
             private long _invalidatedAt;
+            private bool _retired;
 
             /// <summary>
             /// Removal observers armed on this key: null, one <see cref="CacheKeyRemovedHandler"/>, or an
@@ -124,6 +132,21 @@ namespace StackExchange.Redis
                 // it was just told about. Repeat invalidations of a dead key fire nothing: the first one
                 // took the observers.
                 NotifyRemoved(reason);
+            }
+
+            /// <summary>
+            /// Mark the key invalidated and the node removed from the table, so it can never be revived;
+            /// see <see cref="EnsureLive"/>.
+            /// </summary>
+            /// <remarks>
+            /// The flag is set <b>before</b> the generation is cleared, so anything that reads a generation
+            /// written at or after this point - the cleared one, or a ticket that revived it - and then reads
+            /// the flag, sees it set.
+            /// </remarks>
+            internal void Retire(CacheKeyRemovalReason reason)
+            {
+                Volatile.Write(ref _retired, true);
+                Invalidate(stampTime: false, reason);
             }
 
             /// <summary>
@@ -250,22 +273,42 @@ namespace StackExchange.Redis
 
             /// <summary>
             /// The generation to record for a fill starting now, reviving the node with a fresh ticket if it
-            /// had been invalidated.
+            /// had been invalidated; or <see cref="Invalid"/> if the node has been removed from the table.
             /// </summary>
             /// <remarks>
+            /// <para>
             /// A fresh ticket cannot revive entries that recorded the old one, because tickets never repeat.
             /// Two fills racing here may burn a ticket; the loser simply fails to validate later, which
             /// costs a miss and nothing else.
+            /// </para>
+            /// <para>
+            /// <b>A retired node is refused</b>, because nothing can invalidate it any more: an entry that
+            /// recorded a generation here would be served until it expired. The retired check comes
+            /// <i>after</i> the generation is read or revived, and <see cref="Retire"/> sets the flag before
+            /// clearing the generation, so a generation that came from a removal is never returned. Seeing
+            /// a generation from before the removal is harmless: the removal clears it afterwards.
+            /// </para>
             /// </remarks>
             internal long EnsureLive()
             {
                 while (true)
                 {
                     var current = Volatile.Read(ref _generation);
-                    if (current != Invalid) return current;
+                    if (current == Invalid)
+                    {
+                        var ticket = NextTicket();
+                        if (Interlocked.CompareExchange(ref _generation, ticket, Invalid) != Invalid) continue;
+                        current = ticket;
+                    }
 
-                    var ticket = NextTicket();
-                    if (Interlocked.CompareExchange(ref _generation, ticket, Invalid) == Invalid) return ticket;
+                    if (Volatile.Read(ref _retired))
+                    {
+                        // undo any revival, so nothing else holding this node can validate against it
+                        Interlocked.CompareExchange(ref _generation, Invalid, current);
+                        return Invalid;
+                    }
+
+                    return current;
                 }
             }
         }
@@ -369,9 +412,9 @@ namespace StackExchange.Redis
                 {
                     if (bucket is null) continue;
 
-                    // stamp before dropping; see the type remarks. Observers hear Flushed promptly - the
+                    // retire before dropping; see the type remarks. Observers hear Flushed promptly - the
                     // dispatch only QUEUES under these locks, no user code runs here
-                    foreach (var node in bucket) node.Invalidate(stampTime: false, CacheKeyRemovalReason.Flushed);
+                    foreach (var node in bucket) node.Retire(CacheKeyRemovalReason.Flushed);
                 }
 
                 _buckets = new Node[]?[_buckets.Length];
@@ -393,7 +436,10 @@ namespace StackExchange.Redis
             if (existing is not null)
             {
                 generation = existing.EnsureLive();
-                return existing;
+                if (generation != Invalid) return existing;
+
+                // removed by InvalidateAll between the lookup and here: take the locked path, which cannot
+                // interleave with a removal and so finds the live node, or adds one
             }
 
             var hash = HashOf(key);
@@ -407,7 +453,9 @@ namespace StackExchange.Redis
                 var raced = Find(key);
                 if (raced is not null)
                 {
+                    // under a stripe lock, so InvalidateAll (which takes them all) cannot have retired it
                     generation = raced.EnsureLive();
+                    Debug.Assert(generation != Invalid, "a node found under the stripe lock is never retired");
                     return raced;
                 }
 
