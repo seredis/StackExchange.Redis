@@ -199,6 +199,14 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-15: a flush racing a fill could leave an entry no invalidation reaches.** Found running the
+  `seredis/demos` caching app against v4: after `FLUSHDB`, one trial in 20 served a cached nil for the full
+  60s `TimeToLive` despite a later `SET` from another connection. `RespKeyTable.GetOrAdd` looks the key up
+  without a lock and then revives the node (`EnsureLive`); `InvalidateAll` could stamp and drop the node
+  between the two, so the fill recorded a fresh generation against a node the table no longer held. Removal
+  now retires the node, `EnsureLive` refuses a retired node, and `GetOrAdd` goes back through the locked path.
+  Pinned by `RespKeyTableTests` (the stress test fails every run without the fix). After the fix, 100
+  `FLUSHDB` trials per mode showed a worst window of 18ms.
 - **2026-12-13: tunnels are told the handoff target (#3460 from `main`).** After #3458 a plain socket dialled a
   `MOVING`'s named successor, but a tunnel was still asked only about the logical endpoint - and a proxied client
   does get a successor, since the endpoint type is classified from the proxy's address. `Tunnel` gains
