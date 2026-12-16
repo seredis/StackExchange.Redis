@@ -385,6 +385,80 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         buffer?.Release();
     }
 
+    /// <summary>
+    /// Whether the incomplete frame at the head of the buffer is already over <see cref="MaxReplySize"/>, or declares
+    /// itself to be; if so, the connection has been closed.
+    /// </summary>
+    private bool IsOverMaxReplySize(ReadOnlySpan<byte> partial)
+    {
+        if (_maxReplySize == long.MaxValue) return false;
+        if (partial.Length > _maxReplySize)
+        {
+            Close(CreateReplyTooLargeFault(_maxReplySize, partial.Length, declared: false));
+            return true;
+        }
+        if (TryGetDeclaredScalarFrameLength(partial, out var declared) && declared > _maxReplySize)
+        {
+            Close(CreateReplyTooLargeFault(_maxReplySize, declared, declared: true));
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The total frame length a top-level bulk string, blob error or verbatim string declares, once its header has arrived.
+    /// </summary>
+    /// <remarks>
+    /// Top-level only, deliberately: that is the case that can be judged from the first line without walking the
+    /// frame. A large element inside an aggregate is still caught by the buffered-bytes check, one receive past the limit.
+    /// </remarks>
+    internal static bool TryGetDeclaredScalarFrameLength(ReadOnlySpan<byte> frame, out long length)
+    {
+        length = 0;
+        if (frame.IsEmpty) return false;
+        switch (frame[0])
+        {
+            case (byte)'$': // bulk string
+            case (byte)'!': // blob error
+            case (byte)'=': // verbatim string
+                break;
+            default:
+                return false;
+        }
+        var header = frame.Slice(1);
+        var end = header.IndexOf((byte)'\r');
+        if (end <= 0 || end > 20) return false; // not arrived yet, or not a length we would accept anyway
+        if (!System.Buffers.Text.Utf8Parser.TryParse(header.Slice(0, end), out long body, out var consumed) || consumed != end || body < 0)
+        {
+            return false; // malformed or null: the scanner's business, not ours
+        }
+        // prefix, digits, CRLF, payload, CRLF; saturating, so a 19-digit length cannot wrap negative and slip past
+        // the limit (end is at most 20, so the overhead is at most 25)
+        length = body > long.MaxValue - 25 ? long.MaxValue : 1 + end + 2 + body + 2;
+        return true;
+    }
+
+    /// <summary>The fault for a reply over <see cref="MaxReplySize"/>.</summary>
+    /// <param name="limit">The limit, in bytes.</param>
+    /// <param name="size">The bytes buffered so far, or the size the reply declared.</param>
+    /// <param name="declared">Whether <paramref name="size"/> is a declared length rather than bytes received.</param>
+    /// <returns>The exception every pending command fails with, and the connection closes with.</returns>
+    protected virtual Exception CreateReplyTooLargeFault(long limit, long size, bool declared)
+        => new InvalidOperationException(DescribeReplyTooLarge(limit, size, declared));
+
+    /// <summary>The message for <see cref="CreateReplyTooLargeFault"/>.</summary>
+    /// <param name="limit">The limit, in bytes.</param>
+    /// <param name="size">The bytes buffered so far, or the size the reply declared.</param>
+    /// <param name="declared">Whether <paramref name="size"/> is a declared length rather than bytes received.</param>
+    /// <param name="source">Where the reply came from, if known; for example an endpoint.</param>
+    protected static string DescribeReplyTooLarge(long limit, long size, bool declared, string? source = null)
+    {
+        var from = string.IsNullOrEmpty(source) ? "" : " from " + source;
+        return declared
+            ? $"Reply{from} exceeds MaxReplySize ({limit} bytes): the server declared a reply of {size} bytes; see ConfigurationOptions.MaxReplySize"
+            : $"Reply{from} exceeds MaxReplySize ({limit} bytes): at least {size} bytes received; see ConfigurationOptions.MaxReplySize";
+    }
+
     /// <summary>The fault for a sequence check that did not validate; see <see cref="SequenceCheckHead"/>.</summary>
     /// <param name="expected">The token the check should have carried.</param>
     /// <param name="frame">The frame that arrived instead.</param>
@@ -541,9 +615,15 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// Where inbound buffers are rented from; null for the default. A host that lets its users supply a
     /// pool has to pass it here, or the setting is accepted and silently ignored.
     /// </param>
-    public RespConnection(DuplexTransport transport, MemoryPool<byte>? receiveBufferPool = null)
+    /// <param name="maxReplySize">
+    /// The largest single top-level reply frame, in bytes, this connection will buffer; <c>0</c> or negative for no
+    /// limit. A reply over it closes the connection with <see cref="CreateReplyTooLargeFault"/>. Taken here rather than
+    /// set afterwards because the connection starts receiving in this constructor.
+    /// </param>
+    public RespConnection(DuplexTransport transport, MemoryPool<byte>? receiveBufferPool = null, long maxReplySize = 0)
     {
         _receiveBufferPool = receiveBufferPool;
+        _maxReplySize = maxReplySize > 0 ? maxReplySize : long.MaxValue;
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _transport.Start(this);
     }
@@ -555,6 +635,18 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// staging copy of them. Renting from the default instead honoured the setting nowhere that mattered.
     /// </remarks>
     private readonly MemoryPool<byte>? _receiveBufferPool;
+
+    /// <summary>The largest top-level reply frame accepted, in bytes; <see cref="long.MaxValue"/> for no limit.</summary>
+    /// <remarks>
+    /// <b>Checked on the bytes actually buffered, and on a declared length where one is visible early.</b> The receive
+    /// buffer grows only as data arrives (see <see cref="EnsureSpace"/>), so the buffered check bounds memory to the
+    /// limit plus one receive; the declared-length check (a top-level bulk, blob error or verbatim string whose header
+    /// has arrived) fails such a reply before its payload is read at all.
+    /// </remarks>
+    private readonly long _maxReplySize;
+
+    /// <summary>The largest top-level reply frame accepted, in bytes; <see cref="long.MaxValue"/> for no limit.</summary>
+    internal long MaxReplySize => _maxReplySize;
 
     /// <summary>Why this connection ended, or null while it has not.</summary>
     /// <remarks>
@@ -1225,7 +1317,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     {
         // TRANSPORT-OWNED and valid only for this call, so it is copied before anything else happens
         Volatile.Write(ref _bytesReceived, _bytesReceived + payload.Length);
-        Append(payload);
+        if (!Append(payload)) return false;
         Drain();
         return true;
     }
@@ -1327,12 +1419,16 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     protected virtual bool IsOutOfBand(ReadOnlySpan<byte> frame)
         => !frame.IsEmpty && (RespPrefix)frame[0] == RespPrefix.Push;
 
-    private void Append(ReadOnlySpan<byte> payload)
+    private bool Append(ReadOnlySpan<byte> payload)
     {
-        EnsureSpace(payload.Length);
+        if (!EnsureSpace(payload.Length)) return false;
         payload.CopyTo(_inbound!.GetSpan().Slice(_end));
         _end += payload.Length;
+        return true;
     }
+
+    /// <summary>The largest receive buffer we will rent: the largest byte array the runtime allows.</summary>
+    private const int MaxBufferSize = 0x7FFFFFC7; // Array.MaxLength, which down-level TFMs lack
 
     /// <summary>Make room for <paramref name="incoming"/> more bytes, moving as little as possible.</summary>
     /// <remarks>
@@ -1341,17 +1437,23 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// against this buffer, so it must be left exactly where it is and we roll forward to a new one. The
     /// old buffer returns to the pool by itself when its last reader is done.
     /// </remarks>
-    /// <summary>The largest receive buffer we will rent: the largest byte array the runtime allows.</summary>
-    private const int MaxBufferSize = 0x7FFFFFC7; // Array.MaxLength, which down-level TFMs lack
-
-    private void EnsureSpace(int incoming)
+    private bool EnsureSpace(int incoming)
     {
         var pending = _end - _start;
         var buffer = _inbound;
+        var capacity = buffer is null ? 0 : buffer.GetSpan().Length;
+        long needed = (long)pending + incoming; // long: with no MaxReplySize, pending alone can approach int.MaxValue
 
-        if (buffer is not null && _end + incoming <= buffer.GetSpan().Length) return;
+        if (buffer is not null && (long)_end + incoming <= capacity) return true;
 
-        if (buffer is not null && pending + incoming <= buffer.GetSpan().Length && buffer.RefCount == 1)
+        if (needed > MaxBufferSize)
+        {
+            // one frame bigger than any buffer can be; only reachable with MaxReplySize raised or unlimited
+            Close(CreateReplyTooLargeFault(MaxBufferSize, needed, declared: false));
+            return false;
+        }
+
+        if (buffer is not null && needed <= capacity && buffer.RefCount == 1)
         {
             // sole holder: nothing is reading this, so the tail can move. RefCount can only FALL from
             // another thread (a reader releasing), never rise - reservations are only taken here, on the
@@ -1359,7 +1461,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             if (pending != 0) buffer.GetSpan().Slice(_start, pending).CopyTo(buffer.GetSpan());
             _start = 0;
             _end = pending;
-            return;
+            return true;
         }
 
         // Sized for what is NEEDED, not doubled. Doubling on every roll was the first version, and it is
@@ -1371,9 +1473,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         // But when it does, grow GEOMETRICALLY: one large frame arriving a receive at a time needs more room on
         // every receive, and growing to exactly what was needed copied the whole pending frame each time -
         // quadratic in the frame (measured: 1.8s for a 64 MiB reply, 26s for 256 MiB; 0.1s and 0.2s doubling).
-        var needed = pending + incoming;
-        var capacity = buffer is null ? 0 : buffer.GetSpan().Length;
-        var size = needed > capacity ? (int)Math.Min(Math.Max(needed, 2L * capacity), MaxBufferSize) : needed;
+        var size = needed > capacity ? (int)Math.Min(Math.Max(needed, 2L * capacity), MaxBufferSize) : (int)needed;
         var replacement = RefCountedBuffer.Rent(Math.Max(size, DefaultBufferSize), _receiveBufferPool);
         if (pending != 0) buffer!.GetSpan().Slice(_start, pending).CopyTo(replacement.GetSpan());
 
@@ -1381,6 +1481,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         _inbound = replacement;
         _start = 0;
         _end = pending;
+        return true;
     }
 
     private void Drain()
@@ -1404,7 +1505,19 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             // the compaction in EnsureSpace, which moves [_start, _end) as a block, leaves them valid.
             var scanned = (int)_scan.TotalBytes;
             var unseen = buffer.GetSpan().Slice(_start + scanned, _end - _start - scanned);
-            if (RespFrameScanner.Default.TryRead(ref _scan, unseen) != OperationStatus.Done) break;
+            if (RespFrameScanner.Default.TryRead(ref _scan, unseen) != OperationStatus.Done)
+            {
+                // everything from _start on belongs to this incomplete frame
+                if (IsOverMaxReplySize(buffer.GetSpan().Slice(_start, _end - _start))) return;
+                break;
+            }
+
+            if (_scan.TotalBytes > _maxReplySize)
+            {
+                // complete, but arrived in one piece: still over the limit
+                Close(CreateReplyTooLargeFault(_maxReplySize, _scan.TotalBytes, declared: false));
+                return;
+            }
 
             var length = (int)_scan.TotalBytes;
             _scan = default;

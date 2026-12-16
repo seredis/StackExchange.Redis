@@ -128,6 +128,7 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | protocol={string}      | `Protocol`             | `null`                       | Redis protocol to use; see section below                                                                  |
 | sharedSubscriptionConnection={bool} | `SharedSubscriptionConnection` | `false` | Under RESP3, share the interactive connection with pub/sub rather than using a dedicated one; see section below |
 | highIntegrity={bool}   | `HighIntegrity`        | `false`                      | High integrity (incurs overhead) sequence checking on every command; see section below                    |
+| maxReplySize={long}    | `MaxReplySize`         | `2147483648` (2 GiB)         | Maximum size in bytes of a single reply; a larger reply fails the connection (`ProtocolFailure`) instead of being buffered. `0` or negative: no configured limit. Either way, a reply can never exceed the largest array .NET supports (just under 2 GiB) |
 | defaults={string}      | `Defaults`             | `null`                       | Selects a named defaults provider; see section below                                                      |
 | maintNotifications={string} | `MaintenanceNotifications` | `disabled`           | Whether to ask servers for maintenance notifications; see section below                                    |
 | maintRelaxedTimeout={int}   | `MaintenanceRelaxedTimeout` | `10`                | **Seconds** that command timeouts are relaxed to during announced maintenance; see section below           |

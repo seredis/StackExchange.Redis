@@ -169,7 +169,8 @@ public ref partial struct RespReader
     /// <summary>
     /// Body length of scalar values, plus any terminating sentinels.
     /// </summary>
-    private readonly int TrailingLength => (_flags & RespFlags.IsInlineScalar) == 0 ? 0 : (_length + 2);
+    /// <remarks>long: <c>_length</c> can be up to int.MaxValue, so adding the CRLF can overflow int.</remarks>
+    private readonly long TrailingLength => (_flags & RespFlags.IsInlineScalar) == 0 ? 0 : (_length + 2L);
 
     /// <summary>
     /// Gets the RESP kind of the current element.
@@ -1283,13 +1284,21 @@ public ref partial struct RespReader
         return false;
     }
 
+    // a map or attribute counts pairs; more pairs than int can count as elements is not a length any buffer could
+    // satisfy, and doubling it unchecked would wrap negative and corrupt the scan
+    private readonly void DoubleAggregateLength(ref int length)
+    {
+        if (length > int.MaxValue / 2) ThrowProtocolFailure("Aggregate length out of range");
+        length *= 2;
+    }
+
     private void MovePastCurrent()
     {
         // skip past the trailing portion of a value, if any
         var skip = TrailingLength;
-        if (_bufferIndex + skip <= CurrentLength)
+        if (_bufferIndex + skip <= CurrentLength) // long: an int sum could wrap negative and pass
         {
-            _bufferIndex += skip; // available in the current buffer
+            _bufferIndex += (int)skip; // available in the current buffer, so it fits
         }
         else
         {
@@ -1475,7 +1484,8 @@ public ref partial struct RespReader
                     {
                         case LengthPrefixResult.Length:
                             // still need to valid terminating CRLF
-                            if (remaining.Length < consumed + _length + 2) break; // need more data
+                            // long: _length can be up to int.MaxValue, so this sum can overflow int
+                            if (remaining.Length < (long)consumed + _length + 2) break; // need more data
                             UnsafeAssertClLf(1 + consumed + _length);
 
                             _flags = RespFlags.IsScalar | RespFlags.IsInlineScalar;
@@ -1503,7 +1513,8 @@ public ref partial struct RespReader
                             break;
                         case LengthPrefixResult.Length:
                             // still need to valid terminating CRLF
-                            if (remaining.Length < consumed + _length + 2) break; // need more data
+                            // long: _length can be up to int.MaxValue, so this sum can overflow int
+                            if (remaining.Length < (long)consumed + _length + 2) break; // need more data
                             UnsafeAssertClLf(1 + consumed + _length);
 
                             _flags = RespFlags.IsScalar | RespFlags.IsInlineScalar | RespFlags.IsStreaming;
@@ -1527,7 +1538,7 @@ public ref partial struct RespReader
                     {
                         case LengthPrefixResult.Length:
                             _flags = RespFlags.IsAggregate;
-                            if (AggregateLengthNeedsDoubling()) _length *= 2;
+                            if (AggregateLengthNeedsDoubling()) DoubleAggregateLength(ref _length);
                             break;
                         case LengthPrefixResult.Null:
                             _flags = RespFlags.IsAggregate | RespFlags.IsNull;
@@ -1624,7 +1635,7 @@ public ref partial struct RespReader
                 {
                     case LengthPrefixResult.Length:
                         isolated._flags = RespFlags.IsAggregate;
-                        if (isolated.AggregateLengthNeedsDoubling()) isolated._length *= 2;
+                        if (isolated.AggregateLengthNeedsDoubling()) isolated.DoubleAggregateLength(ref isolated._length);
                         break;
                     case LengthPrefixResult.Null:
                         isolated._flags = RespFlags.IsAggregate | RespFlags.IsNull;

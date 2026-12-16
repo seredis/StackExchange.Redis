@@ -77,8 +77,9 @@ namespace StackExchange.Redis
         RespRedirectRouter router,
         bool includeDetailInExceptions = true,
         System.Buffers.MemoryPool<byte>? receiveBufferPool = null,
-        Func<EndPoint, RespPayloadOperation, bool>? onReplicaLoading = null)
-        : RespConnection(transport, receiveBufferPool), IRespPreambleTarget
+        Func<EndPoint, RespPayloadOperation, bool>? onReplicaLoading = null,
+        long maxReplySize = 0)
+        : RespConnection(transport, receiveBufferPool, maxReplySize), IRespPreambleTarget
     {
         private HashSet<long>? _claims;
 
@@ -108,6 +109,24 @@ namespace StackExchange.Redis
                 ? $"This client closed the connection to {Format.ToString(endpoint)}."
                 : "This client closed the connection.";
             return new RedisConnectionException(ConnectionFailureType.ConnectionDisposed, CommandFlags.None, message, null, CommandStatus.Unknown);
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// <see cref="ConfigurationOptions.MaxReplySize"/>'s failure, under the shipped type and
+        /// <see cref="ConnectionFailureType.ProtocolFailure"/>, so a caller catching <see cref="RedisConnectionException"/>
+        /// still does and <c>ConnectionFailed</c> reports a protocol failure. The message names the limit and the endpoint,
+        /// never the reply's contents.
+        /// </remarks>
+        protected override Exception CreateReplyTooLargeFault(long limit, long size, bool declared)
+        {
+            var source = Server?.EndPoint is { } endpoint ? Format.ToString(endpoint) : null;
+            return new RedisConnectionException(
+                ConnectionFailureType.ProtocolFailure,
+                CommandFlags.None,
+                DescribeReplyTooLarge(limit, size, declared, source),
+                null,
+                CommandStatus.Unknown);
         }
 
         /// <inheritdoc/>

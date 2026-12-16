@@ -47,6 +47,12 @@ namespace StackExchange.Redis
                 return tmp;
             }
 
+            public static long ParseInt64(string key, string value)
+            {
+                if (!Format.TryParseInt64(value, out long tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires an integer value; the value '{value}' is not recognised.");
+                return tmp;
+            }
+
             public static float ParseSingle(string key, string value)
             {
                 if (!Format.TryParseDouble(value, out double tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a numeric value; the value '{value}' is not recognised.");
@@ -187,6 +193,7 @@ namespace StackExchange.Redis
                 MaintenancePostEventRelaxedDuration = "maintPostEventRelaxed",
                 HighIntegrity = "highIntegrity",
                 SharedSubscriptionConnection = "sharedSubscriptionConnection",
+                MaxReplySize = "maxReplySize",
                 TcpKeepAlive = "tcpKeepAlive";
 
             private static readonly Dictionary<string, string> normalizedOptions = new[]
@@ -232,6 +239,7 @@ namespace StackExchange.Redis
                 MaintenancePostEventRelaxedDuration,
                 HighIntegrity,
                 SharedSubscriptionConnection,
+                MaxReplySize,
                 TcpKeepAlive,
             }.ToDictionary(x => x, StringComparer.OrdinalIgnoreCase);
 
@@ -295,6 +303,7 @@ namespace StackExchange.Redis
             TopologyRefreshSecondsHasValue = 1UL << 41,
             SharedSubscriptionConnectionHasValue = 1UL << 42,
             SharedSubscriptionConnectionValue = 1UL << 43,
+            MaxReplySizeHasValue = 1UL << 44,
         }
 
         private OptionFlags optionFlags;
@@ -309,6 +318,7 @@ namespace StackExchange.Redis
 
         private int keepAlive, asyncTimeout, syncTimeout, connectTimeout, responseTimeout, connectRetry, configCheckSeconds, defaultDatabase;
         private int topologyRefreshSeconds;
+        private long maxReplySize;
 
         private Proxy proxy;
 
@@ -698,6 +708,30 @@ namespace StackExchange.Redis
         {
             get => HasValue(OptionFlags.ConnectRetryHasValue) ? connectRetry : Defaults.ConnectRetry;
             set => SetWithValue(OptionFlags.ConnectRetryHasValue, ref connectRetry, value);
+        }
+
+        /// <summary>
+        /// The largest single reply, in bytes, that a connection will accept from a server; <c>0</c> or a negative value
+        /// means no limit.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// This is the size of one complete top-level reply frame, including every nested element and the RESP framing
+        /// itself, on every connection (interactive and subscription). A reply that is larger - or that declares a bulk
+        /// string larger - fails the connection with <see cref="ConnectionFailureType.ProtocolFailure"/> rather than being
+        /// buffered, so a misbehaving or hostile server (or anything on the wire) cannot make the client hold an unbounded
+        /// amount of memory for one reply.
+        /// </para>
+        /// <para>
+        /// The default (<see cref="DefaultOptionsProvider.MaxReplySize"/>) is 2 GiB. Lower it to be more cautious.
+        /// Zero or negative means no configured limit; whatever the setting, a single reply can never be larger than the
+        /// largest array .NET supports (just under 2 GiB), and a larger one fails the connection too.
+        /// </para>
+        /// </remarks>
+        public long MaxReplySize
+        {
+            get => HasValue(OptionFlags.MaxReplySizeHasValue) ? maxReplySize : Defaults.MaxReplySize;
+            set => SetWithValue(OptionFlags.MaxReplySizeHasValue, ref maxReplySize, value);
         }
 
         /// <summary>
@@ -1206,6 +1240,7 @@ namespace StackExchange.Redis
             connectRetry = connectRetry,
             configCheckSeconds = configCheckSeconds,
             topologyRefreshSeconds = topologyRefreshSeconds,
+            maxReplySize = maxReplySize,
             responseTimeout = responseTimeout,
             defaultDatabase = defaultDatabase,
             reconnectRetryPolicy = reconnectRetryPolicy,
@@ -1320,6 +1355,7 @@ namespace StackExchange.Redis
             Append(sb, OptionKeys.SetClientLibrary, OptionFlags.SetClientLibraryHasValue, OptionFlags.SetClientLibraryValue);
             Append(sb, OptionKeys.HighIntegrity, OptionFlags.HighIntegrityHasValue, OptionFlags.HighIntegrityValue);
             Append(sb, OptionKeys.SharedSubscriptionConnection, OptionFlags.SharedSubscriptionConnectionHasValue, OptionFlags.SharedSubscriptionConnectionValue);
+            if (HasValue(OptionFlags.MaxReplySizeHasValue)) Append(sb, OptionKeys.MaxReplySize, Format.ToString(maxReplySize));
             if (HasValue(OptionFlags.ProtocolHasValue)) Append(sb, OptionKeys.Protocol, FormatProtocol(_protocol));
             // only when the caller set it *and* it can be named: an inferred provider must not be baked into
             // the string, or re-parsing would pin a choice that was only ever a guess from the endpoints
@@ -1422,6 +1458,7 @@ namespace StackExchange.Redis
             optionFlags = OptionFlags.None;
             ClientName = ServiceName = user = password = tieBreaker = sslHost = configChannel = null;
             keepAlive = syncTimeout = asyncTimeout = connectTimeout = responseTimeout = connectRetry = configCheckSeconds = defaultDatabase = 0;
+            maxReplySize = 0;
             sslProtocols = default;
             defaultVersion = null;
             heartbeatInterval = default;
@@ -1533,6 +1570,9 @@ namespace StackExchange.Redis
                             break;
                         case OptionKeys.TopologyRefreshSeconds:
                             TopologyRefreshSeconds = OptionKeys.ParseInt32(key, value);
+                            break;
+                        case OptionKeys.MaxReplySize:
+                            MaxReplySize = OptionKeys.ParseInt64(key, value);
                             break;
                         case OptionKeys.ConfigCheckSeconds:
                             ConfigCheckSeconds = OptionKeys.ParseInt32(key, value);
