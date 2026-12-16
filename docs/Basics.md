@@ -116,6 +116,10 @@ If subscribing fails, `Subscribe`/`SubscribeAsync` throws, but the handler stays
 
 Either way, don't retry the call with the same handler: that registers the handler a second time, and each message is then delivered to it twice. `sub.SubscribedEndpoint(channel)` returns the server that last confirmed the subscription, or `null` if none has yet.
 
+The multiplexer remembers the original server preference when it needs to subscribe again after a disconnect.
+When the last handler is removed, it sends the unsubscribe to the connection that owns the subscription,
+even if the server has changed roles. Primary and replica flags have no effect on that unsubscribe.
+
 Please also see [Pub / Sub Message Order](PubSubOrder) for guidance on sequential versus concurrent message processing.
 
 Accessing individual servers

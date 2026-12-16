@@ -199,6 +199,11 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-16: unsubscribe after a role change (#3465 from `main`) - pinning tests only.** On `main` an
+  unsubscribe carried the subscription's primary/replica preference, so after a role swap the client refused to
+  send it to the connection that owned the subscription. v4 already unsubscribes on the owning server, and both
+  of main's tests pass unchanged on v4 without a code change. The second test drained each subscription
+  connection with an old-core internal round trip; on v4 it checks the server-side subscriber count instead.
 - **2026-12-16: the command-group types are `Redis*`.** `RespArrays` ... `RespVectorSets` are now
   `RedisArrays` ... `RedisVectorSets`: they are the Redis command surface. `Resp` stays on the protocol and
   infrastructure types (batch, transaction, contexts, executor, `Protocol`), and on the borrowed counterparts of
