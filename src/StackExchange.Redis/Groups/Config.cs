@@ -18,7 +18,7 @@ public static partial class Config
 /// </summary>
 /// <remarks>
 /// <para>
-/// A node's configuration is its own, so like <see cref="RespDiagnostics"/> this hangs off
+/// A node's configuration is its own, so like <see cref="RedisDiagnostics"/> this hangs off
 /// <see cref="RespServerContext"/> and has no database-scoped twin.
 /// </para>
 /// <para>
@@ -27,14 +27,14 @@ public static partial class Config
 /// shadow it for every file that opened both.
 /// </para>
 /// </remarks>
-public readonly struct RespConfig
+public readonly struct RedisConfig
 {
     /// <summary>Group the configuration commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespConfig(RespContext context) => Context = context;
+    public RedisConfig(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
-    /// <remarks><inheritdoc cref="RespHyperLogLog.Context" path="/remarks"/></remarks>
+    /// <remarks><inheritdoc cref="RedisHyperLogLog.Context" path="/remarks"/></remarks>
     internal readonly RespContext Context;
 }
 
@@ -43,6 +43,6 @@ public static partial class RespServerExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespServerTarget
     {
         /// <summary>The <c>CONFIG</c> commands of this server.</summary>
-        public RespConfig Config => new(target.Context.Raw);
+        public RedisConfig Config => new(target.Context.Raw);
     }
 }

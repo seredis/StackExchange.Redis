@@ -238,15 +238,15 @@ public class CacheHitSendBenchmarks
 
     // ---- the group layer (4 minus 5), split: the accessor, versus the extra GetAsync frame ----
 
-    private RespStrings _strings;
+    private RedisStrings _strings;
 
     /// <summary>GetAsync on a group built once in setup: no accessor, but the GetAsync frame is still there.</summary>
     [Benchmark(Description = "4a. group prebuilt (strings.GetAsync)")]
     public RedisValue PrebuiltGroup() => _strings.GetAsync(_key, Readable).GetAwaiter().GetResult();
 
     /// <summary>The group constructed directly rather than through the generic <c>Strings</c> accessor.</summary>
-    [Benchmark(Description = "4b. group by ctor (new RespStrings(raw))")]
-    public RedisValue GroupByConstructor() => new RespStrings(_context.Raw).GetAsync(_key, Readable).GetAwaiter().GetResult();
+    [Benchmark(Description = "4b. group by ctor (new RedisStrings(raw))")]
+    public RedisValue GroupByConstructor() => new RedisStrings(_context.Raw).GetAsync(_key, Readable).GetAwaiter().GetResult();
 
     /// <summary>Straight to the context, skipping the group accessor and its forwarding.</summary>
     [Benchmark(Description = "5. - group layer (context.SendAsync)")]

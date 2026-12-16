@@ -56,11 +56,11 @@ public static partial class Arrays
 /// type rather than a transcription of a command; see the queue.
 /// </para>
 /// </remarks>
-public readonly struct RespArrays
+public readonly struct RedisArrays
 {
     /// <summary>Group the array commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespArrays(RespContext context) => Context = context;
+    public RedisArrays(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -77,6 +77,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The array commands.</summary>
-        public RespArrays Arrays => new(target.Context.Raw);
+        public RedisArrays Arrays => new(target.Context.Raw);
     }
 }

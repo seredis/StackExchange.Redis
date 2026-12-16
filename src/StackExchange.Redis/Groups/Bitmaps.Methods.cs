@@ -24,7 +24,7 @@ public static partial class Bitmaps
     /// <param name="offset">The bit offset.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> GetAsync(this RespBitmaps bitmaps, RedisKey key, long offset, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> GetAsync(this RedisBitmaps bitmaps, RedisKey key, long offset, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => bitmaps.Context.SendAsync<bool>(
             $"{RedisCommand.GETBIT}{key}{offset}", flags, cancellationToken: cancellationToken);
 
@@ -35,7 +35,7 @@ public static partial class Bitmaps
     /// <param name="bit">The bit to set.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> SetAsync(this RespBitmaps bitmaps, RedisKey key, long offset, bool bit, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> SetAsync(this RedisBitmaps bitmaps, RedisKey key, long offset, bool bit, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => bitmaps.Context.SendAsync<bool>(
             $"{RedisCommand.SETBIT}{key}{offset}{bit}", flags, cancellationToken: cancellationToken);
 
@@ -54,7 +54,7 @@ public static partial class Bitmaps
     /// because it is the server's own default, and older servers do not accept the token at all.
     /// </remarks>
     public static ValueTask<long> CountAsync(
-        this RespBitmaps bitmaps,
+        this RedisBitmaps bitmaps,
         RedisKey key,
         long start = 0,
         long end = -1,
@@ -85,7 +85,7 @@ public static partial class Bitmaps
     /// reinterpret <paramref name="start"/> as a byte offset, which is why this says so instead.
     /// </remarks>
     public static ValueTask<long> PositionAsync(
-        this RespBitmaps bitmaps,
+        this RedisBitmaps bitmaps,
         RedisKey key,
         bool bit,
         long start = 0,
@@ -130,7 +130,7 @@ public static partial class Bitmaps
     /// </remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<long>> PositionsAsync(
-        this RespBitmaps bitmaps,
+        this RedisBitmaps bitmaps,
         RedisKey key,
         bool bit,
         long start = 0,
@@ -151,7 +151,7 @@ public static partial class Bitmaps
     /// </remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<long[]> PositionsArray(
-        this RespBitmaps bitmaps,
+        this RedisBitmaps bitmaps,
         RedisKey key,
         bool bit,
         long start = 0,
@@ -199,7 +199,7 @@ public static partial class Bitmaps
     /// </para>
     /// </remarks>
     public static ValueTask<long> OperationAsync(
-        this RespBitmaps bitmaps,
+        this RedisBitmaps bitmaps,
         Bitwise operation,
         RedisKey destination,
         ReadOnlySpan<RedisKey> keys,
@@ -246,14 +246,14 @@ public static partial class Bitmaps
     /// </para>
     /// </remarks>
     public static ValueTask<ReadOnlyLease<long?>> FieldAsync(
-        this RespBitmaps bitmaps,
+        this RedisBitmaps bitmaps,
         RedisKey key,
         ReadOnlySpan<BitFieldOperation> operations,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => FieldCore<ReadOnlyLease<long?>>(bitmaps, key, operations, ReadOnlyLease<long?>.Empty, flags, cancellationToken);
 
-    /// <inheritdoc cref="Bitmaps.FieldAsync(RespBitmaps, RedisKey, ReadOnlySpan{BitFieldOperation}, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Bitmaps.FieldAsync(RedisBitmaps, RedisKey, ReadOnlySpan{BitFieldOperation}, CommandFlags, CancellationToken)"/>
     /// <param name="bitmaps">The bitmap command group.</param>
     /// <param name="key">The key to operate on.</param>
     /// <param name="operations">The sub-operations, in order.</param>
@@ -261,10 +261,10 @@ public static partial class Bitmaps
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
     /// The writable-lease sibling, for <c>IDatabase.StringBitField</c>; see
-    /// <see cref="Strings.GetWritableLease(RespStrings, RedisKey, CommandFlags, CancellationToken)"/>.
+    /// <see cref="Strings.GetWritableLease(RedisStrings, RedisKey, CommandFlags, CancellationToken)"/>.
     /// </remarks>
     internal static ValueTask<Lease<long?>> FieldWritableLease(
-        this RespBitmaps bitmaps,
+        this RedisBitmaps bitmaps,
         RedisKey key,
         ReadOnlySpan<BitFieldOperation> operations,
         CommandFlags flags = CommandFlags.None,
@@ -275,7 +275,7 @@ public static partial class Bitmaps
     /// The command both BITFIELD shapes send; they differ only in which lease the reply becomes.
     /// </summary>
     private static ValueTask<TResult> FieldCore<TResult>(
-        RespBitmaps bitmaps,
+        RedisBitmaps bitmaps,
         RedisKey key,
         ReadOnlySpan<BitFieldOperation> operations,
         TResult empty,
@@ -319,7 +319,7 @@ public static partial class Bitmaps
     /// replies with - so the common case costs neither a lease nor a disposal. <see langword="null"/>
     /// means the operation was skipped by <c>OVERFLOW FAIL</c>.
     /// </remarks>
-    public static ValueTask<long?> FieldAsync(this RespBitmaps bitmaps, RedisKey key, BitFieldOperation operation, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long?> FieldAsync(this RedisBitmaps bitmaps, RedisKey key, BitFieldOperation operation, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         // deliberately NOT a one-element span: BitFieldOperation holds a RedisValue, so it cannot be
         // stackalloc'd, and the span-from-a-single-value constructor does not exist on every target

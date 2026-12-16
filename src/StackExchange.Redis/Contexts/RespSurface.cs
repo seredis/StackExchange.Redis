@@ -135,7 +135,7 @@ namespace StackExchange.Redis
     // RS0026 warns about overloads that carry optional parameters, because adding one later can make an
     // existing call ambiguous. That hazard cannot arise here, and saying so once beats a pragma per
     // command: every member of this class is an extension method whose FIRST parameter is a group type -
-    // RespStrings, RespHashes, RespSets, ... - so two members sharing a name are only ever candidates for
+    // RedisStrings, RedisHashes, RedisSets, ... - so two members sharing a name are only ever candidates for
     // the same call when their receivers are the same group, and within a group the overloads differ in a
     // parameter that has no default (a span versus a single value, a long versus a double). The names
     // repeat across groups on purpose: ctx.Strings.Length and ctx.Sets.Length are the same word because

@@ -49,11 +49,11 @@ public static partial class Geospatial
 /// server that predates <c>GEOSEARCH</c>.
 /// </para>
 /// </remarks>
-public readonly struct RespGeospatial
+public readonly struct RedisGeospatial
 {
     /// <summary>Group the geospatial commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespGeospatial(RespContext context) => Context = context;
+    public RedisGeospatial(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -70,6 +70,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The geospatial commands.</summary>
-        public RespGeospatial Geospatial => new(target.Context.Raw);
+        public RedisGeospatial Geospatial => new(target.Context.Raw);
     }
 }

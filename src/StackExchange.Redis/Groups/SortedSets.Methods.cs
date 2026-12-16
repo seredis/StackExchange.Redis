@@ -37,7 +37,7 @@ public static partial class SortedSets
     /// than a command.
     /// </remarks>
     public static ValueTask<bool> AddAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         RedisValue member,
         double score,
@@ -66,7 +66,7 @@ public static partial class SortedSets
     /// <see cref="SortedSetEntry"/> reads; the type owns that ordering, so the whole run is one hole.
     /// </remarks>
     public static ValueTask<long> AddAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         ReadOnlySpan<SortedSetEntry> entries,
         SortedSetWhen when = SortedSetWhen.Always,
@@ -104,7 +104,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     public static ValueTask<double?> IncrementAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         RedisValue member,
         double value,
@@ -131,7 +131,7 @@ public static partial class SortedSets
     /// <param name="member">The member to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> RemoveAsync(this RespSortedSets sortedSets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> RemoveAsync(this RedisSortedSets sortedSets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sortedSets.Context.SendAsync<bool>(
             $"{RedisCommand.ZREM}{key}{member}", flags, cancellationToken: cancellationToken);
 
@@ -141,7 +141,7 @@ public static partial class SortedSets
     /// <param name="members">The members to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> RemoveAsync(this RespSortedSets sortedSets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> RemoveAsync(this RedisSortedSets sortedSets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => members.IsEmpty
             ? new ValueTask<long>(0L)
             : sortedSets.Context.SendAsync<long>(
@@ -155,7 +155,7 @@ public static partial class SortedSets
     /// <param name="member">The member to look up.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<double?> ScoreAsync(this RespSortedSets sortedSets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<double?> ScoreAsync(this RedisSortedSets sortedSets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sortedSets.Context.SendAsync<double?>(
             $"{RedisCommand.ZSCORE}{key}{member}", flags, cancellationToken: cancellationToken);
 
@@ -165,7 +165,7 @@ public static partial class SortedSets
     /// <param name="members">The members to look up.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<double?>> ScoresAsync(this RespSortedSets sortedSets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<double?>> ScoresAsync(this RedisSortedSets sortedSets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => members.IsEmpty
             ? new ValueTask<ReadOnlyLease<double?>>(ReadOnlyLease<double?>.Empty)
             : sortedSets.Context.SendAsync<ReadOnlyLease<double?>>(
@@ -183,7 +183,7 @@ public static partial class SortedSets
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<double?[]> ScoresArray(this RespSortedSets sortedSets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<double?[]> ScoresArray(this RedisSortedSets sortedSets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => members.IsEmpty
             ? new ValueTask<double?[]>(Array.Empty<double?>())
             : sortedSets.Context.SendAsync<double?[]>(
@@ -196,7 +196,7 @@ public static partial class SortedSets
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>How many fall in part of the set is <see cref="RangeLengthAsync"/>.</remarks>
     public static ValueTask<long> LengthAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -218,7 +218,7 @@ public static partial class SortedSets
     /// does.
     /// </remarks>
     internal static ValueTask<long> LengthCore(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         double min,
         double max,
@@ -248,7 +248,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask<long> LengthByValueAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         RedisValue min,
         RedisValue max,
@@ -270,7 +270,7 @@ public static partial class SortedSets
     /// <param name="order">Which end to count from.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long?> RankAsync(this RespSortedSets sortedSets, RedisKey key, RedisValue member, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long?> RankAsync(this RedisSortedSets sortedSets, RedisKey key, RedisValue member, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var command = order == Order.Descending ? RedisCommand.ZREVRANK : RedisCommand.ZRANK;
         return sortedSets.Context.SendAsync<long?>(
@@ -282,7 +282,7 @@ public static partial class SortedSets
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> RandomMemberAsync(this RespSortedSets sortedSets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> RandomMemberAsync(this RedisSortedSets sortedSets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sortedSets.Context.SendAsync<RedisValue>(
             $"{RedisCommand.ZRANDMEMBER}{key}", flags.NeverCached(), cancellationToken: cancellationToken);
 
@@ -292,7 +292,7 @@ public static partial class SortedSets
     /// <param name="count">How many to take; a negative count allows repeats.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<RespValue>> RandomMembersAsync(this RespSortedSets sortedSets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> RandomMembersAsync(this RedisSortedSets sortedSets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sortedSets.Context.SendAsync<ReadOnlyLease<RespValue>>(
             $"{RedisCommand.ZRANDMEMBER}{key}{count}", flags.NeverCached(), cancellationToken: cancellationToken);
 
@@ -308,7 +308,7 @@ public static partial class SortedSets
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisValue[]> RandomMembersArray(this RespSortedSets sortedSets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> RandomMembersArray(this RedisSortedSets sortedSets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sortedSets.Context.SendAsync<RedisValue[]>(
             $"{RedisCommand.ZRANDMEMBER}{key}{count}", flags.NeverCached(), cancellationToken: cancellationToken);
 
@@ -318,7 +318,7 @@ public static partial class SortedSets
     /// <param name="count">How many to take; a negative count allows repeats.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<SortedSetEntry>> RandomMembersWithScoresAsync(this RespSortedSets sortedSets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<SortedSetEntry>> RandomMembersWithScoresAsync(this RedisSortedSets sortedSets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = RandomMembersWithScoresCommand(sortedSets.Context, key, count);
         return sortedSets.Context.SendAsync<ReadOnlyLease<SortedSetEntry>>(ref cmd, flags.NeverCached(), cancellationToken: cancellationToken);
@@ -336,7 +336,7 @@ public static partial class SortedSets
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<SortedSetEntry[]> RandomMembersWithScoresArray(this RespSortedSets sortedSets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<SortedSetEntry[]> RandomMembersWithScoresArray(this RedisSortedSets sortedSets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = RandomMembersWithScoresCommand(sortedSets.Context, key, count);
         return sortedSets.Context.SendAsync<SortedSetEntry[]>(ref cmd, flags.NeverCached(), cancellationToken: cancellationToken);
@@ -366,7 +366,7 @@ public static partial class SortedSets
     /// passing one throws rather than silently reading a different range.
     /// </remarks>
     public static ValueTask<ReadOnlyLease<RespValue>> RangeAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         SortedSetRange range,
         Order order = Order.Ascending,
@@ -397,7 +397,7 @@ public static partial class SortedSets
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="RangeAsync" path="/remarks"/></remarks>
     public static ValueTask<ReadOnlyLease<SortedSetEntry>> RangeWithScoresAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         SortedSetRange range,
         Order order = Order.Ascending,
@@ -429,7 +429,7 @@ public static partial class SortedSets
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="RangeAsync" path="/remarks"/></remarks>
     public static ValueTask<long> RangeAndStoreAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey sourceKey,
         RedisKey destinationKey,
         SortedSetRange range,
@@ -481,7 +481,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<long> RemoveRangeAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         SortedSetRange range,
         CommandFlags flags = CommandFlags.None,
@@ -504,7 +504,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<long> RangeLengthAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         SortedSetRange range,
         CommandFlags flags = CommandFlags.None,
@@ -546,7 +546,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask<ReadOnlyLease<RespValue>> RangeByRankAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         long start = 0,
         long stop = -1,
@@ -571,7 +571,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     internal static ValueTask<RedisValue[]> RangeByRankArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         long start = 0,
         long stop = -1,
@@ -592,7 +592,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask<ReadOnlyLease<SortedSetEntry>> RangeByRankWithScoresAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         long start = 0,
         long stop = -1,
@@ -617,7 +617,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     internal static ValueTask<SortedSetEntry[]> RangeByRankWithScoresArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         long start = 0,
         long stop = -1,
@@ -647,7 +647,7 @@ public static partial class SortedSets
     /// <c>(10, 1)</c> descending has always meant the same thing.
     /// </remarks>
     internal static ValueTask<ReadOnlyLease<RespValue>> RangeByScoreAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         double start = double.NegativeInfinity,
         double stop = double.PositiveInfinity,
@@ -676,7 +676,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     internal static ValueTask<RedisValue[]> RangeByScoreArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         double start = double.NegativeInfinity,
         double stop = double.PositiveInfinity,
@@ -700,7 +700,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask<ReadOnlyLease<SortedSetEntry>> RangeByScoreWithScoresAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         double start = double.NegativeInfinity,
         double stop = double.PositiveInfinity,
@@ -725,7 +725,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     internal static ValueTask<SortedSetEntry[]> RangeByScoreWithScoresArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         double start = double.NegativeInfinity,
         double stop = double.PositiveInfinity,
@@ -754,7 +754,7 @@ public static partial class SortedSets
     /// rather than by the position.
     /// </remarks>
     internal static ValueTask<ReadOnlyLease<RespValue>> RangeByValueAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         RedisValue min = default,
         RedisValue max = default,
@@ -790,7 +790,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     internal static ValueTask<RedisValue[]> RangeByValueArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         RedisValue min = default,
         RedisValue max = default,
@@ -834,7 +834,7 @@ public static partial class SortedSets
     /// would store a different range than was asked for.
     /// </remarks>
     internal static ValueTask<long> RangeAndStoreCore(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey sourceKey,
         RedisKey destinationKey,
         RedisValue start,
@@ -890,7 +890,7 @@ public static partial class SortedSets
     /// <param name="stop">The last rank to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<long> RemoveRangeByRankAsync(this RespSortedSets sortedSets, RedisKey key, long start, long stop, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<long> RemoveRangeByRankAsync(this RedisSortedSets sortedSets, RedisKey key, long start, long stop, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sortedSets.Context.SendAsync<long>(
             $"{RedisCommand.ZREMRANGEBYRANK}{key}{start}{stop}", flags, cancellationToken: cancellationToken);
 
@@ -902,7 +902,7 @@ public static partial class SortedSets
     /// <param name="exclude">Which bounds are exclusive.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<long> RemoveRangeByScoreAsync(this RespSortedSets sortedSets, RedisKey key, double start, double stop, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<long> RemoveRangeByScoreAsync(this RedisSortedSets sortedSets, RedisKey key, double start, double stop, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sortedSets.Context.SendAsync<long>(
             $"{RedisCommand.ZREMRANGEBYSCORE}{key}{SortedSets.GetRange(start, exclude, isStart: true)}{SortedSets.GetRange(stop, exclude, isStart: false)}",
             flags,
@@ -916,7 +916,7 @@ public static partial class SortedSets
     /// <param name="exclude">Which bounds are exclusive.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<long> RemoveRangeByValueAsync(this RespSortedSets sortedSets, RedisKey key, RedisValue min, RedisValue max, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<long> RemoveRangeByValueAsync(this RedisSortedSets sortedSets, RedisKey key, RedisValue min, RedisValue max, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         // deliberately not reordered (unlike range/length), as v3: bounds the wrong way round remove nothing, rather
         // than everything between them as text - "2" and "10" would otherwise also remove "15" and "100"
@@ -937,7 +937,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<ReadOnlyLease<RespValue>> CombineAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         SetOperation operation,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<double> weights = default,
@@ -962,7 +962,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     internal static ValueTask<RedisValue[]> CombineArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         SetOperation operation,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<double> weights = default,
@@ -974,7 +974,7 @@ public static partial class SortedSets
         return CombineCore<RedisValue[]>(sortedSets, command, destination: default, keys, weights, aggregate, withScores: false, flags, cancellationToken);
     }
 
-    /// <inheritdoc cref="SortedSets.CombineAsync(RespSortedSets, SetOperation, ReadOnlySpan{RedisKey}, ReadOnlySpan{double}, Aggregate, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="SortedSets.CombineAsync(RedisSortedSets, SetOperation, ReadOnlySpan{RedisKey}, ReadOnlySpan{double}, Aggregate, CommandFlags, CancellationToken)"/>
     /// <param name="sortedSets">The sorted-set command group.</param>
     /// <param name="operation">The operation to apply.</param>
     /// <param name="keys">The keys to combine.</param>
@@ -983,7 +983,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<ReadOnlyLease<SortedSetEntry>> CombineWithScoresAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         SetOperation operation,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<double> weights = default,
@@ -1008,7 +1008,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     internal static ValueTask<SortedSetEntry[]> CombineWithScoresArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         SetOperation operation,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<double> weights = default,
@@ -1030,7 +1030,7 @@ public static partial class SortedSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<long> CombineAndStoreAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         SetOperation operation,
         RedisKey destination,
         ReadOnlySpan<RedisKey> keys,
@@ -1049,7 +1049,7 @@ public static partial class SortedSets
     /// <param name="limit">Stop counting at this many; <c>null</c> for no limit.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> CombineLengthAsync(this RespSortedSets sortedSets, ReadOnlySpan<RedisKey> keys, long? limit = null, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> CombineLengthAsync(this RedisSortedSets sortedSets, ReadOnlySpan<RedisKey> keys, long? limit = null, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (keys.IsEmpty) throw new ArgumentException("At least one key is required.", nameof(keys));
 
@@ -1067,7 +1067,7 @@ public static partial class SortedSets
     /// <param name="order">Which end to take from.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<SortedSetEntry?> PopAsync(this RespSortedSets sortedSets, RedisKey key, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<SortedSetEntry?> PopAsync(this RedisSortedSets sortedSets, RedisKey key, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var command = order == Order.Descending ? RedisCommand.ZPOPMAX : RedisCommand.ZPOPMIN;
         return sortedSets.Context.SendAsync<SortedSetEntry?>($"{command}{key}", flags, cancellationToken: cancellationToken);
@@ -1080,7 +1080,7 @@ public static partial class SortedSets
     /// <param name="order">Which end to take from.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<SortedSetEntry>> PopAsync(this RespSortedSets sortedSets, RedisKey key, long count, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<SortedSetEntry>> PopAsync(this RedisSortedSets sortedSets, RedisKey key, long count, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         // unlike SPOP, a count of zero here is well defined on the wire - but sending it is a round
         // trip to be told nothing, which the old surface also declines to make
@@ -1102,7 +1102,7 @@ public static partial class SortedSets
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<SortedSetEntry[]> PopArray(this RespSortedSets sortedSets, RedisKey key, long count, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<SortedSetEntry[]> PopArray(this RedisSortedSets sortedSets, RedisKey key, long count, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         // unlike SPOP, a count of zero here is well defined on the wire - but sending it is a round
         // trip to be told nothing, which the old surface also declines to make
@@ -1119,7 +1119,7 @@ public static partial class SortedSets
     /// <param name="order">Which end to take from.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<SortedSetPopResult> PopAsync(this RespSortedSets sortedSets, ReadOnlySpan<RedisKey> keys, long count, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<SortedSetPopResult> PopAsync(this RedisSortedSets sortedSets, ReadOnlySpan<RedisKey> keys, long count, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (keys.IsEmpty) throw new ArgumentOutOfRangeException(nameof(keys), "keys must have a size of at least 1");
 
@@ -1159,7 +1159,7 @@ public static partial class SortedSets
 
     /// <summary>ZRANGEBYSCORE and its with-scores twin, which differ only in one token and the result.</summary>
     private static ValueTask<TResult> RangeByScoreCore<TResult>(
-        RespSortedSets sortedSets,
+        RedisSortedSets sortedSets,
         RedisKey key,
         double start,
         double stop,
@@ -1227,7 +1227,7 @@ public static partial class SortedSets
     /// is for - the same answer BITFIELD reached for a different reason.
     /// </remarks>
     private static ValueTask<TResult> CombineCore<TResult>(
-        RespSortedSets sortedSets,
+        RedisSortedSets sortedSets,
         RedisCommand command,
         RedisKey destination,
         ReadOnlySpan<RedisKey> keys,
@@ -1321,7 +1321,7 @@ public static partial class SortedSets
     /// </para>
     /// </remarks>
     public static ValueTask<RespScanPage<SortedSetEntry>> ScanPageAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         long cursor = 0,
         RedisValue pattern = default,
@@ -1349,7 +1349,7 @@ public static partial class SortedSets
     /// </param>
     /// <remarks><inheritdoc cref="Sets.ScanAsync" path="/remarks"/></remarks>
     public static IAsyncEnumerable<SortedSetEntry> ScanAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         RedisValue pattern = default,
         int? pageSize = null,
@@ -1369,7 +1369,7 @@ public static partial class SortedSets
     /// done. The public member above returns the async face, because the context surface is async.
     /// </remarks>
     internal static RespScanEnumerable<SortedSetEntry> ScanCore(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey key,
         RedisValue pattern = default,
         int? pageSize = null,
@@ -1383,7 +1383,7 @@ public static partial class SortedSets
             (position, token) =>
             {
                 token.ThrowIfCancellationRequested();
-                return new RespSortedSets(context).ScanPageAsync(key, position, pattern, pageSize, flags, RespScan.ForSend(context, token));
+                return new RedisSortedSets(context).ScanPageAsync(key, position, pattern, pageSize, flags, RespScan.ForSend(context, token));
             },
             position =>
             {
@@ -1460,7 +1460,7 @@ public static partial class SortedSets
     /// </remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey source,
         RedisKey destination,
         Order order = Order.Ascending,
@@ -1479,7 +1479,7 @@ public static partial class SortedSets
     /// </remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<SortedSetEntry[]?> MoveArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey source,
         RedisKey destination,
         Order order = Order.Ascending,
@@ -1508,7 +1508,7 @@ public static partial class SortedSets
     /// </remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveByScoreAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey source,
         RedisKey destination,
         double start,
@@ -1526,7 +1526,7 @@ public static partial class SortedSets
     /// <remarks><inheritdoc cref="MoveArray" path="/remarks"/></remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<SortedSetEntry[]?> MoveByScoreArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey source,
         RedisKey destination,
         double start,
@@ -1556,7 +1556,7 @@ public static partial class SortedSets
     /// </remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveMembersAsync(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey source,
         RedisKey destination,
         ReadOnlySpan<RedisValue> members,
@@ -1572,7 +1572,7 @@ public static partial class SortedSets
     /// <remarks><inheritdoc cref="MoveArray" path="/remarks"/></remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<SortedSetEntry[]?> MoveMembersArray(
-        this RespSortedSets sortedSets,
+        this RedisSortedSets sortedSets,
         RedisKey source,
         RedisKey destination,
         ReadOnlySpan<RedisValue> members,

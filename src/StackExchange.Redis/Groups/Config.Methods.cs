@@ -16,14 +16,14 @@ public static partial class Config
     /// <param name="config">The configuration command group.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask RewriteAsync(this RespConfig config, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask RewriteAsync(this RedisConfig config, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => config.Context.SendAsync($"{RedisCommand.CONFIG}{RespLiterals.Rewrite}", flags, cancellationToken: cancellationToken);
 
     /// <summary>CONFIG RESETSTAT: zero the statistics <c>INFO</c> reports.</summary>
     /// <param name="config">The configuration command group.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask ResetStatisticsAsync(this RespConfig config, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask ResetStatisticsAsync(this RedisConfig config, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => config.Context.SendAsync($"{RedisCommand.CONFIG}{RespLiterals.ResetStat}", flags, cancellationToken: cancellationToken);
 
     /// <summary>CONFIG SET: change one setting on this server.</summary>
@@ -37,7 +37,7 @@ public static partial class Config
     /// server-admin, which is what a setting change is, and the shipped spelling adds nothing either.
     /// </remarks>
     public static ValueTask SetAsync(
-        this RespConfig config,
+        this RedisConfig config,
         RedisValue setting,
         RedisValue value,
         CommandFlags flags = CommandFlags.None,
@@ -68,7 +68,7 @@ public static partial class Config
     /// </para>
     /// </remarks>
     internal static ValueTask<KeyValuePair<string, string>[]> GetArray(
-        this RespConfig config,
+        this RedisConfig config,
         RedisValue pattern = default,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)

@@ -32,49 +32,49 @@ namespace StackExchange.Redis.Downlevel
     public static class RespGroups
     {
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Arrays"/>
-        public static RespArrays Arrays<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespArrays(target.Raw);
+        public static RedisArrays Arrays<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisArrays(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Bitmaps"/>
-        public static RespBitmaps Bitmaps<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespBitmaps(target.Raw);
+        public static RedisBitmaps Bitmaps<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisBitmaps(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Geospatial"/>
-        public static RespGeospatial Geospatial<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespGeospatial(target.Raw);
+        public static RedisGeospatial Geospatial<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisGeospatial(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Hashes"/>
-        public static RespHashes Hashes<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespHashes(target.Raw);
+        public static RedisHashes Hashes<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisHashes(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).HyperLogLog"/>
-        public static RespHyperLogLog HyperLogLog<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespHyperLogLog(target.Raw);
+        public static RedisHyperLogLog HyperLogLog<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisHyperLogLog(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Keys"/>
-        public static RespKeys Keys<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespKeys(target.Raw);
+        public static RedisKeys Keys<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisKeys(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Lists"/>
-        public static RespLists Lists<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespLists(target.Raw);
+        public static RedisLists Lists<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisLists(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Scripts"/>
-        public static RespScripts Scripts<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespScripts(target.Raw);
+        public static RedisScripts Scripts<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisScripts(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).PubSub"/>
         /// <remarks>
         /// Only the database form: publishing is not keyspace-scoped, so there is no
         /// <c>IRespKeyspaceTarget</c> accessor for the shim to mirror.
         /// </remarks>
-        public static RespPubSub PubSub<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespPubSub(target.Raw);
+        public static RedisPubSub PubSub<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisPubSub(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Sets"/>
-        public static RespSets Sets<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespSets(target.Raw);
+        public static RedisSets Sets<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisSets(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).SortedSets"/>
-        public static RespSortedSets SortedSets<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespSortedSets(target.Raw);
+        public static RedisSortedSets SortedSets<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisSortedSets(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Streams"/>
-        public static RespStreams Streams<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespStreams(target.Raw);
+        public static RedisStreams Streams<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisStreams(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).Strings"/>
-        public static RespStrings Strings<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespStrings(target.Raw);
+        public static RedisStrings Strings<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisStrings(target.Raw);
 
         /// <inheritdoc cref="RespDatabaseExtensions.extension{TTarget}(TTarget).VectorSets"/>
-        public static RespVectorSets VectorSets<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RespVectorSets(target.Raw);
+        public static RedisVectorSets VectorSets<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget => new RedisVectorSets(target.Raw);
     }
 }

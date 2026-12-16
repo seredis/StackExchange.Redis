@@ -50,11 +50,11 @@ public static partial class VectorSets
 /// execution is not a frame.
 /// </para>
 /// </remarks>
-public readonly struct RespVectorSets
+public readonly struct RedisVectorSets
 {
     /// <summary>Group the vector-set commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespVectorSets(RespContext context) => Context = context;
+    public RedisVectorSets(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -71,6 +71,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The vector-set commands.</summary>
-        public RespVectorSets VectorSets => new(target.Context.Raw);
+        public RedisVectorSets VectorSets => new(target.Context.Raw);
     }
 }

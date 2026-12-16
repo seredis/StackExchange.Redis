@@ -109,12 +109,14 @@ public class RespContextConversionTests
     [Fact]
     public void NoGroupExposesItsContext()
     {
-        var groups = typeof(RespStrings).Assembly.GetExportedTypes()
-            .Where(t => t.IsValueType && t.Name.StartsWith("Resp", StringComparison.Ordinal) && t.Name != nameof(RespContext))
+        var groups = typeof(RedisStrings).Assembly.GetExportedTypes()
+            .Where(t => t.IsValueType && t.Name != nameof(RespContext)
+                && (t.Name.StartsWith("Redis", StringComparison.Ordinal) || t.Name.StartsWith("Resp", StringComparison.Ordinal)))
             .Where(t => t.GetField("Context", BindingFlags.NonPublic | BindingFlags.Instance) is not null)
             .ToArray();
 
         Assert.NotEmpty(groups); // a reflection typo would otherwise pass vacuously
+        Assert.Contains(typeof(RedisStrings), groups);
         Assert.All(groups, t =>
         {
             Assert.Null(t.GetProperty("Context", BindingFlags.Public | BindingFlags.Instance));

@@ -49,7 +49,7 @@ public static partial class Keys
     /// </para>
     /// </remarks>
     public static ValueTask<ReadOnlyLease<RespValue>> SortAsync(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey key,
         long skip = 0,
         long take = -1,
@@ -79,7 +79,7 @@ public static partial class Keys
     /// the pair.
     /// </remarks>
     public static ValueTask<long> SortAndStoreAsync(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey destination,
         RedisKey key,
         long skip = 0,
@@ -109,7 +109,7 @@ public static partial class Keys
     /// <param name="get"><inheritdoc cref="SortAsync" path="/param[@name='get']"/></param>
     /// <param name="flags">Command flags.</param>
     internal static ValueTask<RedisValue[]> SortArray(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey key,
         long skip,
         long take,
@@ -122,7 +122,7 @@ public static partial class Keys
 
     /// <summary>The one renderer; the destination is what makes it a write.</summary>
     private static ValueTask<TResult> SortCore<TResult>(
-        RespKeys keys,
+        RedisKeys keys,
         in RedisKey destination,
         in RedisKey key,
         long skip,

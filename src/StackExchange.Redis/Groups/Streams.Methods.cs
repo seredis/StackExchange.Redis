@@ -49,7 +49,7 @@ public static partial class Streams
     /// instead, and allocates the reply object and nothing else.
     /// </remarks>
     public static ValueTask<RespRangeReply> RangeAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue? minId = null,
         RedisValue? maxId = null,
@@ -62,7 +62,7 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags, RangeReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="Streams.RangeAsync(RespStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Streams.RangeAsync(RedisStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)"/>
     /// <remarks>
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> promises <see cref="StreamEntry"/><c>[]</c> and
@@ -79,7 +79,7 @@ public static partial class Streams
     /// </para>
     /// </remarks>
     internal static ValueTask<StreamEntry[]> RangeArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue? minId = null,
         RedisValue? maxId = null,
@@ -304,7 +304,7 @@ public static partial class Streams
     /// <param name="key">The stream to measure.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> LengthAsync(this RespStreams streams, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> LengthAsync(this RedisStreams streams, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => streams.Context.SendAsync<long>(
             $"{RedisCommand.XLEN}{key}", flags, cancellationToken: cancellationToken);
 
@@ -315,11 +315,11 @@ public static partial class Streams
     /// <param name="messageId">The entry to acknowledge.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> AcknowledgeAsync(this RespStreams streams, RedisKey key, RedisValue group, RedisValue messageId, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> AcknowledgeAsync(this RedisStreams streams, RedisKey key, RedisValue group, RedisValue messageId, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => streams.Context.SendAsync<long>(
             $"{RedisCommand.XACK}{key}{group}{messageId}", flags, cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="Streams.AcknowledgeAsync(RespStreams, RedisKey, RedisValue, RedisValue, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Streams.AcknowledgeAsync(RedisStreams, RedisKey, RedisValue, RedisValue, CommandFlags, CancellationToken)"/>
     /// <param name="streams">The stream command group.</param>
     /// <param name="key">The stream.</param>
     /// <param name="group">The consumer group.</param>
@@ -330,7 +330,7 @@ public static partial class Streams
     /// An empty run is <b>not</b> short-circuited to zero: <c>XACK</c> with no ids is a caller error
     /// rather than a request that trivially acknowledges nothing, and the old surface throws for it.
     /// </remarks>
-    public static ValueTask<long> AcknowledgeAsync(this RespStreams streams, RedisKey key, RedisValue group, ReadOnlySpan<RedisValue> messageIds, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> AcknowledgeAsync(this RedisStreams streams, RedisKey key, RedisValue group, ReadOnlySpan<RedisValue> messageIds, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         DemandAtLeastOneId(messageIds);
         return streams.Context.SendAsync<long>(
@@ -343,7 +343,7 @@ public static partial class Streams
     /// <param name="messageIds">The entries to delete; at least one.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> DeleteAsync(this RespStreams streams, RedisKey key, ReadOnlySpan<RedisValue> messageIds, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> DeleteAsync(this RedisStreams streams, RedisKey key, ReadOnlySpan<RedisValue> messageIds, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         DemandAtLeastOneId(messageIds);
         return streams.Context.SendAsync<long>(
@@ -365,7 +365,7 @@ public static partial class Streams
     /// the whole of the storage question.
     /// </remarks>
     public static ValueTask<ReadOnlyLease<StreamTrimResult>> DeleteAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         ReadOnlySpan<RedisValue> messageIds,
         StreamTrimMode mode,
@@ -376,7 +376,7 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags, RespHandlers.Inbuilt<ReadOnlyLease<StreamTrimResult>>.Require(), cancellationToken);
     }
 
-    /// <inheritdoc cref="Streams.DeleteAsync(RespStreams, RedisKey, ReadOnlySpan{RedisValue}, StreamTrimMode, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Streams.DeleteAsync(RedisStreams, RedisKey, ReadOnlySpan{RedisValue}, StreamTrimMode, CommandFlags, CancellationToken)"/>
     /// <remarks>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase.StreamDelete</c> promises an array and is not
     /// going anywhere, so this is how that signature is served from the new core. Internal because the
@@ -384,7 +384,7 @@ public static partial class Streams
     /// assembly should be able to choose otherwise.
     /// </remarks>
     internal static ValueTask<StreamTrimResult[]> DeleteArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         ReadOnlySpan<RedisValue> messageIds,
         StreamTrimMode mode,
@@ -416,7 +416,7 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<bool> CreateConsumerGroupAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue? position = null,
@@ -434,7 +434,7 @@ public static partial class Streams
     /// <param name="group">The consumer group to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> DeleteConsumerGroupAsync(this RespStreams streams, RedisKey key, RedisValue group, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> DeleteConsumerGroupAsync(this RedisStreams streams, RedisKey key, RedisValue group, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => streams.Context.SendAsync<bool>(
             $"{RedisCommand.XGROUP}{RespLiterals.Destroy}{key}{group}",
             flags,
@@ -447,7 +447,7 @@ public static partial class Streams
     /// <param name="consumer">The consumer to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> DeleteConsumerAsync(this RespStreams streams, RedisKey key, RedisValue group, RedisValue consumer, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> DeleteConsumerAsync(this RedisStreams streams, RedisKey key, RedisValue group, RedisValue consumer, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => streams.Context.SendAsync<long>(
             $"{RedisCommand.XGROUP}{RespLiterals.DeleteConsumer}{key}{group}{consumer}",
             flags,
@@ -460,7 +460,7 @@ public static partial class Streams
     /// <param name="position">The new position.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> SetConsumerGroupPositionAsync(this RespStreams streams, RedisKey key, RedisValue group, RedisValue position, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> SetConsumerGroupPositionAsync(this RedisStreams streams, RedisKey key, RedisValue group, RedisValue position, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => streams.Context.SendAsync<bool>(
             $"{RedisCommand.XGROUP}{RespLiterals.SetId}{key}{group}{ResolveGroupPosition(position)}",
             flags,
@@ -476,7 +476,7 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<long> TrimAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         long maxLength,
         bool approximate = false,
@@ -499,7 +499,7 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<long> TrimByMinIdAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue minId,
         bool approximate = false,
@@ -528,7 +528,7 @@ public static partial class Streams
     /// are the transitional adapter's problem, which is where they belong.
     /// </remarks>
     public static ValueTask<RedisValue> AddAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue name,
         RedisValue value,
@@ -548,14 +548,14 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
-    /// <inheritdoc cref="AddAsync(RespStreams, RedisKey, RedisValue, RedisValue, in StreamAddOptions, CommandFlags, CancellationToken)" path="/remarks"/>
+    /// <inheritdoc cref="AddAsync(RedisStreams, RedisKey, RedisValue, RedisValue, in StreamAddOptions, CommandFlags, CancellationToken)" path="/remarks"/>
     /// <para>
     /// <paramref name="fields"/> needs no loop at the call site: <see cref="NameValueEntry"/> is an
     /// <c>IRespArgument</c>, so the span overload asks each pair to write its own name and value.
     /// </para>
     /// </remarks>
     public static ValueTask<RedisValue> AddAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         scoped ReadOnlySpan<NameValueEntry> fields,
         in StreamAddOptions options = default,
@@ -580,7 +580,7 @@ public static partial class Streams
     /// <param name="messageIds">The entries to claim; at least one.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <returns><inheritdoc cref="RangeAsync(RespStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
+    /// <returns><inheritdoc cref="RangeAsync(RedisStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
     /// <remarks>
     /// <b>A <see cref="TimeSpan"/> where <c>IDatabase.StreamClaim</c> takes <c>long minIdleTimeInMs</c>.</b>
     /// A duration is a duration; the millisecond spelling is the shipped signature's, and the adapter is
@@ -588,7 +588,7 @@ public static partial class Streams
     /// same quantity, so the old surface is not even consistent with itself here.
     /// </remarks>
     public static ValueTask<RespRangeReply> ClaimAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -601,10 +601,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags, RangeReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="ClaimAsync(RespStreams, RedisKey, RedisValue, RedisValue, TimeSpan, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="ClaimAsync(RedisStreams, RedisKey, RedisValue, RedisValue, TimeSpan, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamEntry[]> ClaimArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -629,12 +629,12 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
-    /// <b>Not merely a cheaper <see cref="ClaimAsync(RespStreams, RedisKey, RedisValue, RedisValue, TimeSpan, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/>.</b>
+    /// <b>Not merely a cheaper <see cref="ClaimAsync(RedisStreams, RedisKey, RedisValue, RedisValue, TimeSpan, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/>.</b>
     /// <c>JUSTID</c> also tells the server not to bump each entry's delivery counter, which is what makes
     /// this form safely retryable where the full one is not - see <c>WithJustIdCategory</c>.
     /// </remarks>
     public static ValueTask<ReadOnlyLease<RedisValue>> ClaimIdsOnlyAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -647,10 +647,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, JustIdFlags(flags), RespHandlers.Inbuilt<ReadOnlyLease<RedisValue>>.Require(), cancellationToken);
     }
 
-    /// <inheritdoc cref="ClaimIdsOnlyAsync(RespStreams, RedisKey, RedisValue, RedisValue, TimeSpan, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="ClaimIdsOnlyAsync(RedisStreams, RedisKey, RedisValue, RedisValue, TimeSpan, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<RedisValue[]> ClaimIdsOnlyArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -699,7 +699,7 @@ public static partial class Streams
     /// <param name="count">How many entries to return at most; the server's default when omitted.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <returns><inheritdoc cref="RangeAsync(RespStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
+    /// <returns><inheritdoc cref="RangeAsync(RedisStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
     /// <remarks>
     /// <b><see cref="StreamPosition.NewMessages"/> is rejected here</b>, because <c>$</c> means "entries
     /// added after this call blocks" and this call does not block. That is the shipped rule, enforced by
@@ -707,7 +707,7 @@ public static partial class Streams
     /// <i>not</i> enforce it - see the remarks there.
     /// </remarks>
     public static ValueTask<RespReadReply> ReadAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue position,
         int? count = null,
@@ -718,10 +718,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags, ReadReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="ReadAsync(RespStreams, RedisKey, RedisValue, int?, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="ReadAsync(RedisStreams, RedisKey, RedisValue, int?, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamEntry[]> ReadArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue position,
         int? count = null,
@@ -752,13 +752,13 @@ public static partial class Streams
     /// <param name="claimMinIdleTime">Also claim entries idle for at least this long.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <returns><inheritdoc cref="RangeAsync(RespStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
+    /// <returns><inheritdoc cref="RangeAsync(RedisStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
     /// <remarks>
     /// <b>Three <c>IDatabase</c> overloads become one</b>: the older two simply lack
     /// <paramref name="noAck"/> and <paramref name="claimMinIdleTime"/>, which are optional here.
     /// </remarks>
     public static ValueTask<RespReadReply> ReadGroupAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -773,10 +773,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, ReadGroupFlags(flags, position, claimMinIdleTime), ReadReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="ReadGroupAsync(RespStreams, RedisKey, RedisValue, RedisValue, RedisValue?, int?, bool, TimeSpan?, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="ReadGroupAsync(RedisStreams, RedisKey, RedisValue, RedisValue, RedisValue?, int?, bool, TimeSpan?, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamEntry[]> ReadGroupArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -863,7 +863,7 @@ public static partial class Streams
     /// </para>
     /// </remarks>
     public static ValueTask<RespMultiReadReply> ReadAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         scoped ReadOnlySpan<StreamPosition> positions,
         int? countPerStream = null,
         int? maxCount = null,
@@ -875,10 +875,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags, MultiReadReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="ReadAsync(RespStreams, ReadOnlySpan{StreamPosition}, int?, int?, int?, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="ReadAsync(RedisStreams, ReadOnlySpan{StreamPosition}, int?, int?, int?, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<RedisStream[]> ReadArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         scoped ReadOnlySpan<StreamPosition> positions,
         int? countPerStream = null,
         int? maxCount = null,
@@ -944,7 +944,7 @@ public static partial class Streams
     /// <paramref name="maxSize"/> they expose, and all four are optional here.
     /// </remarks>
     public static ValueTask<RespMultiReadReply> ReadGroupAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         scoped ReadOnlySpan<StreamPosition> positions,
         RedisValue group,
         RedisValue consumer,
@@ -960,10 +960,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, ReadGroupFlags(flags, positions, claimMinIdleTime), MultiReadReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="ReadGroupAsync(RespStreams, ReadOnlySpan{StreamPosition}, RedisValue, RedisValue, int?, bool, TimeSpan?, int?, int?, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="ReadGroupAsync(RedisStreams, ReadOnlySpan{StreamPosition}, RedisValue, RedisValue, int?, bool, TimeSpan?, int?, int?, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<RedisStream[]> ReadGroupArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         scoped ReadOnlySpan<StreamPosition> positions,
         RedisValue group,
         RedisValue consumer,
@@ -1114,7 +1114,7 @@ public static partial class Streams
     /// that allocates, and the caller asked for them by calling this at all.
     /// </remarks>
     public static ValueTask<StreamInfo> InfoAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -1129,7 +1129,7 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<ReadOnlyLease<StreamGroupInfo>> GroupInfoAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -1141,7 +1141,7 @@ public static partial class Streams
     /// <inheritdoc cref="GroupInfoAsync"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamGroupInfo[]> GroupInfoArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -1169,7 +1169,7 @@ public static partial class Streams
     /// which is what the parity test compares.
     /// </remarks>
     public static ValueTask<ReadOnlyLease<StreamConsumerInfo>> ConsumerInfoAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         CommandFlags flags = CommandFlags.None,
@@ -1182,7 +1182,7 @@ public static partial class Streams
     /// <inheritdoc cref="ConsumerInfoAsync"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamConsumerInfo[]> ConsumerInfoArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         CommandFlags flags = CommandFlags.None,
@@ -1223,9 +1223,9 @@ public static partial class Streams
     /// <param name="count">How many entries to attempt at most; the server's default when omitted.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <returns><inheritdoc cref="RangeAsync(RespStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
+    /// <returns><inheritdoc cref="RangeAsync(RedisStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
     public static ValueTask<RespAutoClaimReply> AutoClaimAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -1239,10 +1239,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags, AutoClaimReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="AutoClaimAsync(RespStreams, RedisKey, RedisValue, RedisValue, TimeSpan, RedisValue, int?, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="AutoClaimAsync(RedisStreams, RedisKey, RedisValue, RedisValue, TimeSpan, RedisValue, int?, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamAutoClaimResult> AutoClaimResult(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -1266,9 +1266,9 @@ public static partial class Streams
     /// <param name="count">How many entries to attempt at most; the server's default when omitted.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <remarks><inheritdoc cref="ClaimIdsOnlyAsync(RespStreams, RedisKey, RedisValue, RedisValue, TimeSpan, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)" path="/remarks"/></remarks>
+    /// <remarks><inheritdoc cref="ClaimIdsOnlyAsync(RedisStreams, RedisKey, RedisValue, RedisValue, TimeSpan, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)" path="/remarks"/></remarks>
     public static ValueTask<RespAutoClaimIdsOnlyReply> AutoClaimIdsOnlyAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -1282,10 +1282,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, JustIdFlags(flags), AutoClaimIdsOnlyReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="AutoClaimIdsOnlyAsync(RespStreams, RedisKey, RedisValue, RedisValue, TimeSpan, RedisValue, int?, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="AutoClaimIdsOnlyAsync(RedisStreams, RedisKey, RedisValue, RedisValue, TimeSpan, RedisValue, int?, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamAutoClaimIdsOnlyResult> AutoClaimIdsOnlyResult(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         RedisValue consumer,
@@ -1328,9 +1328,9 @@ public static partial class Streams
     /// <param name="group">The consumer group.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <returns><inheritdoc cref="RangeAsync(RespStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
+    /// <returns><inheritdoc cref="RangeAsync(RedisStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
     public static ValueTask<RespPendingReply> PendingAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         CommandFlags flags = CommandFlags.None,
@@ -1340,10 +1340,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags, PendingReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="PendingAsync(RespStreams, RedisKey, RedisValue, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="PendingAsync(RedisStreams, RedisKey, RedisValue, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamPendingInfo> PendingInfo(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         CommandFlags flags = CommandFlags.None,
@@ -1364,13 +1364,13 @@ public static partial class Streams
     /// <param name="minIdleTime">Only entries idle for at least this long; all of them when omitted.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <returns><inheritdoc cref="RangeAsync(RespStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
+    /// <returns><inheritdoc cref="RangeAsync(RedisStreams, RedisKey, RedisValue?, RedisValue?, int?, Order, CommandFlags, CancellationToken)" path="/returns"/></returns>
     /// <remarks>
     /// <b>Two <c>IDatabase</c> overloads become one</b>: the older of them simply lacks
     /// <paramref name="minIdleTime"/>, which is an optional argument here.
     /// </remarks>
     public static ValueTask<RespPendingMessagesReply> PendingMessagesAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         int count,
@@ -1385,10 +1385,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags.NeverCached(), PendingMessagesReplyHandler, cancellationToken);
     }
 
-    /// <inheritdoc cref="PendingMessagesAsync(RespStreams, RedisKey, RedisValue, int, RedisValue, RedisValue?, RedisValue?, TimeSpan?, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="PendingMessagesAsync(RedisStreams, RedisKey, RedisValue, int, RedisValue, RedisValue?, RedisValue?, TimeSpan?, CommandFlags, CancellationToken)"/>
     /// <remarks><inheritdoc cref="RangeArray" path="/remarks"/></remarks>
     internal static ValueTask<StreamPendingMessageInfo[]> PendingMessagesArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         int count,
@@ -1441,7 +1441,7 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<long> NegativeAcknowledgeAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         StreamNackMode mode,
@@ -1453,7 +1453,7 @@ public static partial class Streams
             flags,
             cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="NegativeAcknowledgeAsync(RespStreams, RedisKey, RedisValue, StreamNackMode, RedisValue, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="NegativeAcknowledgeAsync(RedisStreams, RedisKey, RedisValue, StreamNackMode, RedisValue, CommandFlags, CancellationToken)"/>
     /// <param name="streams">The stream command group.</param>
     /// <param name="key">The stream.</param>
     /// <param name="group">The consumer group.</param>
@@ -1462,7 +1462,7 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<long> NegativeAcknowledgeAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         StreamNackMode mode,
@@ -1488,7 +1488,7 @@ public static partial class Streams
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
-    /// <inheritdoc cref="DeleteAsync(RespStreams, RedisKey, ReadOnlySpan{RedisValue}, StreamTrimMode, CommandFlags, CancellationToken)" path="/remarks"/>
+    /// <inheritdoc cref="DeleteAsync(RedisStreams, RedisKey, ReadOnlySpan{RedisValue}, StreamTrimMode, CommandFlags, CancellationToken)" path="/remarks"/>
     /// <para>
     /// <b>Only the span form, where <see cref="IDatabase"/> has a single-id one too.</b> The reply is an
     /// array either way - the server is told <c>IDS 1</c> - so the single-id spelling buys a caller
@@ -1496,7 +1496,7 @@ public static partial class Streams
     /// </para>
     /// </remarks>
     public static ValueTask<ReadOnlyLease<StreamTrimResult>> AcknowledgeAndDeleteAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         StreamTrimMode mode,
@@ -1508,10 +1508,10 @@ public static partial class Streams
         return streams.Context.SendAsync(ref cmd, flags, RespHandlers.Inbuilt<ReadOnlyLease<StreamTrimResult>>.Require(), cancellationToken);
     }
 
-    /// <inheritdoc cref="AcknowledgeAndDeleteAsync(RespStreams, RedisKey, RedisValue, StreamTrimMode, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/>
-    /// <remarks><inheritdoc cref="DeleteArray(RespStreams, RedisKey, ReadOnlySpan{RedisValue}, StreamTrimMode, CommandFlags, CancellationToken)" path="/remarks"/></remarks>
+    /// <inheritdoc cref="AcknowledgeAndDeleteAsync(RedisStreams, RedisKey, RedisValue, StreamTrimMode, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/>
+    /// <remarks><inheritdoc cref="DeleteArray(RedisStreams, RedisKey, ReadOnlySpan{RedisValue}, StreamTrimMode, CommandFlags, CancellationToken)" path="/remarks"/></remarks>
     internal static ValueTask<StreamTrimResult[]> AcknowledgeAndDeleteArray(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         RedisValue group,
         StreamTrimMode mode,
@@ -1549,7 +1549,7 @@ public static partial class Streams
     /// more authority than a guess made here could.
     /// </remarks>
     public static ValueTask ConfigureAsync(
-        this RespStreams streams,
+        this RedisStreams streams,
         RedisKey key,
         StreamConfiguration configuration,
         CommandFlags flags = CommandFlags.None,

@@ -31,14 +31,14 @@ public static partial class PubSub
 /// missing feature.
 /// </para>
 /// </remarks>
-public readonly struct RespPubSub
+public readonly struct RedisPubSub
 {
     /// <summary>Group the pub/sub commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespPubSub(RespContext context) => Context = context;
+    public RedisPubSub(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
-    /// <remarks><inheritdoc cref="RespHyperLogLog.Context" path="/remarks"/></remarks>
+    /// <remarks><inheritdoc cref="RedisHyperLogLog.Context" path="/remarks"/></remarks>
     internal readonly RespContext Context;
 }
 
@@ -47,7 +47,7 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The pub/sub commands.</summary>
-        public RespPubSub PubSub => new(target.Context.Raw);
+        public RedisPubSub PubSub => new(target.Context.Raw);
     }
 }
 
@@ -64,6 +64,6 @@ public static partial class RespServerExtensions
         /// <c>PUBLISH</c> is database-scoped and reaches everyone. One group with two doors keeps a
         /// caller from having to know which of those two shapes a given command has.
         /// </remarks>
-        public RespPubSub PubSub => new(target.Context.Raw);
+        public RedisPubSub PubSub => new(target.Context.Raw);
     }
 }

@@ -1669,7 +1669,7 @@ namespace StackExchange.Redis
             var channel = _multiplexer.ConfigurationChangedChannel;
             if (channel is null || !context.Raw.CommandMap.IsAvailable(RedisCommand.SUBSCRIBE)) return;
 
-            var prefixed = new RespPubSub(
+            var prefixed = new RedisPubSub(
                 context.Raw.AppendChannelPrefix(_multiplexer.RawConfig.ChannelPrefix));
 
             // the same as the handshake: an abandoned attempt closes its connection rather than wait out the reply

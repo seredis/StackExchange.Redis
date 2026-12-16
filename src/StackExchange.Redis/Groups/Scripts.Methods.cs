@@ -42,7 +42,7 @@ public static partial class Scripts
     /// </para>
     /// </remarks>
     public static ValueTask<RespResult> EvaluateAsync(
-        this RespScripts scripts,
+        this RedisScripts scripts,
         string script,
         ReadOnlySpan<RedisKey> keys = default,
         ReadOnlySpan<RedisValue> args = default,
@@ -51,7 +51,7 @@ public static partial class Scripts
         => Evaluate(scripts, script, keys, args, flags, readOnly: false, RespHandlers.Result, cancellationToken);
 
     private static ValueTask<TResult> Evaluate<TResult>(
-        RespScripts scripts,
+        RedisScripts scripts,
         string script,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<RedisValue> args,
@@ -280,7 +280,7 @@ public static partial class Scripts
     /// </para>
     /// </remarks>
     public static ValueTask<RespResult> EvaluateReadOnlyAsync(
-        this RespScripts scripts,
+        this RedisScripts scripts,
         string script,
         ReadOnlySpan<RedisKey> keys = default,
         ReadOnlySpan<RedisValue> args = default,
@@ -397,7 +397,7 @@ public static partial class Scripts
     /// which is exactly what <c>IDatabase.ScriptEvaluate(byte[] hash, ...)</c> has always done.
     /// </remarks>
     public static ValueTask<RespResult> EvaluateHashAsync(
-        this RespScripts scripts,
+        this RedisScripts scripts,
         scoped ReadOnlySpan<byte> hash,
         ReadOnlySpan<RedisKey> keys = default,
         ReadOnlySpan<RedisValue> args = default,
@@ -407,7 +407,7 @@ public static partial class Scripts
         => EvaluateHash(scripts, hash, keys, args, readOnly, flags, RespHandlers.Result, cancellationToken);
 
     private static ValueTask<TResult> EvaluateHash<TResult>(
-        RespScripts scripts,
+        RedisScripts scripts,
         scoped ReadOnlySpan<byte> hash,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<RedisValue> args,
@@ -438,7 +438,7 @@ public static partial class Scripts
     /// node returns the same answer.
     /// </remarks>
     internal static ValueTask<string?> LoadHex(
-        this RespScripts scripts,
+        this RedisScripts scripts,
         string script,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -480,7 +480,7 @@ public static partial class Scripts
     /// shapes cannot drift.
     /// </remarks>
     internal static ValueTask<RedisResult> EvaluateResult(
-        this RespScripts scripts,
+        this RedisScripts scripts,
         string script,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<RedisValue> args,
@@ -490,7 +490,7 @@ public static partial class Scripts
 
     /// <inheritdoc cref="EvaluateResult"/>
     internal static ValueTask<RedisResult> EvaluateHashResult(
-        this RespScripts scripts,
+        this RedisScripts scripts,
         scoped ReadOnlySpan<byte> hash,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<RedisValue> args,
@@ -516,7 +516,7 @@ public static partial class Scripts
     /// </para>
     /// </remarks>
     internal static ValueTask<RedisResult> EvaluateDirectResult(
-        this RespScripts scripts,
+        this RedisScripts scripts,
         RedisValue scriptOrHash,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<RedisValue> args,
@@ -531,7 +531,7 @@ public static partial class Scripts
     /// surface's own low-allocation shape and so wants the same uncached send, not a different one.
     /// </remarks>
     internal static ValueTask<RespResult> EvaluateDirectResp(
-        this RespScripts scripts,
+        this RedisScripts scripts,
         RedisValue scriptOrHash,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<RedisValue> args,
@@ -541,7 +541,7 @@ public static partial class Scripts
         => EvaluateDirect(scripts, scriptOrHash, keys, args, isHash, readOnly, flags, RespHandlers.Result);
 
     private static ValueTask<TResult> EvaluateDirect<TResult>(
-        RespScripts scripts,
+        RedisScripts scripts,
         RedisValue scriptOrHash,
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<RedisValue> args,
@@ -590,7 +590,7 @@ public static partial class Scripts
     /// empties the node that was asked and nothing else - which is also why <c>IServer</c> is where it is
     /// exposed, and why it is guarded by admin mode there.
     /// </remarks>
-    public static ValueTask FlushAsync(this RespScripts scripts, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask FlushAsync(this RedisScripts scripts, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => scripts.Context.SendAsync($"{RedisCommand.SCRIPT}{RespLiterals.Flush}", flags, cancellationToken: cancellationToken);
 
     /// <summary>SCRIPT EXISTS: whether this server already holds a script, by its hash.</summary>
@@ -603,7 +603,7 @@ public static partial class Scripts
     /// about, but <c>IServer</c> asks about exactly one - so this does too, rather than handing back a
     /// one-element array for the caller to unwrap.
     /// </remarks>
-    public static ValueTask<bool> ExistsAsync(this RespScripts scripts, RedisValue hash, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> ExistsAsync(this RedisScripts scripts, RedisValue hash, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => scripts.Context.SendAsync(
             $"{RedisCommand.SCRIPT}{RespLiterals.Exists}{hash}",
             flags.WithRetryCategory(RespServerRetry.NodeLocalRead),

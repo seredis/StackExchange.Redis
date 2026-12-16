@@ -30,11 +30,11 @@ namespace StackExchange.Redis;
 /// own groups; this is the first of them.
 /// </para>
 /// </remarks>
-public readonly struct RespKeyspace
+public readonly struct RedisKeyspace
 {
     /// <summary>Group the keyspace commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespKeyspace(RespContext context) => Context = context;
+    public RedisKeyspace(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -68,7 +68,7 @@ public static partial class RespServerExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespServerTarget
     {
         /// <summary>The keyspace commands of this server.</summary>
-        public RespKeyspace Keyspace => new(target.Context.Raw);
+        public RedisKeyspace Keyspace => new(target.Context.Raw);
     }
 }
 
@@ -101,7 +101,7 @@ public static partial class Keyspace
     /// than writing a different number down.
     /// </para>
     /// </remarks>
-    public static ValueTask<long> CountAsync(this RespKeyspace keyspace, int database, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> CountAsync(this RedisKeyspace keyspace, int database, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (database < 0) throw new ArgumentOutOfRangeException(nameof(database), "A database is required; a server context has none of its own.");
 
@@ -120,7 +120,7 @@ public static partial class Keyspace
     /// <c>IServer</c> spells the same two <c>FlushDatabase</c> and <c>FlushAllDatabases</c> and leaves a
     /// reader to notice that one word is doing all the work.
     /// </remarks>
-    public static ValueTask FlushAsync(this RespKeyspace keyspace, int database, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask FlushAsync(this RedisKeyspace keyspace, int database, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (database < 0) throw new ArgumentOutOfRangeException(nameof(database), "A database is required; a server context has none of its own.");
 
@@ -138,7 +138,7 @@ public static partial class Keyspace
     /// No database, and not merely because none is needed: this one is <i>about</i> all of them, so
     /// moving the context to one would be a <c>SELECT</c> that misleads about what is being emptied.
     /// </remarks>
-    public static ValueTask FlushAllAsync(this RespKeyspace keyspace, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask FlushAllAsync(this RedisKeyspace keyspace, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keyspace.Context.SendAsync($"{RedisCommand.FLUSHALL}", flags, cancellationToken: cancellationToken);
 
     /// <summary>SWAPDB: exchange the contents of two databases.</summary>
@@ -151,6 +151,6 @@ public static partial class Keyspace
     /// Both databases are operands, so this one names them on the wire rather than moving the context -
     /// the opposite of <see cref="FlushAsync"/>, and for the plain reason that the command says so.
     /// </remarks>
-    public static ValueTask SwapAsync(this RespKeyspace keyspace, int first, int second, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask SwapAsync(this RedisKeyspace keyspace, int first, int second, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keyspace.Context.SendAsync($"{RedisCommand.SWAPDB}{first}{second}", flags, cancellationToken: cancellationToken);
 }

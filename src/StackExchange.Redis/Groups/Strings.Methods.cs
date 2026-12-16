@@ -28,7 +28,7 @@ public static partial class Strings
     // version. An extension block member cannot be retired that gently. See AGENTS.md, "Backwards
     // compatibility is paramount".
     //
-    // `in` because RespStrings is a readonly struct: no defensive copy, and nothing to copy on the
+    // `in` because RedisStrings is a readonly struct: no defensive copy, and nothing to copy on the
     // way to a network round trip.
 
     /// <summary>GET.</summary>
@@ -36,7 +36,7 @@ public static partial class Strings
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> GetAsync(this RespStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> GetAsync(this RedisStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<RedisValue>(
             $"{RedisCommand.GET}{key}", flags, cancellationToken: cancellationToken);
 
@@ -70,7 +70,7 @@ public static partial class Strings
     /// the internal <c>GetArray</c> sibling, which pays one <c>AsRedisValue</c> per element.
     /// </para>
     /// </remarks>
-    public static ValueTask<ReadOnlyLease<RespValue>> GetAsync(this RespStrings strings, ReadOnlySpan<RedisKey> keys, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> GetAsync(this RedisStrings strings, ReadOnlySpan<RedisKey> keys, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.IsEmpty
             ? new ValueTask<ReadOnlyLease<RespValue>>(ReadOnlyLease<RespValue>.Empty)
             : strings.Context.SendAsync(
@@ -97,7 +97,7 @@ public static partial class Strings
     /// to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisValue[]> GetArray(this RespStrings strings, ReadOnlySpan<RedisKey> keys, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> GetArray(this RedisStrings strings, ReadOnlySpan<RedisKey> keys, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.IsEmpty
             ? new ValueTask<RedisValue[]>(Array.Empty<RedisValue>())
             : strings.Context.SendAsync(
@@ -119,24 +119,24 @@ public static partial class Strings
     /// reply is retained contiguously, the lease points at it rather than copying. A writable lease
     /// could not - a buffer the caller may scribble on must not alias memory anything else can read -
     /// so the mutable <see cref="Lease{T}"/> always copies. The old surface's signatures say
-    /// <see cref="Lease{T}"/> and cannot change, which is what <see cref="Strings.GetWritableLease(RespStrings, RedisKey, CommandFlags, CancellationToken)"/> is for.
+    /// <see cref="Lease{T}"/> and cannot change, which is what <see cref="Strings.GetWritableLease(RedisStrings, RedisKey, CommandFlags, CancellationToken)"/> is for.
     /// </para>
     /// </remarks>
-    public static ValueTask<ReadOnlyLease<byte>?> GetLeaseAsync(this RespStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<byte>?> GetLeaseAsync(this RedisStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<ReadOnlyLease<byte>?>(
             $"{RedisCommand.GET}{key}", flags, cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="Strings.GetLeaseAsync(RespStrings, RedisKey, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Strings.GetLeaseAsync(RedisStrings, RedisKey, CommandFlags, CancellationToken)"/>
     /// <param name="strings">The string command group.</param>
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
     /// The writable-lease sibling, for <c>IDatabase.StringGetLease</c>. Internal for the reason
-    /// <see cref="Strings.GetArray(RespStrings, ReadOnlySpan{RedisKey}, CommandFlags, CancellationToken)"/> is: the mutable lease is the <i>old</i> spelling, it copies where the
+    /// <see cref="Strings.GetArray(RedisStrings, ReadOnlySpan{RedisKey}, CommandFlags, CancellationToken)"/> is: the mutable lease is the <i>old</i> spelling, it copies where the
     /// read-only one need not, and nothing outside this assembly should be able to choose it.
     /// </remarks>
-    internal static ValueTask<Lease<byte>?> GetWritableLease(this RespStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<Lease<byte>?> GetWritableLease(this RedisStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<Lease<byte>?>(
             $"{RedisCommand.GET}{key}", flags, cancellationToken: cancellationToken);
 
@@ -147,7 +147,7 @@ public static partial class Strings
     /// <param name="end">The inclusive end offset; negative counts back from the end.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> GetRangeAsync(this RespStrings strings, RedisKey key, long start, long end, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> GetRangeAsync(this RedisStrings strings, RedisKey key, long start, long end, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<RedisValue>(
             $"{RedisCommand.GETRANGE}{key}{start}{end}", flags, cancellationToken: cancellationToken);
 
@@ -156,7 +156,7 @@ public static partial class Strings
     /// <param name="key">The key to read and remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> GetDeleteAsync(this RespStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> GetDeleteAsync(this RedisStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<RedisValue>(
             $"{RedisCommand.GETDEL}{key}", flags, cancellationToken: cancellationToken);
 
@@ -183,7 +183,7 @@ public static partial class Strings
     /// render into a command the server will reject.
     /// </para>
     /// </remarks>
-    public static ValueTask<RedisValue> GetSetExpiryAsync(this RespStrings strings, RedisKey key, Expiration expiry, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> GetSetExpiryAsync(this RedisStrings strings, RedisKey key, Expiration expiry, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var mutatesTtl = expiry.GetTokenCount(allowEnx: false) != 0;
         if (mutatesTtl) flags = flags.WithRetryCategory(CommandFlags.CommandRetryWriteLastWins);
@@ -197,7 +197,7 @@ public static partial class Strings
     /// <param name="key">The key to measure.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> LengthAsync(this RespStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> LengthAsync(this RedisStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<long>(
             $"{RedisCommand.STRLEN}{key}", flags, cancellationToken: cancellationToken);
 
@@ -207,7 +207,7 @@ public static partial class Strings
     /// <param name="value">The value to append.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> AppendAsync(this RespStrings strings, RedisKey key, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> AppendAsync(this RedisStrings strings, RedisKey key, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<long>(
             $"{RedisCommand.APPEND}{key}{value}", flags, cancellationToken: cancellationToken);
 
@@ -224,7 +224,7 @@ public static partial class Strings
     /// that only ever answers one way. The adapter converts, so nothing observable changes for the old
     /// spelling.
     /// </remarks>
-    public static ValueTask<long> SetRangeAsync(this RespStrings strings, RedisKey key, long offset, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> SetRangeAsync(this RedisStrings strings, RedisKey key, long offset, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<long>(
             $"{RedisCommand.SETRANGE}{key}{offset}{value}", flags, cancellationToken: cancellationToken);
 
@@ -235,10 +235,10 @@ public static partial class Strings
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
     /// <see langword="null"/> when the key does not exist. The result is directly usable as the
-    /// <c>when</c> of a later <see cref="Strings.SetAsync(RespStrings, RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags, CancellationToken)"/>,
+    /// <c>when</c> of a later <see cref="Strings.SetAsync(RedisStrings, RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags, CancellationToken)"/>,
     /// which is the whole point of returning a <see cref="ValueCondition"/> rather than bytes.
     /// </remarks>
-    public static ValueTask<ValueCondition?> DigestAsync(this RespStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ValueCondition?> DigestAsync(this RedisStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<ValueCondition?>(
             $"{RedisCommand.DIGEST}{key}", flags, cancellationToken: cancellationToken);
 
@@ -301,7 +301,7 @@ public static partial class Strings
     /// </para>
     /// </remarks>
     public static ValueTask<bool> SetAsync(
-        this RespStrings strings,
+        this RedisStrings strings,
         RedisKey key,
         RedisValue value,
         Expiration expiry = default,
@@ -336,12 +336,12 @@ public static partial class Strings
     /// rendering a command the server will reject.
     /// </para>
     /// <para>
-    /// No pairs means no command, as with <see cref="Strings.GetAsync(RespStrings, ReadOnlySpan{RedisKey}, CommandFlags, CancellationToken)"/>:
+    /// No pairs means no command, as with <see cref="Strings.GetAsync(RedisStrings, ReadOnlySpan{RedisKey}, CommandFlags, CancellationToken)"/>:
     /// writing nothing succeeded.
     /// </para>
     /// </remarks>
     public static ValueTask<bool> SetAsync(
-        this RespStrings strings,
+        this RedisStrings strings,
         ReadOnlySpan<KeyValuePair<RedisKey, RedisValue>> values,
         Expiration expiry = default,
         ValueCondition when = default,
@@ -388,19 +388,19 @@ public static partial class Strings
     /// </para>
     /// <para>
     /// <b>Operand order is the documented grammar</b>, as in
-    /// <see cref="Strings.SetAsync(RespStrings, RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags, CancellationToken)"/>:
+    /// <see cref="Strings.SetAsync(RedisStrings, RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags, CancellationToken)"/>:
     /// the condition, then <c>GET</c>, then the expiration. The old builder emits <c>EX n XX GET</c>,
     /// which Redis parses and another RESP server need not.
     /// </para>
     /// <para>
     /// A nil reply is ambiguous by nature - the key was absent, or the condition refused the write -
     /// and that ambiguity is the command's, not ours. A caller who needs to tell them apart wants
-    /// <see cref="Strings.SetAsync(RespStrings, RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags, CancellationToken)"/>,
+    /// <see cref="Strings.SetAsync(RedisStrings, RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags, CancellationToken)"/>,
     /// whose boolean answers exactly that question.
     /// </para>
     /// </remarks>
     public static ValueTask<RedisValue> SetAndGetAsync(
-        this RespStrings strings,
+        this RedisStrings strings,
         RedisKey key,
         RedisValue value,
         Expiration expiry = default,
@@ -426,7 +426,7 @@ public static partial class Strings
     /// <remarks>
     /// <para>
     /// Internal, and deliberately not part of the group's own surface: the modern spelling is
-    /// <see cref="Strings.SetAndGetAsync(RespStrings, RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags, CancellationToken)"/>,
+    /// <see cref="Strings.SetAndGetAsync(RedisStrings, RedisKey, RedisValue, Expiration, ValueCondition, CommandFlags, CancellationToken)"/>,
     /// which composes with a condition and an expiration as <c>GETSET</c> never could. This exists so
     /// that a caller of the <b>old</b> method keeps working against a server older than 6.2, where
     /// <c>SET ... GET</c> is a syntax error.
@@ -439,7 +439,7 @@ public static partial class Strings
     /// </remarks>
     /// <exception cref="ArgumentException">If <paramref name="value"/> is null.</exception>
     internal static ValueTask<RedisValue> GetSet(
-        this RespStrings strings,
+        this RedisStrings strings,
         RedisKey key,
         RedisValue value,
         CommandFlags flags = CommandFlags.None,
@@ -485,14 +485,14 @@ public static partial class Strings
     /// </para>
     /// </remarks>
     public static ValueTask<bool> DeleteAsync(
-        this RespStrings strings,
+        this RedisStrings strings,
         RedisKey key,
         ValueCondition when = default,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => DeleteAsync(strings, key, when, flags, cancellationToken, nameof(DeleteAsync));
 
-    /// <inheritdoc cref="DeleteAsync(RespStrings, RedisKey, ValueCondition, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="DeleteAsync(RedisStrings, RedisKey, ValueCondition, CommandFlags, CancellationToken)"/>
     /// <param name="strings">The string command group.</param>
     /// <param name="key">The key to remove.</param>
     /// <param name="when">The condition the delete is subject to.</param>
@@ -507,7 +507,7 @@ public static partial class Strings
     /// to drift from this one.
     /// </remarks>
     internal static ValueTask<bool> DeleteAsync(
-        this RespStrings strings,
+        this RedisStrings strings,
         RedisKey key,
         ValueCondition when,
         CommandFlags flags,
@@ -562,7 +562,7 @@ public static partial class Strings
     /// a real reply - the current value - and the caller asked for it.
     /// </para>
     /// </remarks>
-    public static ValueTask<long> IncrementAsync(this RespStrings strings, RedisKey key, long value = 1, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> IncrementAsync(this RedisStrings strings, RedisKey key, long value = 1, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => value switch
         {
             1 => strings.Context.SendAsync<long>($"{RedisCommand.INCR}{key}", flags, cancellationToken: cancellationToken),
@@ -570,13 +570,13 @@ public static partial class Strings
             _ => strings.Context.SendAsync<long>($"{RedisCommand.INCRBY}{key}{value}", flags, cancellationToken: cancellationToken),
         };
 
-    /// <inheritdoc cref="Strings.IncrementAsync(RespStrings, RedisKey, long, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Strings.IncrementAsync(RedisStrings, RedisKey, long, CommandFlags, CancellationToken)"/>
     /// <param name="strings">The string command group.</param>
     /// <param name="key">The key to increment.</param>
     /// <param name="value">The amount to add.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<double> IncrementAsync(this RespStrings strings, RedisKey key, double value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<double> IncrementAsync(this RedisStrings strings, RedisKey key, double value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<double>(
             $"{RedisCommand.INCRBYFLOAT}{key}{value}", flags, cancellationToken: cancellationToken);
 
@@ -593,7 +593,7 @@ public static partial class Strings
     /// <remarks>
     /// <para>
     /// A separate command rather than an optional argument on
-    /// <see cref="Strings.IncrementAsync(RespStrings, RedisKey, long, CommandFlags, CancellationToken)"/>: the reply shape differs -
+    /// <see cref="Strings.IncrementAsync(RedisStrings, RedisKey, long, CommandFlags, CancellationToken)"/>: the reply shape differs -
     /// <c>INCREX</c> answers with the new value <i>and</i> the increment that was actually applied,
     /// which under a bound is not the one you asked for.
     /// </para>
@@ -604,7 +604,7 @@ public static partial class Strings
     /// </para>
     /// </remarks>
     public static ValueTask<StringIncrementResult<long>> IncrementAsync(
-        this RespStrings strings,
+        this RedisStrings strings,
         RedisKey key,
         long value,
         Expiration expiry,
@@ -634,7 +634,7 @@ public static partial class Strings
         return strings.Context.SendAsync(ref frame, flags, RespHandlers.Inbuilt<StringIncrementResult<long>>.Require(), cancellationToken);
     }
 
-    /// <inheritdoc cref="Strings.IncrementAsync(RespStrings, RedisKey, long, Expiration, long?, long?, IncrementOptions, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Strings.IncrementAsync(RedisStrings, RedisKey, long, Expiration, long?, long?, IncrementOptions, CommandFlags, CancellationToken)"/>
     /// <param name="strings">The string command group.</param>
     /// <param name="key">The key to increment.</param>
     /// <param name="value">The amount to add.</param>
@@ -645,7 +645,7 @@ public static partial class Strings
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<StringIncrementResult<double>> IncrementAsync(
-        this RespStrings strings,
+        this RedisStrings strings,
         RedisKey key,
         double value,
         Expiration expiry,
@@ -681,7 +681,7 @@ public static partial class Strings
     /// <param name="second">The second key.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<string?> LongestCommonSubsequenceAsync(this RespStrings strings, RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<string?> LongestCommonSubsequenceAsync(this RedisStrings strings, RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<string?>(
             $"{RedisCommand.LCS}{first}{second}", flags, cancellationToken: cancellationToken);
 
@@ -691,7 +691,7 @@ public static partial class Strings
     /// <param name="second">The second key.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> LongestCommonSubsequenceLengthAsync(this RespStrings strings, RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> LongestCommonSubsequenceLengthAsync(this RedisStrings strings, RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => strings.Context.SendAsync<long>(
             $"{RedisCommand.LCS}{first}{second}{RespLiterals.Len}", flags, cancellationToken: cancellationToken);
 
@@ -703,7 +703,7 @@ public static partial class Strings
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<LCSMatchResult> LongestCommonSubsequenceWithMatchesAsync(
-        this RespStrings strings,
+        this RedisStrings strings,
         RedisKey first,
         RedisKey second,
         long minLength = 0,

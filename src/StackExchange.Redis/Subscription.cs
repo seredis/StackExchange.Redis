@@ -479,7 +479,7 @@ public partial class ConnectionMultiplexer
 
             Task Send()
             {
-                var context = new RespPubSub(subscriber.multiplexer.Connections.SubscriptionContext(server.EndPoint));
+                var context = new RedisPubSub(subscriber.multiplexer.Connections.SubscriptionContext(server.EndPoint));
 
                 // Recorded at SEND time for a subscribe, not on completion, and that is the
                 // fire-and-forget case taken seriously rather than an optimisation: a caller who declines

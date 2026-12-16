@@ -39,7 +39,7 @@ public static partial class Bitmaps
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Its own group, not a corner of <see cref="RespStrings"/>.</b> A bitmap is physically a string on
+/// <b>Its own group, not a corner of <see cref="RedisStrings"/>.</b> A bitmap is physically a string on
 /// the server, and the old surface says so by name - <c>StringBitCount</c>, <c>StringSetBit</c>. But
 /// the whole argument for grouping (design notes 9.4, reason 1) is that the shape of the API should
 /// teach the API, and Redis documents bitmaps as a type of their own with its own page. A caller
@@ -52,11 +52,11 @@ public static partial class Bitmaps
 /// working, so the regrouping costs existing callers nothing.
 /// </para>
 /// </remarks>
-public readonly struct RespBitmaps
+public readonly struct RedisBitmaps
 {
     /// <summary>Group the bitmap commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespBitmaps(RespContext context) => Context = context;
+    public RedisBitmaps(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -73,6 +73,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The bitmap commands.</summary>
-        public RespBitmaps Bitmaps => new(target.Context.Raw);
+        public RedisBitmaps Bitmaps => new(target.Context.Raw);
     }
 }
