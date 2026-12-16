@@ -39,7 +39,9 @@ Closed since the last update:
   the rest was ported, through 8f28c5e9 (#3454), and #3460 (4b1f7336, tunnels told the handoff target) on 2026-12-13: #3448 and #3447 as pinning tests (v4 was already correct; #3447's
   mechanism test drives v3's write lock and was not ported), #3452 directly, #3454's `TimeoutAfter` half (its
   heartbeat half has no v4 counterpart), and #3334, which also stops `ZREMRANGEBYLEX` reordering its bounds, as
-  v3 never did. #3435 (release.yml) was already on v4. **True drift right now is none.** The final landing on
+  v3 never did. #3435 (release.yml) was already on v4. On 2026-12-16 `main` through ec723598 (#3474): the
+  GHSA-xwcw-j975-4rq6 fix (#3476), #3455 (#3479), #3465 as pinning tests (#3477), #3468 (#3478), and #3474's
+  API ship (the same 3.5.15 lines moved to Shipped here). **True drift right now is none.** The final landing on
   `main` must be a real merge, never a squash.
 - **Cache performance — ideas still to explore** (the design as built, with reasons and rejections:
   `design/client-side-cache.md`; tools: `CacheHitSendBenchmarks` with `--inProcess`, `cache-scaling`,
