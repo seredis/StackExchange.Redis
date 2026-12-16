@@ -29,7 +29,7 @@ public static partial class VectorSets
     /// The request object rather than a dozen parameters, as the old surface has it: most of them are
     /// index-construction knobs that are set once for a deployment and never touched again.
     /// </remarks>
-    public static ValueTask<bool> AddAsync(this RespVectorSets sets, RedisKey key, VectorSetAddRequest request, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> AddAsync(this RedisVectorSets sets, RedisKey key, VectorSetAddRequest request, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (request is null) throw new ArgumentNullException(nameof(request));
 
@@ -61,7 +61,7 @@ public static partial class VectorSets
     /// handler reads that structurally rather than being told the protocol, so it does not need one.
     /// </remarks>
     public static ValueTask<ReadOnlyLease<VectorSetSimilaritySearchResult>?> SimilaritySearchAsync(
-        this RespVectorSets sets,
+        this RedisVectorSets sets,
         RedisKey key,
         VectorSetSimilaritySearchRequest query,
         CommandFlags flags = CommandFlags.None,
@@ -73,7 +73,7 @@ public static partial class VectorSets
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> LengthAsync(this RespVectorSets sets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> LengthAsync(this RedisVectorSets sets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync<long>(
             $"{RedisCommand.VCARD}{key}", flags, cancellationToken: cancellationToken);
 
@@ -82,7 +82,7 @@ public static partial class VectorSets
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<int> DimensionAsync(this RespVectorSets sets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<int> DimensionAsync(this RedisVectorSets sets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync(
             $"{RedisCommand.VDIM}{key}", flags, Int32Handler.Instance, cancellationToken: cancellationToken);
 
@@ -92,7 +92,7 @@ public static partial class VectorSets
     /// <param name="member">The member to look for.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> ContainsAsync(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> ContainsAsync(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync<bool>(
             $"{RedisCommand.VISMEMBER}{key}{member}", flags, cancellationToken: cancellationToken);
 
@@ -102,7 +102,7 @@ public static partial class VectorSets
     /// <param name="member">The member to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> RemoveAsync(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> RemoveAsync(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync<bool>(
             $"{RedisCommand.VREM}{key}{member}", flags, cancellationToken: cancellationToken);
 
@@ -111,7 +111,7 @@ public static partial class VectorSets
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> RandomMemberAsync(this RespVectorSets sets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> RandomMemberAsync(this RedisVectorSets sets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync<RedisValue>(
             $"{RedisCommand.VRANDMEMBER}{key}", flags.NeverCached(), cancellationToken: cancellationToken);
 
@@ -121,7 +121,7 @@ public static partial class VectorSets
     /// <param name="count">How many to take; negative to allow the same member more than once.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<RespValue>> RandomMembersAsync(this RespVectorSets sets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> RandomMembersAsync(this RedisVectorSets sets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync<ReadOnlyLease<RespValue>>(
             $"{RedisCommand.VRANDMEMBER}{key}{count}", flags.NeverCached(), cancellationToken: cancellationToken);
 
@@ -131,7 +131,7 @@ public static partial class VectorSets
     /// <param name="member">The member to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<string?> GetAttributesJsonAsync(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<string?> GetAttributesJsonAsync(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync<string?>(
             $"{RedisCommand.VGETATTR}{key}{member}", flags, cancellationToken: cancellationToken);
 
@@ -143,7 +143,7 @@ public static partial class VectorSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<bool> SetAttributesJsonAsync(
-        this RespVectorSets sets,
+        this RedisVectorSets sets,
         RedisKey key,
         RedisValue member,
 #if NET8_0_OR_GREATER
@@ -167,7 +167,7 @@ public static partial class VectorSets
     /// Approximate because quantization is lossy: what comes back is what the index holds, not what
     /// was written, unless the set was built with <see cref="VectorSetQuantization.None"/>.
     /// </remarks>
-    public static ValueTask<ReadOnlyLease<float>?> GetApproximateVectorAsync(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<float>?> GetApproximateVectorAsync(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync(
             $"{RedisCommand.VEMB}{key}{member}", flags, Float32Handler.Lease, cancellationToken: cancellationToken);
 
@@ -177,7 +177,7 @@ public static partial class VectorSets
     /// <param name="member">The member to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<RedisValue>?> GetLinksAsync(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RedisValue>?> GetLinksAsync(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync(
             $"{RedisCommand.VLINKS}{key}{member}", flags, LinkHandler.MembersLease, cancellationToken: cancellationToken);
 
@@ -187,7 +187,7 @@ public static partial class VectorSets
     /// <param name="member">The member to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<VectorSetLink>?> GetLinksWithScoresAsync(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<VectorSetLink>?> GetLinksWithScoresAsync(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = GetLinksWithScoresCommand(sets.Context, key, member);
         return sets.Context.SendAsync(ref cmd, flags, LinkHandler.ScoredLease, cancellationToken);
@@ -198,7 +198,7 @@ public static partial class VectorSets
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<VectorSetInfo?> InfoAsync(this RespVectorSets sets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<VectorSetInfo?> InfoAsync(this RedisVectorSets sets, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync(
             $"{RedisCommand.VINFO}{key}", flags, InfoHandler.Instance, cancellationToken: cancellationToken);
 
@@ -216,7 +216,7 @@ public static partial class VectorSets
     /// free to take the name.
     /// </remarks>
     public static ValueTask<ReadOnlyLease<RespValue>> RangeAsync(
-        this RespVectorSets sets,
+        this RedisVectorSets sets,
         RedisKey key,
         RedisValue start = default,
         RedisValue end = default,
@@ -266,7 +266,7 @@ public static partial class VectorSets
     /// </para>
     /// </remarks>
     public static IAsyncEnumerable<RedisValue> RangeEnumerateAsync(
-        this RespVectorSets sets,
+        this RedisVectorSets sets,
         RedisKey key,
         RedisValue start = default,
         RedisValue end = default,
@@ -279,7 +279,7 @@ public static partial class VectorSets
     /// <summary>The concrete walk, which is <b>both</b> sequences at once.</summary>
     /// <remarks><inheritdoc cref="Sets.ScanCore" path="/remarks"/></remarks>
     internal static RespKeysetEnumerable<RedisValue> RangeEnumerateCore(
-        this RespVectorSets sets,
+        this RedisVectorSets sets,
         RedisKey key,
         RedisValue start = default,
         RedisValue end = default,
@@ -354,7 +354,7 @@ public static partial class VectorSets
     /// <param name="member">The member to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<Lease<float>?> GetApproximateVectorWritableLease(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<Lease<float>?> GetApproximateVectorWritableLease(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync(
             $"{RedisCommand.VEMB}{key}{member}", flags, Float32Handler.Writable, cancellationToken: cancellationToken);
 
@@ -364,7 +364,7 @@ public static partial class VectorSets
     /// <param name="member">The member to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<Lease<RedisValue>?> GetLinksWritableLease(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<Lease<RedisValue>?> GetLinksWritableLease(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync(
             $"{RedisCommand.VLINKS}{key}{member}", flags, LinkHandler.MembersWritable, cancellationToken: cancellationToken);
 
@@ -374,7 +374,7 @@ public static partial class VectorSets
     /// <param name="member">The member to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<Lease<VectorSetLink>?> GetLinksWithScoresWritableLease(this RespVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<Lease<VectorSetLink>?> GetLinksWithScoresWritableLease(this RedisVectorSets sets, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = GetLinksWithScoresCommand(sets.Context, key, member);
         return sets.Context.SendAsync(ref cmd, flags, LinkHandler.ScoredWritable, cancellationToken);
@@ -387,14 +387,14 @@ public static partial class VectorSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask<Lease<VectorSetSimilaritySearchResult>?> SimilaritySearchWritableLease(
-        this RespVectorSets sets,
+        this RedisVectorSets sets,
         RedisKey key,
         VectorSetSimilaritySearchRequest query,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => SimilaritySearchCore(sets, key, query, flags, SimilarityHandler.Writable(query), cancellationToken);
 
-    /// <inheritdoc cref="VectorSets.RangeAsync(RespVectorSets, RedisKey, RedisValue, RedisValue, long, Exclude, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="VectorSets.RangeAsync(RedisVectorSets, RedisKey, RedisValue, RedisValue, long, Exclude, CommandFlags, CancellationToken)"/>
     /// <param name="sets">The vector-set command group.</param>
     /// <param name="key">The key to read.</param>
     /// <param name="start">The lower bound.</param>
@@ -404,7 +404,7 @@ public static partial class VectorSets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask<Lease<RedisValue>?> RangeWritableLease(
-        this RespVectorSets sets,
+        this RedisVectorSets sets,
         RedisKey key,
         RedisValue start = default,
         RedisValue end = default,
@@ -423,19 +423,19 @@ public static partial class VectorSets
                 $"{RedisCommand.VRANGE}{key}{from}{to}{count}", flags, ValueLeaseHandler.Writable, cancellationToken: cancellationToken);
     }
 
-    /// <inheritdoc cref="VectorSets.RandomMembersAsync(RespVectorSets, RedisKey, long, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="VectorSets.RandomMembersAsync(RedisVectorSets, RedisKey, long, CommandFlags, CancellationToken)"/>
     /// <param name="sets">The vector-set command group.</param>
     /// <param name="key">The key to read.</param>
     /// <param name="count">How many to take.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<RedisValue[]> RandomMembersArray(this RespVectorSets sets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> RandomMembersArray(this RedisVectorSets sets, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => sets.Context.SendAsync<RedisValue[]>(
             $"{RedisCommand.VRANDMEMBER}{key}{count}", flags.NeverCached(), cancellationToken: cancellationToken);
 
     /// <summary>The one renderer for VSIM; the handler is what differs between the two shapes.</summary>
     private static ValueTask<TResult> SimilaritySearchCore<TResult>(
-        RespVectorSets sets,
+        RedisVectorSets sets,
         in RedisKey key,
         VectorSetSimilaritySearchRequest query,
         CommandFlags flags,

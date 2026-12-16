@@ -24,7 +24,7 @@ public static partial class Keys
     /// <param name="key">The key to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> DeleteAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> DeleteAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<bool>(
             $"{RedisCommand.DEL}{key}", flags, cancellationToken: cancellationToken);
 
@@ -33,7 +33,7 @@ public static partial class Keys
     /// <param name="targets">The keys to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> DeleteAsync(this RespKeys keys, ReadOnlySpan<RedisKey> targets, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> DeleteAsync(this RedisKeys keys, ReadOnlySpan<RedisKey> targets, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => targets.IsEmpty
             ? new ValueTask<long>(0L)
             : keys.Context.SendAsync<long>(
@@ -49,16 +49,16 @@ public static partial class Keys
     /// operator rather than to the caller, and hiding it behind an option would make the choice
     /// invisible at the call site, which is where it is made.
     /// </remarks>
-    public static ValueTask<bool> UnlinkAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> UnlinkAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<bool>(
             $"{RedisCommand.UNLINK}{key}", flags, cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="Keys.UnlinkAsync(RespKeys, RedisKey, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Keys.UnlinkAsync(RedisKeys, RedisKey, CommandFlags, CancellationToken)"/>
     /// <param name="keys">The key command group.</param>
     /// <param name="targets">The keys to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> UnlinkAsync(this RespKeys keys, ReadOnlySpan<RedisKey> targets, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> UnlinkAsync(this RedisKeys keys, ReadOnlySpan<RedisKey> targets, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => targets.IsEmpty
             ? new ValueTask<long>(0L)
             : keys.Context.SendAsync<long>(
@@ -69,7 +69,7 @@ public static partial class Keys
     /// <param name="key">The key to test.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> ExistsAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> ExistsAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<bool>(
             $"{RedisCommand.EXISTS}{key}", flags, cancellationToken: cancellationToken);
 
@@ -78,7 +78,7 @@ public static partial class Keys
     /// <param name="targets">The keys to test.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> ExistsAsync(this RespKeys keys, ReadOnlySpan<RedisKey> targets, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> ExistsAsync(this RedisKeys keys, ReadOnlySpan<RedisKey> targets, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => targets.IsEmpty
             ? new ValueTask<long>(0L)
             : keys.Context.SendAsync<long>(
@@ -99,7 +99,7 @@ public static partial class Keys
     /// different reply, and <see cref="Expiration.Persist"/> is rejected rather than silently rerouted.
     /// </remarks>
     public static ValueTask<bool> ExpireAsync(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey key,
         Expiration expiry,
         ExpireWhen when = ExpireWhen.Always,
@@ -154,7 +154,7 @@ public static partial class Keys
     /// <param name="key">The key to make permanent.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> PersistAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> PersistAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<bool>(
             $"{RedisCommand.PERSIST}{key}", flags, cancellationToken: cancellationToken);
 
@@ -169,11 +169,11 @@ public static partial class Keys
     /// expiry to nobody. Contrast <see cref="ExpireTimeAsync"/>, which names an instant and does not drift.
     /// <para>
     /// "No such key" and "no deadline" both read as null - the caller asked how long is left, and the
-    /// answer is "no deadline" either way. <see cref="Keys.ExistsAsync(RespKeys, RedisKey, CommandFlags, CancellationToken)"/>
+    /// answer is "no deadline" either way. <see cref="Keys.ExistsAsync(RedisKeys, RedisKey, CommandFlags, CancellationToken)"/>
     /// distinguishes them.
     /// </para>
     /// </remarks>
-    public static ValueTask<TimeSpan?> TimeToLiveAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<TimeSpan?> TimeToLiveAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         // PTTL can be DISABLED in the command map - a deployment that only permits second precision, which
         // the test suite exercises directly - and the shipped surface falls back to TTL rather than
@@ -210,7 +210,7 @@ public static partial class Keys
     /// wrong once the key actually expires - the same exposure every cached read of a volatile key
     /// already has, and what <see cref="CachePolicy.TimeToLive"/> exists to bound.
     /// </remarks>
-    public static ValueTask<DateTime?> ExpireTimeAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<DateTime?> ExpireTimeAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<DateTime?>(
             $"{RedisCommand.PEXPIRETIME}{key}", flags, cancellationToken: cancellationToken);
 
@@ -222,7 +222,7 @@ public static partial class Keys
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<bool> RenameAsync(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey key,
         RedisKey newKey,
         When when = When.Always,
@@ -250,16 +250,16 @@ public static partial class Keys
     /// bookkeeping, so answering it locally would skip the only thing it was called for - and the reply
     /// it happens to return would then be a cached statement about existence with nothing to correct it.
     /// </remarks>
-    public static ValueTask<bool> TouchAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> TouchAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<bool>(
             $"{RedisCommand.TOUCH}{key}", flags.NeverCached(), cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="Keys.TouchAsync(RespKeys, RedisKey, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Keys.TouchAsync(RedisKeys, RedisKey, CommandFlags, CancellationToken)"/>
     /// <param name="keys">The key command group.</param>
     /// <param name="targets">The keys to touch.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> TouchAsync(this RespKeys keys, ReadOnlySpan<RedisKey> targets, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> TouchAsync(this RedisKeys keys, ReadOnlySpan<RedisKey> targets, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => targets.IsEmpty
             ? new ValueTask<long>(0L)
             : keys.Context.SendAsync<long>(
@@ -282,7 +282,7 @@ public static partial class Keys
     /// to be the cursor-paged one, not this.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisKey[]> MatchingArray(this RespKeys keys, RedisValue pattern, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisKey[]> MatchingArray(this RedisKeys keys, RedisValue pattern, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync($"{RedisCommand.KEYS}{pattern}", flags, RespHandlers.KeyArray, cancellationToken);
 
     /// <summary>RANDOMKEY.</summary>
@@ -295,7 +295,7 @@ public static partial class Keys
     /// would be enough.
     /// </remarks>
     /// <exception cref="NotSupportedException">The context has a key prefix in force.</exception>
-    public static ValueTask<RedisKey> RandomAsync(this RespKeys keys, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisKey> RandomAsync(this RedisKeys keys, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         // RANDOMKEY samples the WHOLE keyspace: a prefixed context cannot restrict it to its own keys,
         // and the result comes back un-prefixed, so there is no honest answer to give. The old
@@ -314,7 +314,7 @@ public static partial class Keys
     /// <param name="key">The key to inspect.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisType> TypeAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisType> TypeAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<RedisType>(
             $"{RedisCommand.TYPE}{key}", flags, cancellationToken: cancellationToken);
 
@@ -331,7 +331,7 @@ public static partial class Keys
     /// <c>REPLACE</c> are zero-argument fragments, so one interpolated string covers all four shapes.
     /// </remarks>
     public static ValueTask<bool> CopyAsync(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey source,
         RedisKey destination,
         int? destinationDatabase = null,
@@ -351,7 +351,7 @@ public static partial class Keys
     /// <param name="database">The database to move it into.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> MoveAsync(this RespKeys keys, RedisKey key, int database, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> MoveAsync(this RedisKeys keys, RedisKey key, int database, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<bool>(
             $"{RedisCommand.MOVE}{key}{database}", flags, cancellationToken: cancellationToken);
 
@@ -376,7 +376,7 @@ public static partial class Keys
     /// by <see cref="CacheOptions.MaxPayloadBytes"/>.
     /// </para>
     /// </remarks>
-    public static ValueTask<ReadOnlyLease<byte>?> DumpAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<byte>?> DumpAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<ReadOnlyLease<byte>?>(
             $"{RedisCommand.DUMP}{key}", flags, cancellationToken: cancellationToken);
 
@@ -391,7 +391,7 @@ public static partial class Keys
     /// what invalidation reports. The other three answer questions that change <i>without</i> the key
     /// being written, so nothing would ever tell the cache it was stale; see their remarks.
     /// </remarks>
-    public static ValueTask<string?> EncodingAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<string?> EncodingAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<string?>(
             $"{RedisCommand.OBJECT}{RespLiterals.Encoding}{key}", flags, cancellationToken: cancellationToken);
 
@@ -405,7 +405,7 @@ public static partial class Keys
     /// <i>other</i> keys are written, so this answer can go stale with no write to this key at all -
     /// and a write to this key is the only thing invalidation reports.
     /// </remarks>
-    public static ValueTask<long?> RefCountAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long?> RefCountAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<long?>(
             $"{RedisCommand.OBJECT}{RespLiterals.RefCount}{key}",
             flags.NeverCached(),
@@ -421,7 +421,7 @@ public static partial class Keys
     /// <i>read</i>, so caching it would freeze the very number that reading it is meant to observe.
     /// Requires an LFU <c>maxmemory-policy</c>; the server errors otherwise.
     /// </remarks>
-    public static ValueTask<long?> FrequencyAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long?> FrequencyAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<long?>(
             $"{RedisCommand.OBJECT}{RespLiterals.Freq}{key}",
             flags.NeverCached(),
@@ -443,7 +443,7 @@ public static partial class Keys
     /// the two are indistinguishable at the call site - a plausible answer, wrong by a thousand.
     /// </para>
     /// </remarks>
-    public static ValueTask<TimeSpan?> IdleTimeAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<TimeSpan?> IdleTimeAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync(
             $"{RedisCommand.OBJECT}{RespLiterals.IdleTime}{key}",
             flags.NeverCached(),
@@ -484,7 +484,7 @@ public static partial class Keys
     /// to hand them over.
     /// </remarks>
     public static ValueTask RestoreAsync(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey key,
         scoped ReadOnlySpan<byte> value,
         Expiration expiry = default,
@@ -521,7 +521,7 @@ public static partial class Keys
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask RestoreCore(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey key,
         scoped ReadOnlySpan<byte> value,
         TimeSpan? expiry,
@@ -557,7 +557,7 @@ public static partial class Keys
     /// </para>
     /// </remarks>
     public static ValueTask MigrateAsync(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey key,
         string host,
         int port,
@@ -585,7 +585,7 @@ public static partial class Keys
     /// <see cref="RedisValue"/> rather than growing a parsed shape that the server is free to change.
     /// </remarks>
     public static ValueTask<RedisValue> DebugObjectAsync(
-        this RespKeys keys,
+        this RedisKeys keys,
         RedisKey key,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -605,7 +605,7 @@ public static partial class Keys
     /// shares its name with the <c>GET</c> and <c>SCAN</c> reads, so only the subcommand says so.
     /// </remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
-    public static ValueTask<bool> BlessAsync(this RespKeys keys, RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> BlessAsync(this RedisKeys keys, RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         ValidateBless(bless, nameof(bless));
         return keys.Context.SendAsync<bool>(
@@ -622,7 +622,7 @@ public static partial class Keys
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="BlessAsync" path="/remarks"/></remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
-    public static ValueTask<bool> UnblessAsync(this RespKeys keys, RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> UnblessAsync(this RedisKeys keys, RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         ValidateBless(bless, nameof(bless));
         return keys.Context.SendAsync<bool>(
@@ -641,7 +641,7 @@ public static partial class Keys
     /// from a newer server that this library does not model are ignored rather than fatal.
     /// </remarks>
     [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
-    public static ValueTask<BlessFlags> BlessFlagsAsync(this RespKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<BlessFlags> BlessFlagsAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<BlessFlags>(
             $"{RedisCommand.BLESS}{RespLiterals.Get}{key}",
             flags.WithRetryCategory(CommandFlags.CommandRetryReadOnly), // a read, though BLESS itself is categorised as a write

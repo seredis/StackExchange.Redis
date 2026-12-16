@@ -24,7 +24,7 @@ public static partial class Geospatial
     /// <param name="value">The member and its position.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> AddAsync(this RespGeospatial geo, RedisKey key, GeoEntry value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> AddAsync(this RedisGeospatial geo, RedisKey key, GeoEntry value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => geo.Context.SendAsync<bool>(
             $"{RedisCommand.GEOADD}{key}{(RedisValue)value.Longitude}{(RedisValue)value.Latitude}{value.Member}",
             flags,
@@ -36,7 +36,7 @@ public static partial class Geospatial
     /// <param name="values">The members and their positions.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> AddAsync(this RespGeospatial geo, RedisKey key, ReadOnlySpan<GeoEntry> values, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> AddAsync(this RedisGeospatial geo, RedisKey key, ReadOnlySpan<GeoEntry> values, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (values.IsEmpty) return new ValueTask<long>(0L);
 
@@ -67,7 +67,7 @@ public static partial class Geospatial
     /// <param name="member">The member to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> RemoveAsync(this RespGeospatial geo, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> RemoveAsync(this RedisGeospatial geo, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => geo.Context.SendAsync<bool>(
             $"{RedisCommand.ZREM}{key}{member}", flags, cancellationToken: cancellationToken);
 
@@ -80,7 +80,7 @@ public static partial class Geospatial
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<double?> DistanceAsync(
-        this RespGeospatial geo,
+        this RedisGeospatial geo,
         RedisKey key,
         RedisValue member1,
         RedisValue member2,
@@ -98,7 +98,7 @@ public static partial class Geospatial
     /// <param name="member">The member to locate.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<string?> HashAsync(this RespGeospatial geo, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<string?> HashAsync(this RedisGeospatial geo, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => geo.Context.SendAsync(
             $"{RedisCommand.GEOHASH}{key}{member}",
             flags,
@@ -111,7 +111,7 @@ public static partial class Geospatial
     /// <param name="members">The members to locate.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<string?>> HashAsync(this RespGeospatial geo, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<string?>> HashAsync(this RedisGeospatial geo, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => geo.Context.SendAsync(
             $"{RedisCommand.GEOHASH}{key}{members}",
             flags,
@@ -124,7 +124,7 @@ public static partial class Geospatial
     /// <param name="member">The member to locate.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<GeoPosition?> PositionAsync(this RespGeospatial geo, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<GeoPosition?> PositionAsync(this RedisGeospatial geo, RedisKey key, RedisValue member, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => geo.Context.SendAsync(
             $"{RedisCommand.GEOPOS}{key}{member}",
             flags,
@@ -137,7 +137,7 @@ public static partial class Geospatial
     /// <param name="members">The members to locate.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<GeoPosition?>> PositionAsync(this RespGeospatial geo, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<GeoPosition?>> PositionAsync(this RedisGeospatial geo, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => geo.Context.SendAsync(
             $"{RedisCommand.GEOPOS}{key}{members}",
             flags,
@@ -157,7 +157,7 @@ public static partial class Geospatial
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<ReadOnlyLease<GeoRadiusResult>> SearchAsync(
-        this RespGeospatial geo,
+        this RedisGeospatial geo,
         RedisKey key,
         GeoCenter center,
         GeoSearchShape shape,
@@ -185,7 +185,7 @@ public static partial class Geospatial
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     public static ValueTask<long> SearchAndStoreAsync(
-        this RespGeospatial geo,
+        this RedisGeospatial geo,
         RedisKey destination,
         RedisKey sourceKey,
         GeoCenter center,
@@ -202,7 +202,7 @@ public static partial class Geospatial
     }
 
     /// <summary>
-    /// <see cref="Geospatial.HashAsync(RespGeospatial, RedisKey, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/> for the
+    /// <see cref="Geospatial.HashAsync(RedisGeospatial, RedisKey, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/> for the
     /// old <see cref="IDatabase"/> shape, which promises an array the caller owns.
     /// </summary>
     /// <param name="geo">The geospatial command group.</param>
@@ -210,7 +210,7 @@ public static partial class Geospatial
     /// <param name="members">The members to locate.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<string?[]> HashArray(this RespGeospatial geo, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<string?[]> HashArray(this RedisGeospatial geo, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => geo.Context.SendAsync(
             $"{RedisCommand.GEOHASH}{key}{members}",
             flags,
@@ -218,7 +218,7 @@ public static partial class Geospatial
             cancellationToken: cancellationToken);
 
     /// <summary>
-    /// <see cref="Geospatial.PositionAsync(RespGeospatial, RedisKey, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/> for
+    /// <see cref="Geospatial.PositionAsync(RedisGeospatial, RedisKey, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)"/> for
     /// the old <see cref="IDatabase"/> shape, which promises an array the caller owns.
     /// </summary>
     /// <param name="geo">The geospatial command group.</param>
@@ -226,7 +226,7 @@ public static partial class Geospatial
     /// <param name="members">The members to locate.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<GeoPosition?[]> PositionArray(this RespGeospatial geo, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<GeoPosition?[]> PositionArray(this RedisGeospatial geo, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => geo.Context.SendAsync(
             $"{RedisCommand.GEOPOS}{key}{members}",
             flags,
@@ -249,7 +249,7 @@ public static partial class Geospatial
     /// <param name="options">Which extra fields to ask for.</param>
     /// <param name="flags">Command flags.</param>
     internal static ValueTask<GeoRadiusResult[]> SearchArray(
-        this RespGeospatial geo,
+        this RedisGeospatial geo,
         RedisKey key,
         RedisValue member,
         double longitude,
@@ -292,7 +292,7 @@ public static partial class Geospatial
     /// </para>
     /// </remarks>
     internal static ValueTask<GeoRadiusResult[]> RadiusArray(
-        this RespGeospatial geo,
+        this RedisGeospatial geo,
         RedisKey key,
         RedisValue member,
         double longitude,
@@ -377,7 +377,7 @@ public static partial class Geospatial
 
     /// <summary>The one renderer for GEOSEARCH and GEOSEARCHSTORE.</summary>
     private static ValueTask<TResult> SearchCore<TResult>(
-        RespGeospatial geo,
+        RedisGeospatial geo,
         in RedisKey destination,
         in RedisKey sourceKey,
         in RedisValue member,

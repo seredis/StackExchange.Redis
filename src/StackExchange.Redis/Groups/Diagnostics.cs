@@ -28,14 +28,14 @@ public static partial class Diagnostics
 /// this server doing" should not have to know which of the three it lives under.
 /// </para>
 /// </remarks>
-public readonly struct RespDiagnostics
+public readonly struct RedisDiagnostics
 {
     /// <summary>Group the diagnostic commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespDiagnostics(RespContext context) => Context = context;
+    public RedisDiagnostics(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
-    /// <remarks><inheritdoc cref="RespHyperLogLog.Context" path="/remarks"/></remarks>
+    /// <remarks><inheritdoc cref="RedisHyperLogLog.Context" path="/remarks"/></remarks>
     internal readonly RespContext Context;
 }
 
@@ -44,6 +44,6 @@ public static partial class RespServerExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespServerTarget
     {
         /// <summary>The commands that ask this server about itself.</summary>
-        public RespDiagnostics Diagnostics => new(target.Context.Raw);
+        public RedisDiagnostics Diagnostics => new(target.Context.Raw);
     }
 }

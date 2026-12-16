@@ -43,11 +43,11 @@ public static partial class HyperLogLog
 /// routing decision rather than a spelling one - the same bytes go out either way - which makes it the
 /// first user of <see cref="IRespServerFeatures"/> that changes the flags instead of the command.
 /// </remarks>
-public readonly struct RespHyperLogLog
+public readonly struct RedisHyperLogLog
 {
     /// <summary>Group the HyperLogLog commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespHyperLogLog(RespContext context) => Context = context;
+    public RedisHyperLogLog(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -64,6 +64,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The HyperLogLog commands.</summary>
-        public RespHyperLogLog HyperLogLog => new(target.Context.Raw);
+        public RedisHyperLogLog HyperLogLog => new(target.Context.Raw);
     }
 }

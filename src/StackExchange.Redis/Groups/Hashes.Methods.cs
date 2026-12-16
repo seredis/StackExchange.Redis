@@ -28,7 +28,7 @@ public static partial class Hashes
     /// <param name="field">The field to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> GetAsync(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> GetAsync(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<RedisValue>(
             $"{RedisCommand.HGET}{key}{field}", flags, cancellationToken: cancellationToken);
 
@@ -42,7 +42,7 @@ public static partial class Hashes
     /// No fields means no command, as elsewhere: an arity-zero <c>HMGET</c> is a server error, and the
     /// values of no fields is an empty array without asking anyone.
     /// </remarks>
-    public static ValueTask<ReadOnlyLease<RespValue>> GetAsync(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> GetAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => fields.IsEmpty
             ? new ValueTask<ReadOnlyLease<RespValue>>(ReadOnlyLease<RespValue>.Empty)
             : hashes.Context.SendAsync<ReadOnlyLease<RespValue>>(
@@ -60,7 +60,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisValue[]> GetArray(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> GetArray(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => fields.IsEmpty
             ? new ValueTask<RedisValue[]>(Array.Empty<RedisValue>())
             : hashes.Context.SendAsync<RedisValue[]>(
@@ -73,18 +73,18 @@ public static partial class Hashes
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>The lease must be disposed.</remarks>
-    public static ValueTask<ReadOnlyLease<byte>?> GetLeaseAsync(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<byte>?> GetLeaseAsync(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<ReadOnlyLease<byte>?>(
             $"{RedisCommand.HGET}{key}{field}", flags, cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="Hashes.GetLeaseAsync(RespHashes, RedisKey, RedisValue, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Hashes.GetLeaseAsync(RedisHashes, RedisKey, RedisValue, CommandFlags, CancellationToken)"/>
     /// <param name="hashes">The hash command group.</param>
     /// <param name="key">The key to read.</param>
     /// <param name="field">The field to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <remarks>The writable-lease sibling; see <see cref="Strings.GetWritableLease(RespStrings, RedisKey, CommandFlags, CancellationToken)"/>.</remarks>
-    internal static ValueTask<Lease<byte>?> GetWritableLease(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    /// <remarks>The writable-lease sibling; see <see cref="Strings.GetWritableLease(RedisStrings, RedisKey, CommandFlags, CancellationToken)"/>.</remarks>
+    internal static ValueTask<Lease<byte>?> GetWritableLease(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<Lease<byte>?>(
             $"{RedisCommand.HGET}{key}{field}", flags, cancellationToken: cancellationToken);
 
@@ -93,7 +93,7 @@ public static partial class Hashes
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<HashEntry>> GetAllAsync(this RespHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<HashEntry>> GetAllAsync(this RedisHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<ReadOnlyLease<HashEntry>>(
             $"{RedisCommand.HGETALL}{key}", flags, cancellationToken: cancellationToken);
 
@@ -109,7 +109,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<HashEntry[]> GetAllArray(this RespHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<HashEntry[]> GetAllArray(this RedisHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<HashEntry[]>(
             $"{RedisCommand.HGETALL}{key}", flags, cancellationToken: cancellationToken);
 
@@ -118,7 +118,7 @@ public static partial class Hashes
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<RespValue>> KeysAsync(this RespHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> KeysAsync(this RedisHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<ReadOnlyLease<RespValue>>(
             $"{RedisCommand.HKEYS}{key}", flags, cancellationToken: cancellationToken);
 
@@ -134,7 +134,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisValue[]> KeysArray(this RespHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> KeysArray(this RedisHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<RedisValue[]>(
             $"{RedisCommand.HKEYS}{key}", flags, cancellationToken: cancellationToken);
 
@@ -143,7 +143,7 @@ public static partial class Hashes
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<RespValue>> ValuesAsync(this RespHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> ValuesAsync(this RedisHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<ReadOnlyLease<RespValue>>(
             $"{RedisCommand.HVALS}{key}", flags, cancellationToken: cancellationToken);
 
@@ -159,7 +159,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisValue[]> ValuesArray(this RespHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> ValuesArray(this RedisHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<RedisValue[]>(
             $"{RedisCommand.HVALS}{key}", flags, cancellationToken: cancellationToken);
 
@@ -168,7 +168,7 @@ public static partial class Hashes
     /// <param name="key">The key to measure.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> LengthAsync(this RespHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> LengthAsync(this RedisHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<long>(
             $"{RedisCommand.HLEN}{key}", flags, cancellationToken: cancellationToken);
 
@@ -178,7 +178,7 @@ public static partial class Hashes
     /// <param name="field">The field to measure.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> StringLengthAsync(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> StringLengthAsync(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<long>(
             $"{RedisCommand.HSTRLEN}{key}{field}", flags, cancellationToken: cancellationToken);
 
@@ -188,7 +188,7 @@ public static partial class Hashes
     /// <param name="field">The field to look for.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> ExistsAsync(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> ExistsAsync(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<bool>(
             $"{RedisCommand.HEXISTS}{key}{field}", flags, cancellationToken: cancellationToken);
 
@@ -197,7 +197,7 @@ public static partial class Hashes
     /// <param name="key">The key to read.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> RandomFieldAsync(this RespHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> RandomFieldAsync(this RedisHashes hashes, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<RedisValue>(
             $"{RedisCommand.HRANDFIELD}{key}", flags.NeverCached(), cancellationToken: cancellationToken);
 
@@ -207,7 +207,7 @@ public static partial class Hashes
     /// <param name="count">How many to take; a negative count allows repeats.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<RespValue>> RandomFieldsAsync(this RespHashes hashes, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> RandomFieldsAsync(this RedisHashes hashes, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<ReadOnlyLease<RespValue>>(
             $"{RedisCommand.HRANDFIELD}{key}{count}", flags.NeverCached(), cancellationToken: cancellationToken);
 
@@ -223,7 +223,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisValue[]> RandomFieldsArray(this RespHashes hashes, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> RandomFieldsArray(this RedisHashes hashes, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<RedisValue[]>(
             $"{RedisCommand.HRANDFIELD}{key}{count}", flags.NeverCached(), cancellationToken: cancellationToken);
 
@@ -233,7 +233,7 @@ public static partial class Hashes
     /// <param name="count">How many to take; a negative count allows repeats.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<HashEntry>> RandomFieldsWithValuesAsync(this RespHashes hashes, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<HashEntry>> RandomFieldsWithValuesAsync(this RedisHashes hashes, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = RandomFieldsWithValuesCommand(hashes.Context, key, count);
         return hashes.Context.SendAsync<ReadOnlyLease<HashEntry>>(ref cmd, flags.NeverCached(), cancellationToken: cancellationToken);
@@ -251,7 +251,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<HashEntry[]> RandomFieldsWithValuesArray(this RespHashes hashes, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<HashEntry[]> RandomFieldsWithValuesArray(this RedisHashes hashes, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = RandomFieldsWithValuesCommand(hashes.Context, key, count);
         return hashes.Context.SendAsync<HashEntry[]>(ref cmd, flags.NeverCached(), cancellationToken: cancellationToken);
@@ -273,7 +273,7 @@ public static partial class Hashes
     /// <c>SET ... NX</c> exists and replies the same way <c>SET</c> does, so <c>SETNX</c> was a pure
     /// spelling relic. <c>HSET</c> has no NX operand at all - the nearest thing is
     /// <c>HSETEX ... FNX</c>, whose boolean answers a different question (see
-    /// <see cref="Hashes.SetWithExpiryAsync(RespHashes, RedisKey, RedisValue, RedisValue, Expiration, When, CommandFlags, CancellationToken)"/>).
+    /// <see cref="Hashes.SetWithExpiryAsync(RedisHashes, RedisKey, RedisValue, RedisValue, Expiration, When, CommandFlags, CancellationToken)"/>).
     /// So the two commands stay two commands.
     /// </para>
     /// <para>
@@ -282,7 +282,7 @@ public static partial class Hashes
     /// </para>
     /// </remarks>
     public static ValueTask<bool> SetAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         RedisValue field,
         RedisValue value,
@@ -313,7 +313,7 @@ public static partial class Hashes
     /// is nothing to return - but the reply is still read, because a server error is the only thing
     /// such a call can report.
     /// </remarks>
-    public static ValueTask SetAsync(this RespHashes hashes, RedisKey key, ReadOnlySpan<HashEntry> entries, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask SetAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<HashEntry> entries, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => entries.IsEmpty
             ? default
             : hashes.Context.SendAsync(
@@ -325,7 +325,7 @@ public static partial class Hashes
     /// <param name="field">The field to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<bool> DeleteAsync(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<bool> DeleteAsync(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<bool>(
             $"{RedisCommand.HDEL}{key}{field}", flags, cancellationToken: cancellationToken);
 
@@ -335,7 +335,7 @@ public static partial class Hashes
     /// <param name="fields">The fields to remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> DeleteAsync(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> DeleteAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => fields.IsEmpty
             ? new ValueTask<long>(0L)
             : hashes.Context.SendAsync<long>(
@@ -350,21 +350,21 @@ public static partial class Hashes
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
     /// There is no Decrement, for the reason there is none on
-    /// <see cref="Strings.IncrementAsync(RespStrings, RedisKey, long, CommandFlags, CancellationToken)"/>: the server has no
+    /// <see cref="Strings.IncrementAsync(RedisStrings, RedisKey, long, CommandFlags, CancellationToken)"/>: the server has no
     /// HDECRBY, and the old surface's HashDecrement is already a negation.
     /// </remarks>
-    public static ValueTask<long> IncrementAsync(this RespHashes hashes, RedisKey key, RedisValue field, long value = 1, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> IncrementAsync(this RedisHashes hashes, RedisKey key, RedisValue field, long value = 1, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<long>(
             $"{RedisCommand.HINCRBY}{key}{field}{value}", flags, cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="Hashes.IncrementAsync(RespHashes, RedisKey, RedisValue, long, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Hashes.IncrementAsync(RedisHashes, RedisKey, RedisValue, long, CommandFlags, CancellationToken)"/>
     /// <param name="hashes">The hash command group.</param>
     /// <param name="key">The key to write.</param>
     /// <param name="field">The field to increment.</param>
     /// <param name="value">The amount to add.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<double> IncrementAsync(this RespHashes hashes, RedisKey key, RedisValue field, double value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<double> IncrementAsync(this RedisHashes hashes, RedisKey key, RedisValue field, double value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => hashes.Context.SendAsync<double>(
             $"{RedisCommand.HINCRBYFLOAT}{key}{field}{value}", flags, cancellationToken: cancellationToken);
 
@@ -393,7 +393,7 @@ public static partial class Hashes
     /// </para>
     /// </remarks>
     public static ValueTask<ReadOnlyLease<ExpireResult>> ExpireAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         ReadOnlySpan<RedisValue> fields,
         Expiration expiry,
@@ -420,7 +420,7 @@ public static partial class Hashes
     /// </para>
     /// </remarks>
     internal static ValueTask<ExpireResult[]> ExpireArray(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         ReadOnlySpan<RedisValue> fields,
         Expiration expiry,
@@ -440,7 +440,7 @@ public static partial class Hashes
     /// <param name="fields">The fields to persist.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<PersistResult>> PersistAsync(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<PersistResult>> PersistAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<ReadOnlyLease<PersistResult>>(ReadOnlyLease<PersistResult>.Empty);
 
@@ -460,7 +460,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<PersistResult[]> PersistArray(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<PersistResult[]> PersistArray(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<PersistResult[]>(Array.Empty<PersistResult>());
 
@@ -478,7 +478,7 @@ public static partial class Hashes
     /// Always the millisecond command, as on the old surface: a caller who wanted seconds can divide,
     /// and a caller who needed milliseconds could not recover them.
     /// </remarks>
-    public static ValueTask<ReadOnlyLease<long>> GetTimeToLiveAsync(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<long>> GetTimeToLiveAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<ReadOnlyLease<long>>(ReadOnlyLease<long>.Empty);
 
@@ -498,7 +498,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<long[]> GetTimeToLiveArray(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<long[]> GetTimeToLiveArray(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<long[]>(Array.Empty<long>());
 
@@ -527,7 +527,7 @@ public static partial class Hashes
     /// next to <c>DUMP</c>.
     /// </para>
     /// </remarks>
-    public static ValueTask<ReadOnlyLease<long>> GetExpireDateTimeAsync(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<long>> GetExpireDateTimeAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<ReadOnlyLease<long>>(ReadOnlyLease<long>.Empty);
 
@@ -547,7 +547,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<long[]> GetExpireDateTimeArray(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<long[]> GetExpireDateTimeArray(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<long[]>(Array.Empty<long>());
 
@@ -563,7 +563,7 @@ public static partial class Hashes
     /// <param name="field">The field to read and remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> GetDeleteAsync(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> GetDeleteAsync(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = FieldCommand(hashes.Context, RedisCommand.HGETDEL, key, field);
         return hashes.Context.SendAsync(ref cmd, flags, RespHandlers.SingletonValue, cancellationToken: cancellationToken);
@@ -575,7 +575,7 @@ public static partial class Hashes
     /// <param name="fields">The fields to read and remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<RespValue>> GetDeleteAsync(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> GetDeleteAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<ReadOnlyLease<RespValue>>(ReadOnlyLease<RespValue>.Empty);
 
@@ -595,7 +595,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisValue[]> GetDeleteArray(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> GetDeleteArray(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<RedisValue[]>(Array.Empty<RedisValue>());
 
@@ -610,20 +610,20 @@ public static partial class Hashes
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>The lease must be disposed.</remarks>
-    public static ValueTask<ReadOnlyLease<byte>?> GetLeaseDeleteAsync(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<byte>?> GetLeaseDeleteAsync(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = FieldCommand(hashes.Context, RedisCommand.HGETDEL, key, field);
         return hashes.Context.SendAsync(ref cmd, flags, RespHandlers.SingletonReadOnlyLease, cancellationToken: cancellationToken);
     }
 
-    /// <inheritdoc cref="Hashes.GetLeaseDeleteAsync(RespHashes, RedisKey, RedisValue, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Hashes.GetLeaseDeleteAsync(RedisHashes, RedisKey, RedisValue, CommandFlags, CancellationToken)"/>
     /// <param name="hashes">The hash command group.</param>
     /// <param name="key">The key to write.</param>
     /// <param name="field">The field to read and remove.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <remarks>The writable-lease sibling; see <see cref="Strings.GetWritableLease(RespStrings, RedisKey, CommandFlags, CancellationToken)"/>.</remarks>
-    internal static ValueTask<Lease<byte>?> GetWritableLeaseDelete(this RespHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    /// <remarks>The writable-lease sibling; see <see cref="Strings.GetWritableLease(RedisStrings, RedisKey, CommandFlags, CancellationToken)"/>.</remarks>
+    internal static ValueTask<Lease<byte>?> GetWritableLeaseDelete(this RedisHashes hashes, RedisKey key, RedisValue field, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = FieldCommand(hashes.Context, RedisCommand.HGETDEL, key, field);
         return hashes.Context.SendAsync(ref cmd, flags, RespHandlers.SingletonLease, cancellationToken: cancellationToken);
@@ -639,8 +639,8 @@ public static partial class Hashes
     /// </param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <remarks><inheritdoc cref="Strings.GetSetExpiryAsync(RespStrings, RedisKey, Expiration, CommandFlags, CancellationToken)" path="/remarks/para[2]"/></remarks>
-    public static ValueTask<RedisValue> GetSetExpiryAsync(this RespHashes hashes, RedisKey key, RedisValue field, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    /// <remarks><inheritdoc cref="Strings.GetSetExpiryAsync(RedisStrings, RedisKey, Expiration, CommandFlags, CancellationToken)" path="/remarks/para[2]"/></remarks>
+    public static ValueTask<RedisValue> GetSetExpiryAsync(this RedisHashes hashes, RedisKey key, RedisValue field, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = GetSetExpiryCommand(hashes.Context, key, expiry, field);
         return hashes.Context.SendAsync(ref cmd, WithGetExCategory(expiry, flags), RespHandlers.SingletonValue, cancellationToken: cancellationToken);
@@ -653,7 +653,7 @@ public static partial class Hashes
     /// <param name="expiry">The expiration to apply.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ReadOnlyLease<RespValue>> GetSetExpiryAsync(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> GetSetExpiryAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<ReadOnlyLease<RespValue>>(ReadOnlyLease<RespValue>.Empty);
 
@@ -673,7 +673,7 @@ public static partial class Hashes
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
     /// </remarks>
-    internal static ValueTask<RedisValue[]> GetSetExpiryArray(this RespHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> GetSetExpiryArray(this RedisHashes hashes, RedisKey key, ReadOnlySpan<RedisValue> fields, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (fields.IsEmpty) return new ValueTask<RedisValue[]>(Array.Empty<RedisValue>());
 
@@ -689,21 +689,21 @@ public static partial class Hashes
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>The lease must be disposed.</remarks>
-    public static ValueTask<ReadOnlyLease<byte>?> GetLeaseSetExpiryAsync(this RespHashes hashes, RedisKey key, RedisValue field, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<byte>?> GetLeaseSetExpiryAsync(this RedisHashes hashes, RedisKey key, RedisValue field, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = GetSetExpiryCommand(hashes.Context, key, expiry, field);
         return hashes.Context.SendAsync(ref cmd, WithGetExCategory(expiry, flags), RespHandlers.SingletonReadOnlyLease, cancellationToken: cancellationToken);
     }
 
-    /// <inheritdoc cref="Hashes.GetLeaseSetExpiryAsync(RespHashes, RedisKey, RedisValue, Expiration, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Hashes.GetLeaseSetExpiryAsync(RedisHashes, RedisKey, RedisValue, Expiration, CommandFlags, CancellationToken)"/>
     /// <param name="hashes">The hash command group.</param>
     /// <param name="key">The key to read.</param>
     /// <param name="field">The field to read.</param>
     /// <param name="expiry">The expiration to apply.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <remarks>The writable-lease sibling; see <see cref="Strings.GetWritableLease(RespStrings, RedisKey, CommandFlags, CancellationToken)"/>.</remarks>
-    internal static ValueTask<Lease<byte>?> GetWritableLeaseSetExpiry(this RespHashes hashes, RedisKey key, RedisValue field, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    /// <remarks>The writable-lease sibling; see <see cref="Strings.GetWritableLease(RedisStrings, RedisKey, CommandFlags, CancellationToken)"/>.</remarks>
+    internal static ValueTask<Lease<byte>?> GetWritableLeaseSetExpiry(this RedisHashes hashes, RedisKey key, RedisValue field, Expiration expiry = default, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = GetSetExpiryCommand(hashes.Context, key, expiry, field);
         return hashes.Context.SendAsync(ref cmd, WithGetExCategory(expiry, flags), RespHandlers.SingletonLease, cancellationToken: cancellationToken);
@@ -720,7 +720,7 @@ public static partial class Hashes
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
     /// <para>
-    /// <b>Deliberately not folded into <see cref="Hashes.SetAsync(RespHashes, RedisKey, RedisValue, RedisValue, When, CommandFlags, CancellationToken)"/></b>,
+    /// <b>Deliberately not folded into <see cref="Hashes.SetAsync(RedisHashes, RedisKey, RedisValue, RedisValue, When, CommandFlags, CancellationToken)"/></b>,
     /// even though it can express everything HSET can. The two booleans answer different questions:
     /// <c>HSET</c> replies with how many fields were <i>new</i>, while <c>HSETEX</c> replies with
     /// whether the write <i>happened</i>. Routing HSET through here would turn "this field was new"
@@ -734,7 +734,7 @@ public static partial class Hashes
     /// </para>
     /// </remarks>
     public static ValueTask<bool> SetWithExpiryAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         RedisValue field,
         RedisValue value,
@@ -758,9 +758,9 @@ public static partial class Hashes
     /// <param name="when">Whether the fields must already exist, or must not.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    /// <remarks><inheritdoc cref="Hashes.SetWithExpiryAsync(RespHashes, RedisKey, RedisValue, RedisValue, Expiration, When, CommandFlags, CancellationToken)" path="/remarks"/></remarks>
+    /// <remarks><inheritdoc cref="Hashes.SetWithExpiryAsync(RedisHashes, RedisKey, RedisValue, RedisValue, Expiration, When, CommandFlags, CancellationToken)" path="/remarks"/></remarks>
     public static ValueTask<bool> SetWithExpiryAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         ReadOnlySpan<HashEntry> entries,
         Expiration expiry = default,
@@ -905,7 +905,7 @@ public static partial class Hashes
     /// </para>
     /// </remarks>
     public static ValueTask<RespScanPage<HashEntry>> ScanPageAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         long cursor = 0,
         RedisValue pattern = default,
@@ -933,7 +933,7 @@ public static partial class Hashes
     /// </param>
     /// <remarks><inheritdoc cref="Sets.ScanAsync" path="/remarks"/></remarks>
     public static IAsyncEnumerable<HashEntry> ScanAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         RedisValue pattern = default,
         int? pageSize = null,
@@ -953,7 +953,7 @@ public static partial class Hashes
     /// done. The public member above returns the async face, because the context surface is async.
     /// </remarks>
     internal static RespScanEnumerable<HashEntry> ScanCore(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         RedisValue pattern = default,
         int? pageSize = null,
@@ -967,7 +967,7 @@ public static partial class Hashes
             (position, token) =>
             {
                 token.ThrowIfCancellationRequested();
-                return new RespHashes(context).ScanPageAsync(key, position, pattern, pageSize, flags, RespScan.ForSend(context, token));
+                return new RedisHashes(context).ScanPageAsync(key, position, pattern, pageSize, flags, RespScan.ForSend(context, token));
             },
             position =>
             {
@@ -998,7 +998,7 @@ public static partial class Hashes
     /// </para>
     /// </remarks>
     public static ValueTask<RespScanPage<RedisValue>> ScanNoValuesPageAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         long cursor = 0,
         RedisValue pattern = default,
@@ -1026,7 +1026,7 @@ public static partial class Hashes
     /// </param>
     /// <remarks><inheritdoc cref="Sets.ScanAsync" path="/remarks"/></remarks>
     public static IAsyncEnumerable<RedisValue> ScanNoValuesAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         RedisValue pattern = default,
         int? pageSize = null,
@@ -1046,7 +1046,7 @@ public static partial class Hashes
     /// done. The public member above returns the async face, because the context surface is async.
     /// </remarks>
     internal static RespScanEnumerable<RedisValue> ScanNoValuesCore(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         RedisValue pattern = default,
         int? pageSize = null,
@@ -1060,7 +1060,7 @@ public static partial class Hashes
             (position, token) =>
             {
                 token.ThrowIfCancellationRequested();
-                return new RespHashes(context).ScanNoValuesPageAsync(key, position, pattern, pageSize, flags);
+                return new RedisHashes(context).ScanNoValuesPageAsync(key, position, pattern, pageSize, flags);
             },
             position =>
             {
@@ -1107,7 +1107,7 @@ public static partial class Hashes
     /// </para>
     /// </remarks>
     public static ValueTask ImportAsync(
-        this RespHashes hashes,
+        this RedisHashes hashes,
         RedisKey key,
         HashImport fieldSet,
         scoped ReadOnlySpan<RedisValue> values,

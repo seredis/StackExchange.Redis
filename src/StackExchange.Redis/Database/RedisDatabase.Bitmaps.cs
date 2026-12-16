@@ -9,7 +9,7 @@ namespace StackExchange.Redis
     /// <remarks>
     /// <para>
     /// The old surface calls these <c>StringBitXxx</c> and the new one groups them under
-    /// <see cref="RespBitmaps"/>; this file is where the two names meet, and is the reason regrouping them
+    /// <see cref="RedisBitmaps"/>; this file is where the two names meet, and is the reason regrouping them
     /// costs existing callers nothing.
     /// </para>
     /// <para>

@@ -22,7 +22,7 @@ namespace StackExchange.Redis;
 /// </remarks>
 // RS0026 warns about overloads that carry optional parameters, because adding one later can make an
 // existing call ambiguous. That hazard cannot arise here, and saying so once beats a pragma per command:
-// every member of this class is an extension method on RespStreams, so two members sharing a name are
+// every member of this class is an extension method on RedisStreams, so two members sharing a name are
 // always candidates for the same call - and within the group they differ in a parameter that has NO
 // default (a span versus a single id, a trim mode that changes what the reply is). Splitting the surface
 // per group is what makes that checkable: the claim is now about a dozen methods with one receiver,
@@ -40,11 +40,11 @@ public static partial class Streams
 /// off that says which family they belong to. It is a <c>readonly struct</c> so that reaching for a group
 /// costs nothing beyond copying the context.
 /// </remarks>
-public readonly struct RespStreams
+public readonly struct RedisStreams
 {
     /// <summary>Group the stream commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespStreams(RespContext context) => Context = context;
+    public RedisStreams(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -70,6 +70,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The stream commands.</summary>
-        public RespStreams Streams => new(target.Context.Raw);
+        public RedisStreams Streams => new(target.Context.Raw);
     }
 }

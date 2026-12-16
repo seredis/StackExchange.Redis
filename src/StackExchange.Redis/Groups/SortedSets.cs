@@ -49,11 +49,11 @@ public static partial class SortedSets
 /// <c>ZSCAN</c> stays with the other cursors.
 /// </para>
 /// </remarks>
-public readonly struct RespSortedSets
+public readonly struct RedisSortedSets
 {
     /// <summary>Group the sorted-set commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespSortedSets(RespContext context) => Context = context;
+    public RedisSortedSets(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -70,6 +70,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The sorted-set commands.</summary>
-        public RespSortedSets SortedSets => new(target.Context.Raw);
+        public RedisSortedSets SortedSets => new(target.Context.Raw);
     }
 }

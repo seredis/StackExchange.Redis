@@ -28,7 +28,7 @@ public class RespTargetSplitTests
         Assert.True(typeof(IRespKeyspaceTarget).IsAssignableFrom(typeof(IDatabase)));
 
         // and therefore this compiles - the line that matters, checked by the compiler and not by xunit
-        static RespStrings Compiles(IDatabase db) => db.Strings;
+        static RedisStrings Compiles(IDatabase db) => db.Strings;
         Assert.NotNull((object?)nameof(Compiles));
     }
 

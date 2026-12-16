@@ -60,11 +60,11 @@ public static partial class Scripts
 /// correct rather than a thing the correctness rests on.
 /// </para>
 /// </remarks>
-public readonly struct RespScripts
+public readonly struct RedisScripts
 {
     /// <summary>Group the scripting commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespScripts(RespContext context) => Context = context;
+    public RedisScripts(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -81,7 +81,7 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The scripting commands.</summary>
-        public RespScripts Scripts => new(target.Context.Raw);
+        public RedisScripts Scripts => new(target.Context.Raw);
     }
 }
 
@@ -96,6 +96,6 @@ public static partial class RespServerExtensions
         /// A script cache belongs to one node, so the commands that manage it - <c>SCRIPT FLUSH</c> and
         /// its neighbours - are asked of a server rather than of a database.
         /// </remarks>
-        public RespScripts Scripts => new(target.Context.Raw);
+        public RedisScripts Scripts => new(target.Context.Raw);
     }
 }

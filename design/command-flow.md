@@ -70,7 +70,7 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
 
 ## A worked trace: `await db.StringGetAsync(key)`
 
-1. **Surface.** `Strings.Methods.GetAsync` - an extension method on the `RespStrings` group struct -
+1. **Surface.** `Strings.Methods.GetAsync` - an extension method on the `RedisStrings` group struct -
    calls `strings.Context.SendAsync<RedisValue>($"{RedisCommand.GET}{key}", flags, ...)`.
 
 2. **Render.** The interpolated string is a `RespRequestBuilder`: each hole writes itself into a pooled

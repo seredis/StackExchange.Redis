@@ -11,7 +11,7 @@ namespace StackExchange.Redis
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>A struct that wraps a context and adds semantics</b>, exactly as <see cref="RespStrings"/> and the
+    /// <b>A struct that wraps a context and adds semantics</b>, exactly as <see cref="RedisStrings"/> and the
     /// other groups do - the difference being that this one says <i>which kind</i> of context it is. A naked
     /// <see cref="RespContext"/> carries no such claim, which is why nothing extends one: it cannot say
     /// whether the groups hanging off it make sense. This can, and its server twin

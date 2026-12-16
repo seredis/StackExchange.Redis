@@ -48,7 +48,7 @@ public class DocsSurfaceTests(ITestOutputHelper log)
     private static Dictionary<string, Type> Groups { get; } = typeof(Strings).Assembly
         .GetTypes()
         .Where(t => t.IsPublic && t.IsAbstract && t.IsSealed && t.Namespace == "StackExchange.Redis")
-        .Where(t => typeof(Strings).Assembly.GetType("StackExchange.Redis.Resp" + t.Name) is not null)
+        .Where(t => typeof(Strings).Assembly.GetType("StackExchange.Redis.Redis" + t.Name) is not null)
         .ToDictionary(t => t.Name, t => t, StringComparer.Ordinal);
 
     public static IEnumerable<object[]> MarkdownFiles()

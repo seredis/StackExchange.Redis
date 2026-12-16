@@ -508,7 +508,7 @@ namespace StackExchange.Redis
             }
 
             var endpoint = server.EndPoint;
-            var context = new RespPubSub((RespContext)multiplexer.Connections.ServerContext(endpoint));
+            var context = new RedisPubSub((RespContext)multiplexer.Connections.ServerContext(endpoint));
             return Answer(context.SubscriberCountAsync(channel, flags), endpoint);
 
             static async Task<EndPoint?> Answer(ValueTask<long> pending, EndPoint endpoint)
@@ -585,7 +585,7 @@ namespace StackExchange.Redis
             // helper has already done its writing by the time the helper runs
             var started = Stopwatch.GetTimestamp();
             return Timed(
-                new RespPubSub(context).UnsubscribeAsync(RedisChannel.Literal(multiplexer.UniqueId), flags), started);
+                new RedisPubSub(context).UnsubscribeAsync(RedisChannel.Literal(multiplexer.UniqueId), flags), started);
 
             static async Task<TimeSpan> Measured(ValueTask<TimeSpan> pending) => await pending.ConfigureAwait(false);
 

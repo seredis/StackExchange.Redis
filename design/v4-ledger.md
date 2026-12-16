@@ -199,6 +199,12 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-16: the command-group types are `Redis*`.** `RespArrays` ... `RespVectorSets` are now
+  `RedisArrays` ... `RedisVectorSets`: they are the Redis command surface. `Resp` stays on the protocol and
+  infrastructure types (batch, transaction, contexts, executor, `Protocol`), and on the borrowed counterparts of
+  owned `Redis*` types (`RespKey`, `RespResult`, `RespValue`, `RespNameValueEntry`, the stream replies). The
+  accessors (`db.Hashes`) and the static method classes (`Hashes`) were already unprefixed, so callers only see
+  the change where they name the type. Historical design notes keep the old names.
 - **2026-12-15: a flush racing a fill could leave an entry no invalidation reaches.** Found running the
   `seredis/demos` caching app against v4: after `FLUSHDB`, one trial in 20 served a cached nil for the full
   60s `TimeToLive` despite a later `SET` from another connection. `RespKeyTable.GetOrAdd` looks the key up

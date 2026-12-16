@@ -438,7 +438,7 @@ namespace StackExchange.Redis
             if (cursor != 0) throw ExceptionFactory.NoCursor(RedisCommand.KEYS);
 
             // KEYS is the no-SCAN fallback: every key in one reply, served as a single page at cursor zero
-            var pending = new RespKeys(context).MatchingArray(pattern, flags).AsTask(asyncState, flags);
+            var pending = new RedisKeys(context).MatchingArray(pattern, flags).AsTask(asyncState, flags);
             return new RespScanEnumerable<RedisKey>(
                 async (_, token) =>
                 {
@@ -668,14 +668,14 @@ namespace StackExchange.Redis
         /// named, which is also what makes the <c>SELECT</c> happen where it should.
         /// </remarks>
         public RedisValue StringGet(int db, RedisKey key, CommandFlags flags = CommandFlags.None)
-            => Wait(new RespStrings(Context.Raw.WithDatabase(db)).GetAsync(key, flags));
+            => Wait(new RedisStrings(Context.Raw.WithDatabase(db)).GetAsync(key, flags));
 
         /// <inheritdoc cref="StringGet" />
         /// <param name="db">The database to read from.</param>
         /// <param name="key">The key to read.</param>
         /// <param name="flags">Command flags.</param>
         public Task<RedisValue> StringGetAsync(int db, RedisKey key, CommandFlags flags = CommandFlags.None)
-            => new RespStrings(Context.Raw.WithDatabase(db)).GetAsync(key, flags).AsTask(asyncState, flags);
+            => new RedisStrings(Context.Raw.WithDatabase(db)).GetAsync(key, flags).AsTask(asyncState, flags);
 
         public RedisChannel[] SubscriptionChannels(RedisChannel pattern = default, CommandFlags flags = CommandFlags.None)
             => Wait(Context.PubSub.ChannelsAsync(pattern, flags));
@@ -781,7 +781,7 @@ namespace StackExchange.Redis
             {
                 try
                 {
-                    await new RespKeys(raw.WithDatabase(0)).DeleteAsync(tieBreaker, Housekeeping).ConfigureAwait(false);
+                    await new RedisKeys(raw.WithDatabase(0)).DeleteAsync(tieBreaker, Housekeeping).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -797,7 +797,7 @@ namespace StackExchange.Redis
                 && multiplexer.CommandMap.IsAvailable(RedisCommand.PUBLISH))
             {
                 // with the prefix the channel is SUBSCRIBED with, which the server context deliberately does not carry
-                var broadcast = new RespPubSub(raw.AppendChannelPrefix(multiplexer.RawConfig.ChannelPrefix));
+                var broadcast = new RedisPubSub(raw.AppendChannelPrefix(multiplexer.RawConfig.ChannelPrefix));
                 await broadcast.PublishAsync(RedisChannel.Literal(channel), RedisLiterals.Wildcard, Housekeeping).ConfigureAwait(false);
             }
         }

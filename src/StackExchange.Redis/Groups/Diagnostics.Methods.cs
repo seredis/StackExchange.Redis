@@ -24,7 +24,7 @@ public static partial class Diagnostics
     /// server that was asked, so re-issuing it elsewhere would answer a different question rather than
     /// the same one again.
     /// </remarks>
-    public static ValueTask<string?> LatencyDoctorAsync(this RespDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<string?> LatencyDoctorAsync(this RedisDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync<string?>(
             $"{RedisCommand.LATENCY}{RespLiterals.Doctor}", flags.WithRetryCategory(RespServerRetry.NodeLocalRead), cancellationToken: cancellationToken);
 
@@ -40,7 +40,7 @@ public static partial class Diagnostics
     /// were reset.
     /// </remarks>
     public static ValueTask<long> LatencyResetAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         ReadOnlySpan<RedisValue> eventNames = default,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -56,13 +56,13 @@ public static partial class Diagnostics
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
-    /// <inheritdoc cref="LatencyResetAsync(RespDiagnostics, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)" path="/remarks"/>
+    /// <inheritdoc cref="LatencyResetAsync(RedisDiagnostics, ReadOnlySpan{RedisValue}, CommandFlags, CancellationToken)" path="/remarks"/>
     /// The names write through <see cref="EventNamesOperand"/> rather than being copied into a
     /// <see cref="RedisValue"/> array first; <paramref name="eventNames"/> has no default so that a
     /// bare <c>LatencyResetAsync()</c> still means the public span overload.
     /// </remarks>
     internal static ValueTask<long> LatencyResetAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         string[]? eventNames,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -92,7 +92,7 @@ public static partial class Diagnostics
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="LatencyDoctorAsync" path="/remarks"/></remarks>
     public static ValueTask<LatencyHistoryEntry[]> LatencyHistoryAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         RedisValue eventName,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -108,7 +108,7 @@ public static partial class Diagnostics
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="LatencyDoctorAsync" path="/remarks"/></remarks>
     public static ValueTask<LatencyLatestEntry[]> LatencyLatestAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync(
@@ -122,7 +122,7 @@ public static partial class Diagnostics
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="LatencyDoctorAsync" path="/remarks"/></remarks>
-    public static ValueTask<string?> MemoryDoctorAsync(this RespDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<string?> MemoryDoctorAsync(this RedisDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync<string?>(
             $"{RedisCommand.MEMORY}{RespLiterals.Doctor}", flags.WithRetryCategory(RespServerRetry.NodeLocalRead), cancellationToken: cancellationToken);
 
@@ -130,7 +130,7 @@ public static partial class Diagnostics
     /// <param name="diagnostics">The diagnostic command group.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<string?> MemoryAllocatorStatsAsync(this RespDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<string?> MemoryAllocatorStatsAsync(this RedisDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync<string?>(
             $"{RedisCommand.MEMORY}{RespLiterals.MallocStats}", flags.WithRetryCategory(RespServerRetry.NodeLocalRead), cancellationToken: cancellationToken);
 
@@ -138,7 +138,7 @@ public static partial class Diagnostics
     /// <param name="diagnostics">The diagnostic command group.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask MemoryPurgeAsync(this RespDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask MemoryPurgeAsync(this RedisDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync(
             $"{RedisCommand.MEMORY}{RespLiterals.Purge}", flags.WithRetryCategory(RespServerRetry.NodeLocalAdmin), cancellationToken: cancellationToken);
 
@@ -153,7 +153,7 @@ public static partial class Diagnostics
     /// caller indexes what it recognises.
     /// </remarks>
     public static ValueTask<RedisResult> MemoryStatsAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync(
@@ -172,7 +172,7 @@ public static partial class Diagnostics
     /// command that needs it. The fast path stays allocation-free: a synchronously-completed send is
     /// converted inline rather than awaited.
     /// </remarks>
-    public static ValueTask<DateTime> LastSaveAsync(this RespDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<DateTime> LastSaveAsync(this RedisDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var pending = diagnostics.Context.SendAsync<long>(
             $"{RedisCommand.LASTSAVE}", flags.WithRetryCategory(RespServerRetry.NodeLocalRead), cancellationToken: cancellationToken);
@@ -189,7 +189,7 @@ public static partial class Diagnostics
     /// <param name="diagnostics">The diagnostic command group.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> CommandCountAsync(this RespDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> CommandCountAsync(this RedisDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync<long>($"{RedisCommand.COMMAND}{RespLiterals.Count}", flags, cancellationToken: cancellationToken);
 
     /// <summary>SHUTDOWN: ask the server to stop, with or without saving first.</summary>
@@ -206,7 +206,7 @@ public static partial class Diagnostics
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a known mode.</exception>
     internal static ValueTask ShutdownAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         ShutdownMode mode = ShutdownMode.Default,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -240,7 +240,7 @@ public static partial class Diagnostics
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a known save type.</exception>
     internal static ValueTask SaveAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         SaveType type,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -282,7 +282,7 @@ public static partial class Diagnostics
     /// </para>
     /// </remarks>
     internal static ValueTask<Role?> RoleAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync(
@@ -305,7 +305,7 @@ public static partial class Diagnostics
     /// </para>
     /// </remarks>
     internal static ValueTask<ClientInfo[]> ClientListArray(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync(
@@ -335,7 +335,7 @@ public static partial class Diagnostics
     /// </para>
     /// </remarks>
     internal static ValueTask<long> ClientKillCount(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         ClientKillFilter.Operand filter,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -357,7 +357,7 @@ public static partial class Diagnostics
     /// A node-local read: the answer is that node's belief, so it is safe to replay against that node.
     /// </remarks>
     internal static ValueTask<string?> ClusterNodesRaw(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync(
@@ -375,7 +375,7 @@ public static partial class Diagnostics
     /// ways. Internal for the reason <see cref="ClusterNodesRaw"/> gives.
     /// </remarks>
     internal static ValueTask<ClusterSlotsResult?> ClusterSlots(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync(
@@ -396,7 +396,7 @@ public static partial class Diagnostics
     /// <c>ADDR</c>, which would change what a caller's existing code reaches.
     /// </remarks>
     internal static ValueTask ClientKillAddress(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         RedisValue address,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -416,7 +416,7 @@ public static partial class Diagnostics
     /// not model at all, which is a surface question worth deciding on its own rather than during a port.
     /// </remarks>
     internal static ValueTask<RedisKey[]> CommandGetKeysArray(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         ReadOnlySpan<RedisValue> command,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -442,7 +442,7 @@ public static partial class Diagnostics
     /// </remarks>
     /// <exception cref="ArgumentException">More than one filter was given.</exception>
     internal static ValueTask<string[]> CommandListArray(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         RedisValue? moduleName = null,
         RedisValue? category = null,
         RedisValue? pattern = null,
@@ -489,7 +489,7 @@ public static partial class Diagnostics
     /// <param name="message">What to send; the same thing comes back.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> EchoAsync(this RespDiagnostics diagnostics, RedisValue message, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> EchoAsync(this RedisDiagnostics diagnostics, RedisValue message, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync<RedisValue>($"{RedisCommand.ECHO}{message}", flags, cancellationToken: cancellationToken);
 
     /// <summary>TIME: the server's own clock.</summary>
@@ -501,14 +501,14 @@ public static partial class Diagnostics
     /// this one needs a reader rather than an arithmetic conversion. The microseconds are kept: asking a
     /// server for its clock and rounding the answer to the second defeats most of the reasons to ask.
     /// </remarks>
-    public static ValueTask<DateTime> TimeAsync(this RespDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<DateTime> TimeAsync(this RedisDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync($"{RedisCommand.TIME}", flags.WithRetryCategory(RespServerRetry.NodeLocalRead), ServerTimeHandler.Instance, cancellationToken);
 
     /// <summary>SLOWLOG RESET: discard the recorded slow commands.</summary>
     /// <param name="diagnostics">The diagnostic command group.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask ResetSlowLogAsync(this RespDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask ResetSlowLogAsync(this RedisDiagnostics diagnostics, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => diagnostics.Context.SendAsync($"{RedisCommand.SLOWLOG}{RespLiterals.Reset}", flags, cancellationToken: cancellationToken);
 
     /// <summary>SLOWLOG GET: the commands the server recorded as slow, newest first.</summary>
@@ -522,7 +522,7 @@ public static partial class Diagnostics
     /// where <c>SLOWLOG GET</c> asks for as many as the server volunteers.
     /// </remarks>
     public static ValueTask<CommandTrace[]> SlowLogAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         int count = 0,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -545,7 +545,7 @@ public static partial class Diagnostics
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="LatencyDoctorAsync" path="/remarks"/></remarks>
     public static ValueTask<string?> InfoRawAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         RedisValue section = default,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
@@ -567,7 +567,7 @@ public static partial class Diagnostics
     /// deployment's own description of itself. See <see cref="ParseInfo"/>.
     /// </remarks>
     public static ValueTask<IGrouping<string, KeyValuePair<string, string>>[]> InfoAsync(
-        this RespDiagnostics diagnostics,
+        this RedisDiagnostics diagnostics,
         RedisValue section = default,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)

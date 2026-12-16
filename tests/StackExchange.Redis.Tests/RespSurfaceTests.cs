@@ -59,11 +59,11 @@ public class RespSurfaceTests
     [Fact]
     public void AGroupStructCostsNothingOverTheContext()
     {
-        // RespStrings holds exactly one RespContext, so it is the same size - the wrapper IS the pun, and
+        // RedisStrings holds exactly one RespContext, so it is the same size - the wrapper IS the pun, and
         // this is what says so. If it ever diverges, someone has added a field to a grouping type.
         Assert.Equal(
             System.Runtime.CompilerServices.Unsafe.SizeOf<RespContext>(),
-            System.Runtime.CompilerServices.Unsafe.SizeOf<RespStrings>());
+            System.Runtime.CompilerServices.Unsafe.SizeOf<RedisStrings>());
 
         // A reference, so 8 bytes on 64-bit. RespContext was a readonly struct that shrank 64 -> 48 -> 40
         // over the spike (ChannelPrefix into the service slot, then the CancellationToken onto the call),

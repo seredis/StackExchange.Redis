@@ -26,7 +26,7 @@ public static partial class Lists
     /// <param name="index">The index to read; negative counts back from the end.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> GetByIndexAsync(this RespLists lists, RedisKey key, long index, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> GetByIndexAsync(this RedisLists lists, RedisKey key, long index, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync<RedisValue>(
             $"{RedisCommand.LINDEX}{key}{index}", flags, cancellationToken: cancellationToken);
 
@@ -35,7 +35,7 @@ public static partial class Lists
     /// <param name="key">The key to measure.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> LengthAsync(this RespLists lists, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> LengthAsync(this RedisLists lists, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync<long>(
             $"{RedisCommand.LLEN}{key}", flags, cancellationToken: cancellationToken);
 
@@ -47,7 +47,7 @@ public static partial class Lists
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>A pooled lease, not an array, and it must be disposed; see <c>Strings.Get</c>.</remarks>
-    public static ValueTask<ReadOnlyLease<RespValue>> RangeAsync(this RespLists lists, RedisKey key, long start = 0, long stop = -1, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> RangeAsync(this RedisLists lists, RedisKey key, long start = 0, long stop = -1, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync(
             $"{RedisCommand.LRANGE}{key}{start}{stop}",
             flags,
@@ -67,7 +67,7 @@ public static partial class Lists
     /// defaults are the same values, so this costs four arguments and keeps one shape.
     /// </remarks>
     public static ValueTask<long> PositionAsync(
-        this RespLists lists,
+        this RedisLists lists,
         RedisKey key,
         RedisValue element,
         long rank = 1,
@@ -94,7 +94,7 @@ public static partial class Lists
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>The lease must be disposed.</remarks>
     public static ValueTask<ReadOnlyLease<long>> PositionsAsync(
-        this RespLists lists,
+        this RedisLists lists,
         RedisKey key,
         RedisValue element,
         long count,
@@ -140,10 +140,10 @@ public static partial class Lists
     /// <c>LPUSHX</c> survives for the reason <c>HSETNX</c> did and <c>SETNX</c> did not: <c>LPUSH</c>
     /// has no conditional operand at all, so the two really are two commands.
     /// </remarks>
-    public static ValueTask<long> LeftPushAsync(this RespLists lists, RedisKey key, RedisValue value, When when = When.Always, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> LeftPushAsync(this RedisLists lists, RedisKey key, RedisValue value, When when = When.Always, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => Push(lists, key, value, when, left: true, flags, cancellationToken);
 
-    /// <inheritdoc cref="Lists.LeftPushAsync(RespLists, RedisKey, RedisValue, When, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Lists.LeftPushAsync(RedisLists, RedisKey, RedisValue, When, CommandFlags, CancellationToken)"/>
     /// <param name="lists">The list command group.</param>
     /// <param name="key">The key to write.</param>
     /// <param name="values">The values to push.</param>
@@ -156,27 +156,27 @@ public static partial class Lists
     /// returns - so an empty run sends <c>LLEN</c>. Kept because the reply is observable and callers
     /// building a batch from a filtered collection do hit it.
     /// </remarks>
-    public static ValueTask<long> LeftPushAsync(this RespLists lists, RedisKey key, ReadOnlySpan<RedisValue> values, When when = When.Always, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> LeftPushAsync(this RedisLists lists, RedisKey key, ReadOnlySpan<RedisValue> values, When when = When.Always, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => Push(lists, key, values, when, left: true, flags, cancellationToken);
 
-    /// <inheritdoc cref="Lists.LeftPushAsync(RespLists, RedisKey, RedisValue, When, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Lists.LeftPushAsync(RedisLists, RedisKey, RedisValue, When, CommandFlags, CancellationToken)"/>
     /// <param name="lists">The list command group.</param>
     /// <param name="key">The key to write.</param>
     /// <param name="value">The value to push.</param>
     /// <param name="when">Whether the list must already exist.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> RightPushAsync(this RespLists lists, RedisKey key, RedisValue value, When when = When.Always, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> RightPushAsync(this RedisLists lists, RedisKey key, RedisValue value, When when = When.Always, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => Push(lists, key, value, when, left: false, flags, cancellationToken);
 
-    /// <inheritdoc cref="Lists.LeftPushAsync(RespLists, RedisKey, ReadOnlySpan{RedisValue}, When, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Lists.LeftPushAsync(RedisLists, RedisKey, ReadOnlySpan{RedisValue}, When, CommandFlags, CancellationToken)"/>
     /// <param name="lists">The list command group.</param>
     /// <param name="key">The key to write.</param>
     /// <param name="values">The values to push.</param>
     /// <param name="when">Whether the list must already exist.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> RightPushAsync(this RespLists lists, RedisKey key, ReadOnlySpan<RedisValue> values, When when = When.Always, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> RightPushAsync(this RedisLists lists, RedisKey key, ReadOnlySpan<RedisValue> values, When when = When.Always, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => Push(lists, key, values, when, left: false, flags, cancellationToken);
 
     // ---- pops --------------------------------------------------------------------------------------
@@ -186,7 +186,7 @@ public static partial class Lists
     /// <param name="key">The key to write.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> LeftPopAsync(this RespLists lists, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> LeftPopAsync(this RedisLists lists, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync<RedisValue>(
             $"{RedisCommand.LPOP}{key}", flags, cancellationToken: cancellationToken);
 
@@ -197,7 +197,7 @@ public static partial class Lists
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>The lease must be disposed.</remarks>
-    public static ValueTask<ReadOnlyLease<RespValue>> LeftPopAsync(this RespLists lists, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> LeftPopAsync(this RedisLists lists, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync(
             $"{RedisCommand.LPOP}{key}{count}",
             flags,
@@ -209,7 +209,7 @@ public static partial class Lists
     /// <param name="key">The key to write.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<RedisValue> RightPopAsync(this RespLists lists, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<RedisValue> RightPopAsync(this RedisLists lists, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync<RedisValue>(
             $"{RedisCommand.RPOP}{key}", flags, cancellationToken: cancellationToken);
 
@@ -220,7 +220,7 @@ public static partial class Lists
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>The lease must be disposed.</remarks>
-    public static ValueTask<ReadOnlyLease<RespValue>> RightPopAsync(this RespLists lists, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ReadOnlyLease<RespValue>> RightPopAsync(this RedisLists lists, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync(
             $"{RedisCommand.RPOP}{key}{count}",
             flags,
@@ -236,16 +236,16 @@ public static partial class Lists
     /// <remarks>
     /// The result carries which key answered, since the caller asked about several.
     /// </remarks>
-    public static ValueTask<ListPopResult> LeftPopAsync(this RespLists lists, ReadOnlySpan<RedisKey> keys, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ListPopResult> LeftPopAsync(this RedisLists lists, ReadOnlySpan<RedisKey> keys, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => MultiPop(lists, keys, count, left: true, flags, cancellationToken);
 
-    /// <inheritdoc cref="Lists.LeftPopAsync(RespLists, ReadOnlySpan{RedisKey}, long, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Lists.LeftPopAsync(RedisLists, ReadOnlySpan{RedisKey}, long, CommandFlags, CancellationToken)"/>
     /// <param name="lists">The list command group.</param>
     /// <param name="keys">The keys to try, in order.</param>
     /// <param name="count">How many to take from whichever key answers.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<ListPopResult> RightPopAsync(this RespLists lists, ReadOnlySpan<RedisKey> keys, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<ListPopResult> RightPopAsync(this RedisLists lists, ReadOnlySpan<RedisKey> keys, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => MultiPop(lists, keys, count, left: false, flags, cancellationToken);
 
     // ---- moves and edits ---------------------------------------------------------------------------
@@ -264,7 +264,7 @@ public static partial class Lists
     /// named, which is why it has no method of its own.
     /// </remarks>
     public static ValueTask<RedisValue> MoveAsync(
-        this RespLists lists,
+        this RedisLists lists,
         RedisKey sourceKey,
         RedisKey destinationKey,
         ListSide sourceSide,
@@ -287,12 +287,12 @@ public static partial class Lists
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
     /// Internal, and deliberately not part of the group's own surface: naming both sides is all
-    /// <c>RPOPLPUSH</c> is, so <see cref="Lists.MoveAsync(RespLists, RedisKey, RedisKey, ListSide, ListSide, CommandFlags, CancellationToken)"/>
+    /// <c>RPOPLPUSH</c> is, so <see cref="Lists.MoveAsync(RedisLists, RedisKey, RedisKey, ListSide, ListSide, CommandFlags, CancellationToken)"/>
     /// is the method callers want. This exists so that a caller of the <b>old</b> method keeps working
     /// against a server older than 6.2, where <c>LMOVE</c> does not exist.
     /// </remarks>
     internal static ValueTask<RedisValue> RightPopLeftPush(
-        this RespLists lists,
+        this RedisLists lists,
         RedisKey sourceKey,
         RedisKey destinationKey,
         CommandFlags flags = CommandFlags.None,
@@ -331,7 +331,7 @@ public static partial class Lists
     /// The lease must be disposed.
     /// </remarks>
     public static ValueTask<ReadOnlyLease<RespValue>?> MoveAsync(
-        this RespLists lists,
+        this RedisLists lists,
         RedisKey sourceKey,
         RedisKey destinationKey,
         ListSide sourceSide,
@@ -373,7 +373,7 @@ public static partial class Lists
     /// <param name="value">The value to insert.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> InsertBeforeAsync(this RespLists lists, RedisKey key, RedisValue pivot, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> InsertBeforeAsync(this RedisLists lists, RedisKey key, RedisValue pivot, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync<long>(
             $"{RedisCommand.LINSERT}{key}{RespLiterals.Before}{pivot}{value}", flags, cancellationToken: cancellationToken);
 
@@ -384,7 +384,7 @@ public static partial class Lists
     /// <param name="value">The value to insert.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> InsertAfterAsync(this RespLists lists, RedisKey key, RedisValue pivot, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> InsertAfterAsync(this RedisLists lists, RedisKey key, RedisValue pivot, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync<long>(
             $"{RedisCommand.LINSERT}{key}{RespLiterals.After}{pivot}{value}", flags, cancellationToken: cancellationToken);
 
@@ -395,7 +395,7 @@ public static partial class Lists
     /// <param name="count">How many to remove; zero for all, negative to work from the tail.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    public static ValueTask<long> RemoveAsync(this RespLists lists, RedisKey key, RedisValue value, long count = 0, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> RemoveAsync(this RedisLists lists, RedisKey key, RedisValue value, long count = 0, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync<long>(
             $"{RedisCommand.LREM}{key}{count}{value}", flags, cancellationToken: cancellationToken);
 
@@ -408,7 +408,7 @@ public static partial class Lists
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>Result-less: the reply is <c>+OK</c> and carries nothing, but is still read, because
     /// an error is the only thing such a call can report.</remarks>
-    public static ValueTask SetByIndexAsync(this RespLists lists, RedisKey key, long index, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask SetByIndexAsync(this RedisLists lists, RedisKey key, long index, RedisValue value, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync(
             $"{RedisCommand.LSET}{key}{index}{value}", flags, cancellationToken: cancellationToken);
 
@@ -420,7 +420,7 @@ public static partial class Lists
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="SetByIndexAsync" path="/remarks"/></remarks>
-    public static ValueTask TrimAsync(this RespLists lists, RedisKey key, long start, long stop, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask TrimAsync(this RedisLists lists, RedisKey key, long start, long stop, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync(
             $"{RedisCommand.LTRIM}{key}{start}{stop}", flags, cancellationToken: cancellationToken);
 
@@ -428,14 +428,14 @@ public static partial class Lists
     // Internal, as everywhere else: the array is the OLD spelling, it allocates where the lease need
     // not, and nothing outside this assembly should be able to choose it. See Strings.GetArray.
 
-    /// <inheritdoc cref="Lists.RangeAsync(RespLists, RedisKey, long, long, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Lists.RangeAsync(RedisLists, RedisKey, long, long, CommandFlags, CancellationToken)"/>
     /// <param name="lists">The list command group.</param>
     /// <param name="key">The key to read.</param>
     /// <param name="start">The first index to take.</param>
     /// <param name="stop">The last index to take.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<RedisValue[]> RangeArray(this RespLists lists, RedisKey key, long start = 0, long stop = -1, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> RangeArray(this RedisLists lists, RedisKey key, long start = 0, long stop = -1, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync(
             $"{RedisCommand.LRANGE}{key}{start}{stop}",
             flags,
@@ -452,7 +452,7 @@ public static partial class Lists
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     internal static ValueTask<long[]> PositionsArray(
-        this RespLists lists,
+        this RedisLists lists,
         RedisKey key,
         RedisValue element,
         long count,
@@ -468,33 +468,33 @@ public static partial class Lists
             Array.Empty<long>());
     }
 
-    /// <inheritdoc cref="Lists.LeftPopAsync(RespLists, RedisKey, long, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Lists.LeftPopAsync(RedisLists, RedisKey, long, CommandFlags, CancellationToken)"/>
     /// <param name="lists">The list command group.</param>
     /// <param name="key">The key to write.</param>
     /// <param name="count">How many to take.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<RedisValue[]> LeftPopArray(this RespLists lists, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> LeftPopArray(this RedisLists lists, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync(
             $"{RedisCommand.LPOP}{key}{count}",
             flags,
             RespHandlers.Values,
             cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="Lists.RightPopAsync(RespLists, RedisKey, long, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Lists.RightPopAsync(RedisLists, RedisKey, long, CommandFlags, CancellationToken)"/>
     /// <param name="lists">The list command group.</param>
     /// <param name="key">The key to write.</param>
     /// <param name="count">How many to take.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    internal static ValueTask<RedisValue[]> RightPopArray(this RespLists lists, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    internal static ValueTask<RedisValue[]> RightPopArray(this RedisLists lists, RedisKey key, long count, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => lists.Context.SendAsync(
             $"{RedisCommand.RPOP}{key}{count}",
             flags,
             RespHandlers.Values,
             cancellationToken: cancellationToken);
 
-    /// <inheritdoc cref="Lists.MoveAsync(RespLists, RedisKey, RedisKey, ListSide, ListSide, long, ListMoveCount, ListMoveOrder, CommandFlags, CancellationToken)"/>
+    /// <inheritdoc cref="Lists.MoveAsync(RedisLists, RedisKey, RedisKey, ListSide, ListSide, long, ListMoveCount, ListMoveOrder, CommandFlags, CancellationToken)"/>
     /// <param name="lists">The list command group.</param>
     /// <param name="sourceKey">The key to take from.</param>
     /// <param name="destinationKey">The key to add to.</param>
@@ -507,7 +507,7 @@ public static partial class Lists
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>Null stays null here, as the old signature promises.</remarks>
     internal static ValueTask<RedisValue[]?> MoveArray(
-        this RespLists lists,
+        this RedisLists lists,
         RedisKey sourceKey,
         RedisKey destinationKey,
         ListSide sourceSide,
@@ -569,14 +569,14 @@ public static partial class Lists
     }
 
     /// <summary>LPUSH/RPUSH/LPUSHX/RPUSHX, which differ only in end and condition.</summary>
-    private static ValueTask<long> Push(RespLists lists, RedisKey key, RedisValue value, When when, bool left, CommandFlags flags, CancellationToken cancellationToken)
+    private static ValueTask<long> Push(RedisLists lists, RedisKey key, RedisValue value, When when, bool left, CommandFlags flags, CancellationToken cancellationToken)
     {
         var command = SelectPush(when, left);
         return lists.Context.SendAsync<long>($"{command}{key}{value}", flags, cancellationToken: cancellationToken);
     }
 
-    /// <inheritdoc cref="Lists.Push(RespLists, RedisKey, RedisValue, When, bool, CommandFlags, CancellationToken)"/>
-    private static ValueTask<long> Push(RespLists lists, RedisKey key, ReadOnlySpan<RedisValue> values, When when, bool left, CommandFlags flags, CancellationToken cancellationToken)
+    /// <inheritdoc cref="Lists.Push(RedisLists, RedisKey, RedisValue, When, bool, CommandFlags, CancellationToken)"/>
+    private static ValueTask<long> Push(RedisLists lists, RedisKey key, ReadOnlySpan<RedisValue> values, When when, bool left, CommandFlags flags, CancellationToken cancellationToken)
     {
         if (values.IsEmpty)
         {
@@ -597,7 +597,7 @@ public static partial class Lists
     };
 
     /// <summary>LMPOP, whose only difference between ends is one token.</summary>
-    private static ValueTask<ListPopResult> MultiPop(RespLists lists, ReadOnlySpan<RedisKey> keys, long count, bool left, CommandFlags flags, CancellationToken cancellationToken)
+    private static ValueTask<ListPopResult> MultiPop(RedisLists lists, ReadOnlySpan<RedisKey> keys, long count, bool left, CommandFlags flags, CancellationToken cancellationToken)
     {
         if (keys.IsEmpty) throw new ArgumentOutOfRangeException(nameof(keys), "keys must have a size of at least 1");
 

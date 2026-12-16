@@ -51,11 +51,11 @@ public static partial class Hashes
 /// which is a property of the write path rather than of the command.
 /// </para>
 /// </remarks>
-public readonly struct RespHashes
+public readonly struct RedisHashes
 {
     /// <summary>Group the hash commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespHashes(RespContext context) => Context = context;
+    public RedisHashes(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -72,6 +72,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The hash commands.</summary>
-        public RespHashes Hashes => new(target.Context.Raw);
+        public RedisHashes Hashes => new(target.Context.Raw);
     }
 }

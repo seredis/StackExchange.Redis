@@ -27,6 +27,9 @@ FLAG_NAME = "Async name, not awaitable"
 FLAG_NO_ASYNC_NAME = "awaitable, no Async"
 
 
+GROUP_NAMES = ("Arrays", "Bitmaps", "Config", "Diagnostics", "Geospatial", "Hashes", "HyperLogLog", "Keys", "Keyspace",
+               "Lists", "PubSub", "Scripts", "Sets", "SortedSets", "Streams", "Strings", "VectorSets")
+
 def read_lines(path):
     if not os.path.exists(path):
         return []
@@ -73,7 +76,9 @@ def short_type(t):
     t = QUAL.sub(r"\1", t)
     t = re.sub(r"\bReadOnlySpan<", "ROS<", t)
     t = re.sub(r"\bReadOnlyMemory<", "ROM<", t)
-    t = re.sub(r"\bRedis(?=[A-Z])", "", t)  # RedisKey -> Key, RedisValue -> Value, ...
+    # RedisKey -> Key, RedisValue -> Value, ...; but not the command-group types (RedisHashes, ...), whose
+    # bare names are the static classes holding their methods
+    t = re.sub(r"\bRedis(?=[A-Z])(?!(?:" + "|".join(GROUP_NAMES) + r")\b)", "", t)
     return t
 
 
@@ -336,7 +341,7 @@ def main():
     w("**Conventions dropped from every line** (so the shape is visible): the `Async` suffix, the optional")
     w("`CommandFlags flags` and `CancellationToken cancellationToken` parameters (a *required* one is shown), the `this`")
     w("target (it is the heading), namespaces, `!`, and the `ValueTask<T>` wrapper (`→ T`; `→ void` for a bare")
-    w("`ValueTask`). `Redis` is dropped from type names (`Key`, `Value`, `Channel`, ...), `ROS<T>` is `ReadOnlySpan<T>`,")
+    w("`ValueTask`). `Redis` is dropped from type names (`Key`, `Value`, `Channel`, ...) other than the command groups, `ROS<T>` is `ReadOnlySpan<T>`,")
     w("and a parameter whose name matches its type shows the name only (`key`, `value`, `when`). `[SERnnn]` marks an")
     w("`[Experimental]` member.")
     w("")

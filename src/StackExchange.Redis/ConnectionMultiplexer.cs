@@ -325,7 +325,7 @@ namespace StackExchange.Redis
             // every write in here names its node, and reaches it through that node's own context
             async Task SetTieBreakerAsync(ServerEndPoint node, RedisKey key)
             {
-                var strings = new RespStrings(node.GetRedisServer(null).Context.Raw.WithDatabase(0));
+                var strings = new RedisStrings(node.GetRedisServer(null).Context.Raw.WithDatabase(0));
                 await strings.SetAsync(key, newPrimary.AsRedisValue(), flags: flags | CommandFlags.FireAndForget).ForAwait();
             }
 
@@ -395,7 +395,7 @@ namespace StackExchange.Redis
                         if (!node.IsConnected) continue;
                         log?.LogInformationBroadcastingViaNode(new(node.EndPoint));
                         // with the channel prefix, which the server context deliberately does not carry
-                        var broadcast = new RespPubSub(node.GetRedisServer(null).Context.Raw.AppendChannelPrefix(RawConfig.ChannelPrefix));
+                        var broadcast = new RedisPubSub(node.GetRedisServer(null).Context.Raw.AppendChannelPrefix(RawConfig.ChannelPrefix));
                         await broadcast.PublishAsync(channel, newPrimary.AsRedisValue(), flags | CommandFlags.FireAndForget).ForAwait();
                     }
                 }

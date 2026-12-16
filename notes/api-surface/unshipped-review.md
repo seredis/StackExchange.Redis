@@ -12,7 +12,7 @@ shipped or BCL types, and removals - called out separately because they touch AP
 **Conventions dropped from every line** (so the shape is visible): the `Async` suffix, the optional
 `CommandFlags flags` and `CancellationToken cancellationToken` parameters (a *required* one is shown), the `this`
 target (it is the heading), namespaces, `!`, and the `ValueTask<T>` wrapper (`→ T`; `→ void` for a bare
-`ValueTask`). `Redis` is dropped from type names (`Key`, `Value`, `Channel`, ...), `ROS<T>` is `ReadOnlySpan<T>`,
+`ValueTask`). `Redis` is dropped from type names (`Key`, `Value`, `Channel`, ...) other than the command groups, `ROS<T>` is `ReadOnlySpan<T>`,
 and a parameter whose name matches its type shows the name only (`key`, `value`, `when`). `[SERnnn]` marks an
 `[Experimental]` member.
 
@@ -55,9 +55,9 @@ as async. Where a name has both forms, the synchronous one is marked `(sync)`.
 
 ### 1. Command groups
 
-Group accessors, on any target (`db`, `server`, a batch, a transaction, ...): `Arrays` → `RespArrays`, `Bitmaps` → `RespBitmaps`, `Config` → `RespConfig`, `Diagnostics` → `RespDiagnostics`, `Geospatial` → `RespGeospatial`, `Hashes` → `RespHashes`, `HyperLogLog` → `RespHyperLogLog`, `Keys` → `RespKeys`, `Keyspace` → `RespKeyspace`, `Lists` → `RespLists`, `PubSub` → `RespPubSub`, `Scripts` → `RespScripts`, `Sets` → `RespSets`, `SortedSets` → `RespSortedSets`, `Streams` → `RespStreams`, `Strings` → `RespStrings`, `VectorSets` → `RespVectorSets`.
+Group accessors, on any target (`db`, `server`, a batch, a transaction, ...): `Arrays` → `RedisArrays`, `Bitmaps` → `RedisBitmaps`, `Config` → `RedisConfig`, `Diagnostics` → `RedisDiagnostics`, `Geospatial` → `RedisGeospatial`, `Hashes` → `RedisHashes`, `HyperLogLog` → `RedisHyperLogLog`, `Keys` → `RedisKeys`, `Keyspace` → `RedisKeyspace`, `Lists` → `RedisLists`, `PubSub` → `RedisPubSub`, `Scripts` → `RedisScripts`, `Sets` → `RedisSets`, `SortedSets` → `RedisSortedSets`, `Streams` → `RedisStreams`, `Strings` → `RedisStrings`, `VectorSets` → `RedisVectorSets`.
 
-#### `RespArrays` - 16 methods, 23 signatures
+#### `RedisArrays` - 16 methods, 23 signatures
 
 ```
 Count       (key) → ArrayIndex
@@ -85,7 +85,7 @@ Set         (key, ArrayIndex index, value) → bool
             (key, ROS<ArrayEntry> entries) → long
 ```
 
-#### `RespBitmaps` - 7 methods, 8 signatures
+#### `RedisBitmaps` - 7 methods, 8 signatures
 
 ```
 Count     (key, long start = 0, long end = -1, StringIndexType indexType = Byte) → long
@@ -98,7 +98,7 @@ Positions (key, bool bit, long start = 0, long end = -1, StringIndexType indexTy
 Set       (key, long offset, bool bit) → bool
 ```
 
-#### `RespConfig` - 3 methods, 3 signatures
+#### `RedisConfig` - 3 methods, 3 signatures
 
 ```
 ResetStatistics () → void
@@ -106,7 +106,7 @@ Rewrite         () → void
 Set             (Value setting, value) → void
 ```
 
-#### `RespDiagnostics` - 16 methods, 16 signatures
+#### `RedisDiagnostics` - 16 methods, 16 signatures
 
 ```
 CommandCount         () → long
@@ -127,7 +127,7 @@ SlowLog              (int count = 0) → CommandTrace[]
 Time                 () → DateTime
 ```
 
-#### `RespGeospatial` - 7 methods, 10 signatures
+#### `RedisGeospatial` - 7 methods, 10 signatures
 
 ```
 Add            (key, GeoEntry value) → bool
@@ -142,7 +142,7 @@ Search         (key, GeoCenter center, GeoSearchShape shape, int count = -1, boo
 SearchAndStore (Key destination, Key sourceKey, GeoCenter center, GeoSearchShape shape, int count = -1, bool demandClosest = true, Order? order = null, bool storeDistances = false) → long
 ```
 
-#### `RespHashes` - 28 methods, 35 signatures
+#### `RedisHashes` - 28 methods, 35 signatures
 
 ```
 Delete                 (key, Value field) → bool
@@ -182,7 +182,7 @@ StringLength           (key, Value field) → long
 Values                 (key) → ReadOnlyLease<RespValue>
 ```
 
-#### `RespHyperLogLog` - 3 methods, 5 signatures
+#### `RedisHyperLogLog` - 3 methods, 5 signatures
 
 ```
 Add    (key, value) → bool
@@ -192,7 +192,7 @@ Length (key) → long
 Merge  (Key destination, ROS<Key> sourceKeys) → void
 ```
 
-#### `RespKeys` - 26 methods, 30 signatures
+#### `RedisKeys` - 26 methods, 30 signatures
 
 ```
 Bless        (key, BlessFlags bless) → bool  [SER011]
@@ -227,7 +227,7 @@ Unlink       (key) → bool
              (ROS<Key> targets) → long
 ```
 
-#### `RespKeyspace` - 4 methods, 4 signatures
+#### `RedisKeyspace` - 4 methods, 4 signatures
 
 ```
 Count    (int database) → long
@@ -236,7 +236,7 @@ FlushAll () → void
 Swap     (int first, int second) → void
 ```
 
-#### `RespLists` - 15 methods, 22 signatures
+#### `RedisLists` - 15 methods, 22 signatures
 
 ```
 GetByIndex   (key, long index) → Value
@@ -263,7 +263,7 @@ SetByIndex   (key, long index, value) → void
 Trim         (key, long start, long stop) → void
 ```
 
-#### `RespPubSub` - 4 methods, 4 signatures
+#### `RedisPubSub` - 4 methods, 4 signatures
 
 ```
 Channels        (Channel pattern = default) → Channel[]
@@ -272,7 +272,7 @@ Publish         (channel, Value message) → long
 SubscriberCount (channel) → long
 ```
 
-#### `RespScripts` - 5 methods, 5 signatures
+#### `RedisScripts` - 5 methods, 5 signatures
 
 ```
 Evaluate         (string script, ROS<Key> keys = default, ROS<Value> args = default) → RespResult
@@ -282,7 +282,7 @@ Exists           (Value hash) → bool
 Flush            () → void
 ```
 
-#### `RespSets` - 19 methods, 24 signatures
+#### `RedisSets` - 19 methods, 24 signatures
 
 ```
 Add               (key, value) → bool
@@ -311,7 +311,7 @@ Scan              (key, Value pattern = default, int? pageSize = null, long curs
 ScanPage          (key, long cursor = 0, Value pattern = default, int? pageSize = null) → RespScanPage<Value>
 ```
 
-#### `RespSortedSets` - 25 methods, 29 signatures
+#### `RedisSortedSets` - 25 methods, 29 signatures
 
 ```
 Add                     (key, Value member, double score, SortedSetWhen when = Always, bool change = false) → bool
@@ -345,7 +345,7 @@ Score                   (key, Value member) → double?
 Scores                  (key, ROS<Value> members) → ReadOnlyLease<double?>
 ```
 
-#### `RespStreams` - 25 methods, 31 signatures
+#### `RedisStreams` - 25 methods, 31 signatures
 
 ```
 Acknowledge              (key, Value group, Value messageId) → long
@@ -381,7 +381,7 @@ Trim                     (key, long maxLength, bool approximate = false, long? l
 TrimByMinId              (key, Value minId, bool approximate = false, long? limit = null, StreamTrimMode mode = KeepReferences) → long
 ```
 
-#### `RespStrings` - 16 methods, 21 signatures
+#### `RedisStrings` - 16 methods, 21 signatures
 
 ```
 Append                              (key, value) → long
@@ -407,7 +407,7 @@ SetAndGet                           (key, value, Expiration expiry = default, Va
 SetRange                            (key, long offset, value) → long
 ```
 
-#### `RespVectorSets` - 16 methods, 16 signatures
+#### `RedisVectorSets` - 16 methods, 16 signatures
 
 ```
 Add                  (key, VectorSetAddRequest request) → bool
@@ -431,24 +431,24 @@ SimilaritySearch     (key, VectorSetSimilaritySearchRequest query) → ReadOnlyL
 #### On any target (generic `TTarget`) - 18 methods, 18 signatures
 
 ```
-Arrays<TTarget>           () → RespArrays
+Arrays<TTarget>           () → RedisArrays
 BeginBatch<TTarget>       () → RespBatch  [SER103]
 BeginTransaction<TTarget> () → RespTransaction  [SER103]
-Bitmaps<TTarget>          () → RespBitmaps
-Geospatial<TTarget>       () → RespGeospatial
-Hashes<TTarget>           () → RespHashes
-HyperLogLog<TTarget>      () → RespHyperLogLog
-Keys<TTarget>             () → RespKeys
-Lists<TTarget>            () → RespLists
+Bitmaps<TTarget>          () → RedisBitmaps
+Geospatial<TTarget>       () → RedisGeospatial
+Hashes<TTarget>           () → RedisHashes
+HyperLogLog<TTarget>      () → RedisHyperLogLog
+Keys<TTarget>             () → RedisKeys
+Lists<TTarget>            () → RedisLists
 Ping<TTarget>             () → void
 PingMeasure<TTarget>      () → TimeSpan
-PubSub<TTarget>           () → RespPubSub
-Scripts<TTarget>          () → RespScripts
-Sets<TTarget>             () → RespSets
-SortedSets<TTarget>       () → RespSortedSets
-Streams<TTarget>          () → RespStreams
-Strings<TTarget>          () → RespStrings
-VectorSets<TTarget>       () → RespVectorSets
+PubSub<TTarget>           () → RedisPubSub
+Scripts<TTarget>          () → RedisScripts
+Sets<TTarget>             () → RedisSets
+SortedSets<TTarget>       () → RedisSortedSets
+Streams<TTarget>          () → RedisStreams
+Strings<TTarget>          () → RedisStrings
+VectorSets<TTarget>       () → RedisVectorSets
 ```
 
 ### 2. Changes to the shipped (3.x) surface
@@ -567,7 +567,55 @@ ReadOnlyLease<T>
     Span: ROS<T> { get }
     Dispose() → void
     ToArray() → T[]
-RespArrays
+RedisArrays
+    new()
+    new(RespContext context)
+RedisBitmaps
+    new()
+    new(RespContext context)
+RedisConfig
+    new()
+    new(RespContext context)
+RedisDiagnostics
+    new()
+    new(RespContext context)
+RedisGeospatial
+    new()
+    new(RespContext context)
+RedisHashes
+    new()
+    new(RespContext context)
+RedisHyperLogLog
+    new()
+    new(RespContext context)
+RedisKeys
+    new()
+    new(RespContext context)
+RedisKeyspace
+    new()
+    new(RespContext context)
+RedisLists
+    new()
+    new(RespContext context)
+RedisPubSub
+    new()
+    new(RespContext context)
+RedisScripts
+    new()
+    new(RespContext context)
+RedisSets
+    new()
+    new(RespContext context)
+RedisSortedSets
+    new()
+    new(RespContext context)
+RedisStreams
+    new()
+    new(RespContext context)
+RedisStrings
+    new()
+    new(RespContext context)
+RedisVectorSets
     new()
     new(RespContext context)
 RespBatch [SER103]
@@ -577,12 +625,6 @@ RespBatch [SER103]
     Execute() → Task  [SER103]  ⚑ Task, no token
     new()  [SER103]
 RespBatching
-RespBitmaps
-    new()
-    new(RespContext context)
-RespConfig
-    new()
-    new(RespContext context)
 RespConnectionExtensions
 RespContext
     Multiplexer: IConnectionMultiplexer? { get }
@@ -608,33 +650,21 @@ RespDatabaseContext
     static RespContext!(RespDatabaseContext context) → RespContext
     static RespContext(RespDatabaseContext context) → RespContext
 RespDatabaseExtensions
-    static get_Arrays<TTarget>(TTarget target) → RespArrays
-    static get_Bitmaps<TTarget>(TTarget target) → RespBitmaps
-    static get_Geospatial<TTarget>(TTarget target) → RespGeospatial
-    static get_Hashes<TTarget>(TTarget target) → RespHashes
-    static get_HyperLogLog<TTarget>(TTarget target) → RespHyperLogLog
-    static get_Keys<TTarget>(TTarget target) → RespKeys
-    static get_Lists<TTarget>(TTarget target) → RespLists
-    static get_PubSub<TTarget>(TTarget target) → RespPubSub
-    static get_Scripts<TTarget>(TTarget target) → RespScripts
-    static get_Sets<TTarget>(TTarget target) → RespSets
-    static get_SortedSets<TTarget>(TTarget target) → RespSortedSets
-    static get_Streams<TTarget>(TTarget target) → RespStreams
-    static get_Strings<TTarget>(TTarget target) → RespStrings
-    static get_VectorSets<TTarget>(TTarget target) → RespVectorSets
-RespDiagnostics
-    new()
-    new(RespContext context)
+    static get_Arrays<TTarget>(TTarget target) → RedisArrays
+    static get_Bitmaps<TTarget>(TTarget target) → RedisBitmaps
+    static get_Geospatial<TTarget>(TTarget target) → RedisGeospatial
+    static get_Hashes<TTarget>(TTarget target) → RedisHashes
+    static get_HyperLogLog<TTarget>(TTarget target) → RedisHyperLogLog
+    static get_Keys<TTarget>(TTarget target) → RedisKeys
+    static get_Lists<TTarget>(TTarget target) → RedisLists
+    static get_PubSub<TTarget>(TTarget target) → RedisPubSub
+    static get_Scripts<TTarget>(TTarget target) → RedisScripts
+    static get_Sets<TTarget>(TTarget target) → RedisSets
+    static get_SortedSets<TTarget>(TTarget target) → RedisSortedSets
+    static get_Streams<TTarget>(TTarget target) → RedisStreams
+    static get_Strings<TTarget>(TTarget target) → RedisStrings
+    static get_VectorSets<TTarget>(TTarget target) → RedisVectorSets
 RespExecutor
-RespGeospatial
-    new()
-    new(RespContext context)
-RespHashes
-    new()
-    new(RespContext context)
-RespHyperLogLog
-    new()
-    new(RespContext context)
 RespKey
     IsNull: bool { get }
     new()
@@ -642,24 +672,12 @@ RespKey
     new(ROS<byte> value)
     new(ROS<char> value)
     new(string? value)
-RespKeys
-    new()
-    new(RespContext context)
-RespKeyspace
-    new()
-    new(RespContext context)
-RespLists
-    new()
-    new(RespContext context)
 RespNameValueEntry
     Name: RespValue { get }
     Value: RespValue { get }
     new()
     ToNameValueEntry() → NameValueEntry
     overrides ToString
-RespPubSub
-    new()
-    new(RespContext context)
 RespReaderLeaseExtensions
 RespReply
     IsDisposed: bool { get }
@@ -676,9 +694,6 @@ RespScanPage<T>
     Dispose() → void
     new()
     overrides ToString
-RespScripts
-    new()
-    new(RespContext context)
 RespServerContext
     Multiplexer: IConnectionMultiplexer? { get }
     AppendChannelPrefix(Channel channelPrefix) → RespServerContext
@@ -691,23 +706,11 @@ RespServerContext
     static RespContext!(RespServerContext context) → RespContext
     static RespContext(RespServerContext context) → RespContext
 RespServerExtensions
-    static get_Config<TTarget>(TTarget target) → RespConfig
-    static get_Diagnostics<TTarget>(TTarget target) → RespDiagnostics
-    static get_Keyspace<TTarget>(TTarget target) → RespKeyspace
-    static get_PubSub<TTarget>(TTarget target) → RespPubSub
-    static get_Scripts<TTarget>(TTarget target) → RespScripts
-RespSets
-    new()
-    new(RespContext context)
-RespSortedSets
-    new()
-    new(RespContext context)
-RespStreams
-    new()
-    new(RespContext context)
-RespStrings
-    new()
-    new(RespContext context)
+    static get_Config<TTarget>(TTarget target) → RedisConfig
+    static get_Diagnostics<TTarget>(TTarget target) → RedisDiagnostics
+    static get_Keyspace<TTarget>(TTarget target) → RedisKeyspace
+    static get_PubSub<TTarget>(TTarget target) → RedisPubSub
+    static get_Scripts<TTarget>(TTarget target) → RedisScripts
 RespSurface
 RespTransaction [SER103]
     Context: RespDatabaseContext { get }  [SER103]
@@ -717,9 +720,6 @@ RespTransaction [SER103]
     Dispose() → void  [SER103]
     Execute() → Task<bool>  [SER103]  ⚑ Task, no token
     new()  [SER103]
-RespVectorSets
-    new()
-    new(RespContext context)
 Scripts
 Sets
 SortedSetRange

@@ -51,11 +51,11 @@ public static partial class Strings
 /// an <c>await</c>.
 /// </para>
 /// </remarks>
-public readonly struct RespStrings
+public readonly struct RedisStrings
 {
     /// <summary>Group the string commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespStrings(RespContext context) => Context = context;
+    public RedisStrings(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -72,6 +72,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The string commands.</summary>
-        public RespStrings Strings => new(target.Context.Raw);
+        public RedisStrings Strings => new(target.Context.Raw);
     }
 }

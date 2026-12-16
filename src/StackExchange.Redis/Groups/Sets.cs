@@ -43,11 +43,11 @@ public static partial class Sets
 /// those as a pair of overloads - one fixed-arity, one array. <c>SSCAN</c> stays with the other
 /// cursors.
 /// </remarks>
-public readonly struct RespSets
+public readonly struct RedisSets
 {
     /// <summary>Group the set commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespSets(RespContext context) => Context = context;
+    public RedisSets(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -64,6 +64,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The set commands.</summary>
-        public RespSets Sets => new(target.Context.Raw);
+        public RedisSets Sets => new(target.Context.Raw);
     }
 }

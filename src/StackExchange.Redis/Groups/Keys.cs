@@ -55,11 +55,11 @@ public static partial class Keys
 /// the scan cursors were: a different command shape, better done together.
 /// </para>
 /// </remarks>
-public readonly struct RespKeys
+public readonly struct RedisKeys
 {
     /// <summary>Group the key commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespKeys(RespContext context) => Context = context;
+    public RedisKeys(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -76,6 +76,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The key commands.</summary>
-        public RespKeys Keys => new(target.Context.Raw);
+        public RedisKeys Keys => new(target.Context.Raw);
     }
 }

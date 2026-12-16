@@ -52,11 +52,11 @@ public static partial class Lists
 /// old name working by naming the sides.
 /// </para>
 /// </remarks>
-public readonly struct RespLists
+public readonly struct RedisLists
 {
     /// <summary>Group the list commands of a context.</summary>
     /// <param name="context">The context to send through.</param>
-    public RespLists(RespContext context) => Context = context;
+    public RedisLists(RespContext context) => Context = context;
 
     /// <summary>The context these commands are sent through.</summary>
     /// <remarks>
@@ -73,6 +73,6 @@ public static partial class RespDatabaseExtensions
     extension<TTarget>(TTarget target) where TTarget : IRespKeyspaceTarget
     {
         /// <summary>The list commands.</summary>
-        public RespLists Lists => new(target.Context.Raw);
+        public RedisLists Lists => new(target.Context.Raw);
     }
 }
