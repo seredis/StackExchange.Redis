@@ -60,6 +60,27 @@ namespace StackExchange.Redis
             internal bool IsEncrypted { get; } = isEncrypted;
         }
 
+        /// <summary>
+        /// The IP address a tunnel-supplied transport reports having reached, if any. That is user code, read during
+        /// connect, so a failure reads as unknown (null) rather than failing the connection. An IPv4-mapped IPv6
+        /// address is reported as the IPv4 address it maps, so it compares equal to what an IPv4 host name resolves to.
+        /// </summary>
+        internal static IPAddress? TransportRemoteAddress(DuplexTransport transport)
+        {
+            EndPoint? reported;
+            try
+            {
+                reported = transport.RemoteEndPoint;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+
+            var address = (reported as IPEndPoint)?.Address;
+            return address is { IsIPv4MappedToIPv6: true } ? address.MapToIPv4() : address;
+        }
+
         /// <summary>Connect, and hand back something that can be written to.</summary>
         /// <param name="endpoint">The logical endpoint being connected to.</param>
         /// <param name="config">The configuration carrying the tunnel and TLS intent.</param>
@@ -87,8 +108,9 @@ namespace StackExchange.Redis
             if (tunnel is not null)
             {
 #pragma warning disable SER004 // the transport hook is experimental; this is one of its two callers
+                // told the handoff target too, so a transport can follow a MOVING as the socket path does
                 var owned = await tunnel.ConnectTransportAsync(
-                    endpoint, connectionType, new TlsOptions(config), cancellationToken).ConfigureAwait(false);
+                    endpoint, handoffTarget ?? endpoint, connectionType, new TlsOptions(config), cancellationToken).ConfigureAwait(false);
 #pragma warning restore SER004
 
                 if (owned is not null)
@@ -103,8 +125,8 @@ namespace StackExchange.Redis
                     }
 
                     // the tunnel owns the whole transport, so it is also the only thing that knows
-                    // whether it is encrypted - and there is no socket here to read an address from
-                    return new ConnectedTransport(owned, null, owned.IsEncrypted);
+                    // whether it is encrypted, and what (if anything) it reached
+                    return new ConnectedTransport(owned, TransportRemoteAddress(owned), owned.IsEncrypted);
                 }
             }
 

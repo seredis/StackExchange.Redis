@@ -427,7 +427,8 @@ namespace StackExchange.Redis
         /// <remarks>
         /// Needed by a <c>MOVING</c> handoff, which polls for the endpoint to change away from the address
         /// it is on - so the address REACHED is the question, not the endpoint dialled. Reported by the
-        /// transport factory, because only whoever built the socket knows it.
+        /// transport factory, because only whoever built the socket knows it - or, for a tunnel that supplies the
+        /// whole transport, as that transport reports it (<c>DuplexTransport.RemoteEndPoint</c>).
         /// </remarks>
         internal System.Net.IPAddress? RemoteAddress { get; set; }
 
