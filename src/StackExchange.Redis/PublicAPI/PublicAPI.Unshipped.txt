@@ -1,1 +1,4 @@
 ﻿#nullable enable
+StackExchange.Redis.ConfigurationOptions.MaxReplySize.get -> long
+StackExchange.Redis.ConfigurationOptions.MaxReplySize.set -> void
+virtual StackExchange.Redis.Configuration.DefaultOptionsProvider.MaxReplySize.get -> long

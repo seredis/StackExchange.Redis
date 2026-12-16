@@ -101,6 +101,7 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | setlib={bool}          | `SetClientLibrary`     | `true`                       | Whether to attempt to use `CLIENT SETINFO` to set the library name/version on the connection              |
 | protocol={string}      | `Protocol`             | `null`                       | Redis protocol to use; see section below                                                                  |
 | highIntegrity={bool}   | `HighIntegrity`        | `false`                      | High integrity (incurs overhead) sequence checking on every command; see section below                    |
+| maxReplySize={long}    | `MaxReplySize`         | `2147483648` (2 GiB)         | Largest single reply (bytes) accepted from the server; `0` or less for no limit; see section below        |
 
 Additional code-only options:
 - LoggerFactory (`ILoggerFactory`) - Default: `null`
@@ -121,6 +122,9 @@ Additional code-only options:
   - This enables sending a sequence check command after _every single command_ sent to Redis. This is an opt-in option that incurs overhead to add this integrity check which isn't in the Redis protocol (RESP2/3) itself. The impact on this for a given workload depends on the number of commands, size of payloads, etc. as to how proportionately impactful it will be - you should test with your workloads to assess this.
   - This is especially relevant if your primary use case is all strings (e.g. key/value caching) where the protocol would otherwise not error.
   - Intended for cases where network drops (e.g. bytes from the Redis stream, not packet loss) are suspected and integrity of responses is critical.
+- MaxReplySize - Default: `2147483648` (2 GiB)
+  - The largest single reply, in bytes, that the client will accept from the server, counting nested elements and protocol overhead. A reply that declares a larger bulk string, or that is still incomplete once this many bytes have arrived, is treated as a protocol failure: the connection is failed (`ConnectionFailureType.ProtocolFailure`) rather than buffering it. This bounds the memory a misbehaving or malicious server, or anything able to tamper with the connection, can make the client hold for one reply.
+  - The default is above anything a default-configured server sends in one bulk string (`proto-max-bulk-len` is 512 MiB), with room for large aggregates. Set it lower to be more cautious (for example `536870912` to match `proto-max-bulk-len`), higher if you legitimately read larger replies, or `0` (or any negative value) for no limit.
 - HeartbeatConsistencyChecks - Default: `false`
   - Allows _always_ sending keepalive checks even if a connection isn't idle. This trades extra commands (per `HeartbeatInterval` - default 1 second) to check the network stream for consistency. If any data was lost, the result won't be as expected and the connection will be terminated ASAP. This is a check to react to any data loss at the network layer as soon as possible.
 - HeartbeatInterval - Default: `1000ms`

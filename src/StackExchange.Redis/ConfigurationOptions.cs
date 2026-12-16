@@ -40,6 +40,12 @@ namespace StackExchange.Redis
                 return tmp;
             }
 
+            public static long ParseInt64(string key, string value)
+            {
+                if (!Format.TryParseInt64(value, out long tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires an integer value; the value '{value}' is not recognised.");
+                return tmp;
+            }
+
             internal static bool ParseBoolean(string key, string value)
             {
                 if (!Format.TryParseBoolean(value, out bool tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a boolean value; the value '{value}' is not recognised.");
@@ -112,6 +118,7 @@ namespace StackExchange.Redis
                 SetClientLibrary = "setlib",
                 Protocol = "protocol",
                 HighIntegrity = "highIntegrity",
+                MaxReplySize = "maxReplySize",
                 TcpKeepAlive = "tcpKeepAlive";
 
             private static readonly Dictionary<string, string> normalizedOptions = new[]
@@ -147,6 +154,7 @@ namespace StackExchange.Redis
                 SetClientLibrary,
                 Protocol,
                 HighIntegrity,
+                MaxReplySize,
                 TcpKeepAlive,
             }.ToDictionary(x => x, StringComparer.OrdinalIgnoreCase);
 
@@ -168,6 +176,8 @@ namespace StackExchange.Redis
         private string? tieBreaker, sslHost, configChannel, user, password;
 
         private TimeSpan? heartbeatInterval;
+
+        private long? maxReplySize;
 
         private CommandMap? commandMap;
 
@@ -299,6 +309,22 @@ namespace StackExchange.Redis
         {
             get => highIntegrity ?? Defaults.HighIntegrity;
             set => highIntegrity = value;
+        }
+
+        /// <summary>
+        /// The maximum size, in bytes, of a single reply from the server, including any nested elements and protocol overhead;
+        /// zero or a negative value means no limit. Defaults to <see cref="DefaultOptionsProvider.MaxReplySize"/> (2 GiB);
+        /// lower it to be more cautious.
+        /// </summary>
+        /// <remarks>
+        /// A reply that declares, or grows to, more than this is treated as a protocol failure, and the connection is
+        /// failed rather than buffering it; this bounds the memory that a misbehaving or malicious server (or anything able to
+        /// tamper with the connection) can make the client hold for one reply.
+        /// </remarks>
+        public long MaxReplySize
+        {
+            get => maxReplySize ?? Defaults.MaxReplySize;
+            set => maxReplySize = value;
         }
 
         /// <summary>
@@ -862,6 +888,7 @@ namespace StackExchange.Redis
             heartbeatInterval = heartbeatInterval,
             heartbeatConsistencyChecks = heartbeatConsistencyChecks,
             highIntegrity = highIntegrity,
+            maxReplySize = maxReplySize,
             tcpKeepAlive = tcpKeepAlive,
         };
 
@@ -944,6 +971,7 @@ namespace StackExchange.Redis
             Append(sb, OptionKeys.DefaultDatabase, DefaultDatabase);
             Append(sb, OptionKeys.SetClientLibrary, setClientLibrary);
             Append(sb, OptionKeys.HighIntegrity, highIntegrity);
+            Append(sb, OptionKeys.MaxReplySize, maxReplySize is { } maxReply ? Format.ToString(maxReply) : null); // invariant: "-1" must not become U+2212
             Append(sb, OptionKeys.Protocol, FormatProtocol(_protocol));
             Append(sb, OptionKeys.TcpKeepAlive, tcpKeepAlive);
             if (Tunnel is { IsInbuilt: true } tunnel)
@@ -991,6 +1019,7 @@ namespace StackExchange.Redis
             ClientName = ServiceName = user = password = tieBreaker = sslHost = configChannel = null;
             keepAlive = syncTimeout = asyncTimeout = connectTimeout = connectRetry = configCheckSeconds = DefaultDatabase = null;
             allowAdmin = abortOnConnectFail = resolveDns = ssl = setClientLibrary = highIntegrity = null;
+            maxReplySize = null;
             SslProtocols = null;
             defaultVersion = null;
             EndPoints.Clear();
@@ -1111,6 +1140,9 @@ namespace StackExchange.Redis
                             break;
                         case OptionKeys.HighIntegrity:
                             HighIntegrity = OptionKeys.ParseBoolean(key, value);
+                            break;
+                        case OptionKeys.MaxReplySize:
+                            MaxReplySize = OptionKeys.ParseInt64(key, value);
                             break;
                         case OptionKeys.TcpKeepAlive:
                             TcpKeepAlive = OptionKeys.ParseBoolean(key, value);

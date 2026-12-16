@@ -117,6 +117,19 @@ namespace StackExchange.Redis.Configuration
         public virtual bool HighIntegrity => false;
 
         /// <summary>
+        /// The default <see cref="ConfigurationOptions.MaxReplySize"/>: 2 GiB. That is above anything a default-configured
+        /// server sends in a single bulk string (<c>proto-max-bulk-len</c> is 512 MiB) with room for large aggregates;
+        /// callers can lower it to be more cautious.
+        /// </summary>
+        internal const long DefaultMaxReplySize = 2L * 1024 * 1024 * 1024;
+
+        /// <summary>
+        /// The maximum size, in bytes, of a single reply from the server, including any nested elements and protocol overhead;
+        /// zero or a negative value means no limit.
+        /// </summary>
+        public virtual long MaxReplySize => DefaultMaxReplySize;
+
+        /// <summary>
         /// The number of times to repeat the initial connect cycle if no servers respond promptly.
         /// </summary>
         public virtual int ConnectRetry => 3;

@@ -272,6 +272,8 @@ namespace StackExchange.Redis
 
         private bool IncludeDetailInExceptions => BridgeCouldBeNull?.Multiplexer.RawConfig.IncludeDetailInExceptions ?? false;
 
+        private long MaxReplySize => BridgeCouldBeNull?.Multiplexer.RawConfig.MaxReplySize ?? Configuration.DefaultOptionsProvider.DefaultMaxReplySize;
+
         [Conditional("VERBOSE")]
         internal void Trace(string message) => BridgeCouldBeNull?.Multiplexer?.Trace(message, ToString());
 
@@ -2128,6 +2130,14 @@ namespace StackExchange.Redis
                 RecordConnectionFailed(ConnectionFailureType.SocketClosed);
                 _readStatus = ReadStatus.RanToCompletion;
             }
+            catch (RedisConnectionException ex) when (ex.FailureType == ConnectionFailureType.ProtocolFailure)
+            {
+                // a reply we refuse to parse (malformed, or over MaxReplySize): the connection is unusable, but this is
+                // the server's doing, not ours, so report it as such rather than as an internal failure
+                _readStatus = ReadStatus.Faulted;
+                Trace("Protocol failure");
+                RecordConnectionFailed(ConnectionFailureType.ProtocolFailure, ex);
+            }
             catch (Exception ex)
             {
                 _readStatus = ReadStatus.Faulted;
@@ -2162,17 +2172,25 @@ namespace StackExchange.Redis
         {
             int messageCount = 0;
             bytesInBuffer = buffer.Length;
+            long maxReplySize = MaxReplySize;
 
             while (!buffer.IsEmpty)
             {
                 _readStatus = ReadStatus.TryParseResult;
                 var reader = new BufferReader(buffer);
-                var result = TryParseResult(_protocol >= RedisProtocol.Resp3, _arena, in buffer, ref reader, IncludeDetailInExceptions, this);
+                var result = TryParseResult(_protocol >= RedisProtocol.Resp3, _arena, in buffer, ref reader, IncludeDetailInExceptions, this, maxReplySize: maxReplySize);
                 try
                 {
                     if (result.HasValue)
                     {
-                        buffer = reader.SliceFromCurrent();
+                        var remaining = reader.SliceFromCurrent();
+                        if (maxReplySize > 0 && buffer.Length - remaining.Length > maxReplySize)
+                        {
+                            // a complete reply can still be over the limit (e.g. an aggregate of small elements that all
+                            // arrived in one read); apply the same limit regardless of how the bytes were delivered
+                            throw ReplyTooLarge(IncludeDetailInExceptions, maxReplySize, BridgeCouldBeNull?.ServerEndPoint);
+                        }
+                        buffer = remaining;
 
                         messageCount++;
                         Trace(result.ToString());
@@ -2185,7 +2203,12 @@ namespace StackExchange.Redis
                     }
                     else
                     {
-                        break; // remaining buffer isn't enough; give up
+                        // remaining buffer isn't enough; but if the incomplete reply is already over the limit, it never will be
+                        if (maxReplySize > 0 && buffer.Length > maxReplySize)
+                        {
+                            throw ReplyTooLarge(IncludeDetailInExceptions, maxReplySize, BridgeCouldBeNull?.ServerEndPoint);
+                        }
+                        break; // give up until more data arrives
                     }
                 }
                 finally
@@ -2200,7 +2223,37 @@ namespace StackExchange.Redis
 
         private static RawResult.ResultFlags AsNull(RawResult.ResultFlags flags) => flags & ~RawResult.ResultFlags.NonNull;
 
-        private static RawResult ReadArray(ResultType resultType, RawResult.ResultFlags flags, Arena<RawResult> arena, in ReadOnlySequence<byte> buffer, ref BufferReader reader, bool includeDetailInExceptions, ServerEndPoint? server)
+        private static Exception ReplyTooLarge(bool includeDetailInExceptions, long maxReplySize, ServerEndPoint? server)
+            => ExceptionFactory.ConnectionFailure(
+                includeDetailInExceptions,
+                ConnectionFailureType.ProtocolFailure,
+                $"Reply exceeds MaxReplySize ({maxReplySize} bytes); see ConfigurationOptions.MaxReplySize",
+                server);
+
+        /// <summary>
+        /// The fewest bytes any RESP element occupies: a one-byte prefix plus CRLF, as in <c>_\r\n</c> or an empty <c>+\r\n</c>.
+        /// </summary>
+        internal const int MinElementBytes = 3;
+
+        /// <summary>
+        /// The deepest nesting of aggregates accepted in one reply. Parsing recurses per level, so an unbounded depth lets a
+        /// few kilobytes of <c>*1\r\n</c> overflow the stack, which takes down the process rather than the connection.
+        /// Real replies nest a handful of levels deep; this is far above that and far below what the stack can take.
+        /// </summary>
+        internal const int MaxNestingDepth = 512;
+
+        /// <summary>
+        /// Running totals for one reply, shared by every level of it: where the reply starts, how many aggregate elements
+        /// have been allocated so far at any depth, and how deep we are.
+        /// </summary>
+        private struct ParseState
+        {
+            public long ReplyStart;
+            public long Elements;
+            public int Depth;
+        }
+
+        private static RawResult ReadArray(ResultType resultType, RawResult.ResultFlags flags, Arena<RawResult> arena, in ReadOnlySequence<byte> buffer, ref BufferReader reader, bool includeDetailInExceptions, ServerEndPoint? server, long maxReplySize, ref ParseState state)
         {
             var itemCount = ReadLineTerminatedString(ResultType.Integer, flags, ref reader);
             if (itemCount.HasValue)
@@ -2214,22 +2267,42 @@ namespace StackExchange.Redis
                         server);
                 }
 
-                int itemCountActual = checked((int)i64);
-
-                if (itemCountActual < 0)
+                if (i64 < 0)
                 {
                     // for null response by command like EXEC, RESP array: *-1\r\n
                     return new RawResult(resultType, items: default, AsNull(flags));
                 }
-                else if (itemCountActual == 0)
+                else if (i64 == 0)
                 {
                     // for zero array response by command like SCAN, Resp array: *0\r\n
                     return new RawResult(resultType, items: default, flags);
                 }
 
-                if (resultType == ResultType.Map) itemCountActual <<= 1; // if it says "3", it means 3 pairs, i.e. 6 values
+                // if it says "3", it means 3 pairs, i.e. 6 values; long, so neither this nor the evidence check below can overflow
+                long elements = resultType is ResultType.Map or ResultType.Attribute ? i64 * 2 : i64; // an attribute is a map too
+                if (i64 > int.MaxValue || elements > int.MaxValue)
+                {
+                    throw ExceptionFactory.ConnectionFailure(includeDetailInExceptions, ConnectionFailureType.ProtocolFailure, "Invalid array length", server);
+                }
 
-                var oversized = arena.Allocate(itemCountActual);
+                // don't take the declared count on trust: every element, at any depth, is at least MinElementBytes of its
+                // own on the wire, so wait until the reply could actually hold every element claimed so far - this one's
+                // and its ancestors' - before allocating anything from the count. Per level would not be enough: a child
+                // could claim the very bytes its parent already claimed for its own siblings, and a chain of such claims
+                // allocates far more than the bytes received.
+                if ((state.Elements + elements) * MinElementBytes > buffer.Length - state.ReplyStart)
+                {
+                    return RawResult.Nil;
+                }
+
+                if (state.Depth >= MaxNestingDepth)
+                {
+                    throw ExceptionFactory.ConnectionFailure(includeDetailInExceptions, ConnectionFailureType.ProtocolFailure, "Reply nested too deeply", server);
+                }
+
+                state.Elements += elements;
+                state.Depth++;
+                var oversized = arena.Allocate((int)elements);
                 var result = new RawResult(resultType, oversized, flags);
 
                 if (oversized.IsSingleSegment)
@@ -2237,7 +2310,7 @@ namespace StackExchange.Redis
                     var span = oversized.FirstSpan;
                     for (int i = 0; i < span.Length; i++)
                     {
-                        if (!(span[i] = TryParseResult(flags, arena, in buffer, ref reader, includeDetailInExceptions, server)).HasValue)
+                        if (!(span[i] = TryParseResult(flags, arena, in buffer, ref reader, includeDetailInExceptions, server, false, maxReplySize, ref state)).HasValue)
                         {
                             return RawResult.Nil;
                         }
@@ -2249,19 +2322,20 @@ namespace StackExchange.Redis
                     {
                         for (int i = 0; i < span.Length; i++)
                         {
-                            if (!(span[i] = TryParseResult(flags, arena, in buffer, ref reader, includeDetailInExceptions, server)).HasValue)
+                            if (!(span[i] = TryParseResult(flags, arena, in buffer, ref reader, includeDetailInExceptions, server, false, maxReplySize, ref state)).HasValue)
                             {
                                 return RawResult.Nil;
                             }
                         }
                     }
                 }
+                state.Depth--;
                 return result;
             }
             return RawResult.Nil;
         }
 
-        private static RawResult ReadBulkString(ResultType type, RawResult.ResultFlags flags, ref BufferReader reader, bool includeDetailInExceptions, ServerEndPoint? server)
+        private static RawResult ReadBulkString(ResultType type, RawResult.ResultFlags flags, ref BufferReader reader, bool includeDetailInExceptions, ServerEndPoint? server, long maxReplySize, in ParseState state)
         {
             var prefix = ReadLineTerminatedString(ResultType.Integer, flags, ref reader);
             if (prefix.HasValue)
@@ -2274,11 +2348,24 @@ namespace StackExchange.Redis
                         prefix.Is('?') ? "Streamed strings not yet implemented" : "Invalid bulk string length",
                         server);
                 }
-                int bodySize = checked((int)i64);
-                if (bodySize < 0)
+                // the whole reply so far (including this header), plus this payload and its CRLF: the same measure as the
+                // buffered check in ProcessBuffer, so a payload is never accepted here only to fail there
+                if (maxReplySize > 0 && i64 > maxReplySize - (reader.TotalConsumed - state.ReplyStart) - 2)
+                {
+                    // refuse up front, rather than buffering a declared length we are never going to accept
+                    throw ReplyTooLarge(includeDetailInExceptions, maxReplySize, server);
+                }
+                if (i64 < 0)
                 {
                     return new RawResult(type, ReadOnlySequence<byte>.Empty, AsNull(flags));
                 }
+                if (i64 > int.MaxValue)
+                {
+                    // more than one buffer can hold (reachable with MaxReplySize at or above 2 GiB, or unlimited): a
+                    // protocol failure like any other unacceptable length, not an OverflowException from the read loop
+                    throw ExceptionFactory.ConnectionFailure(includeDetailInExceptions, ConnectionFailureType.ProtocolFailure, "Invalid bulk string length", server);
+                }
+                int bodySize = (int)i64;
 
                 if (reader.TryConsumeAsBuffer(bodySize, out var payload))
                 {
@@ -2348,8 +2435,10 @@ namespace StackExchange.Redis
             ref BufferReader reader,
             bool includeDetilInExceptions,
             PhysicalConnection? connection,
-            bool allowInlineProtocol = false)
+            bool allowInlineProtocol = false,
+            long maxReplySize = 0)
         {
+            var state = new ParseState { ReplyStart = reader.TotalConsumed };
             return TryParseResult(
                 isResp3 ? (RawResult.ResultFlags.Resp3 | RawResult.ResultFlags.NonNull) : RawResult.ResultFlags.NonNull,
                 arena,
@@ -2357,7 +2446,9 @@ namespace StackExchange.Redis
                 ref reader,
                 includeDetilInExceptions,
                 connection?.BridgeCouldBeNull?.ServerEndPoint,
-                allowInlineProtocol);
+                allowInlineProtocol,
+                maxReplySize,
+                ref state);
         }
 
         private static RawResult TryParseResult(
@@ -2367,7 +2458,9 @@ namespace StackExchange.Redis
             ref BufferReader reader,
             bool includeDetilInExceptions,
             ServerEndPoint? server,
-            bool allowInlineProtocol = false)
+            bool allowInlineProtocol,
+            long maxReplySize,
+            ref ParseState state)
         {
             int prefix;
             do // this loop is just to allow us to parse (skip) attributes without doing a stack-dive
@@ -2388,10 +2481,10 @@ namespace StackExchange.Redis
                         return ReadLineTerminatedString(ResultType.Integer, flags, ref reader);
                     case '$': // bulk string
                         reader.Consume(1);
-                        return ReadBulkString(ResultType.BulkString, flags, ref reader, includeDetilInExceptions, server);
+                        return ReadBulkString(ResultType.BulkString, flags, ref reader, includeDetilInExceptions, server, maxReplySize, in state);
                     case '*': // array
                         reader.Consume(1);
-                        return ReadArray(ResultType.Array, flags, arena, in buffer, ref reader, includeDetilInExceptions, server);
+                        return ReadArray(ResultType.Array, flags, arena, in buffer, ref reader, includeDetilInExceptions, server, maxReplySize, ref state);
                     // RESP3
                     case '_': // null
                         reader.Consume(1);
@@ -2404,22 +2497,22 @@ namespace StackExchange.Redis
                         return ReadLineTerminatedString(ResultType.Boolean, flags, ref reader);
                     case '!': // blob error
                         reader.Consume(1);
-                        return ReadBulkString(ResultType.BlobError, flags, ref reader, includeDetilInExceptions, server);
+                        return ReadBulkString(ResultType.BlobError, flags, ref reader, includeDetilInExceptions, server, maxReplySize, in state);
                     case '=': // verbatim string
                         reader.Consume(1);
-                        return ReadBulkString(ResultType.VerbatimString, flags, ref reader, includeDetilInExceptions, server);
+                        return ReadBulkString(ResultType.VerbatimString, flags, ref reader, includeDetilInExceptions, server, maxReplySize, in state);
                     case '(': // big number
                         reader.Consume(1);
                         return ReadLineTerminatedString(ResultType.BigInteger, flags, ref reader);
                     case '%': // map
                         reader.Consume(1);
-                        return ReadArray(ResultType.Map, flags, arena, in buffer, ref reader, includeDetilInExceptions, server);
+                        return ReadArray(ResultType.Map, flags, arena, in buffer, ref reader, includeDetilInExceptions, server, maxReplySize, ref state);
                     case '~': // set
                         reader.Consume(1);
-                        return ReadArray(ResultType.Set, flags, arena, in buffer, ref reader, includeDetilInExceptions, server);
+                        return ReadArray(ResultType.Set, flags, arena, in buffer, ref reader, includeDetilInExceptions, server, maxReplySize, ref state);
                     case '|': // attribute
                         reader.Consume(1);
-                        var arr = ReadArray(ResultType.Attribute, flags, arena, in buffer, ref reader, includeDetilInExceptions, server);
+                        var arr = ReadArray(ResultType.Attribute, flags, arena, in buffer, ref reader, includeDetilInExceptions, server, maxReplySize, ref state);
                         if (!arr.HasValue) return RawResult.Nil; // failed to parse attribute data
 
                         // for now, we want to just skip attribute data; so
@@ -2427,7 +2520,7 @@ namespace StackExchange.Redis
                         break; // exits the SWITCH, not the DO/WHILE
                     case '>': // push
                         reader.Consume(1);
-                        return ReadArray(ResultType.Push, flags, arena, in buffer, ref reader, includeDetilInExceptions, server);
+                        return ReadArray(ResultType.Push, flags, arena, in buffer, ref reader, includeDetilInExceptions, server, maxReplySize, ref state);
                 }
             }
             while (prefix == '|');

@@ -1194,7 +1194,7 @@ public ref partial struct RespReader
                     {
                         case LengthPrefixResult.Length:
                             // still need to valid terminating CRLF
-                            if (remaining.Length < consumed + _length + 2) break; // need more data
+                            if (remaining.Length < (long)consumed + _length + 2) break; // need more data (long: _length can be up to int.MaxValue)
                             UnsafeAssertClLf(1 + consumed + _length);
 
                             _flags = RespFlags.IsScalar | RespFlags.IsInlineScalar;
@@ -1222,7 +1222,7 @@ public ref partial struct RespReader
                             break;
                         case LengthPrefixResult.Length:
                             // still need to valid terminating CRLF
-                            if (remaining.Length < consumed + _length + 2) break; // need more data
+                            if (remaining.Length < (long)consumed + _length + 2) break; // need more data (long: _length can be up to int.MaxValue)
                             UnsafeAssertClLf(1 + consumed + _length);
 
                             _flags = RespFlags.IsScalar | RespFlags.IsInlineScalar | RespFlags.IsStreaming;

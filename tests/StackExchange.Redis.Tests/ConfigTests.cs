@@ -64,6 +64,7 @@ public class ConfigTests(ITestOutputHelper output, SharedConnectionFixture fixtu
                 "keepAlive",
                 "LibraryName",
                 "loggerFactory",
+                "maxReplySize",
                 "password",
                 "proxy",
                 "reconnectRetryPolicy",
