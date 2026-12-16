@@ -53,4 +53,3 @@ virtual RESPite.Messages.RespReader.PairProjection<TState, TResult>.Invoke(ref T
 [SER102]static RESPite.Messages.RespValue.TryCaptureNext(object? owner, scoped ref RESPite.Messages.RespReader reader, out RESPite.Messages.RespValue value) -> bool
 [SER102]RESPite.Messages.RespValue.TryGetSpan(out System.ReadOnlySpan<byte> payload) -> bool
 [SER102]static RESPite.Messages.RespValue.explicit operator string?(RESPite.Messages.RespValue value) -> string?
-[SER009]virtual RESPite.Transports.DuplexTransport.RemoteEndPoint.get -> System.Net.EndPoint?

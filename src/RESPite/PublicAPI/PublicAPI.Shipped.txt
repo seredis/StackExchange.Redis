@@ -235,3 +235,4 @@ RESPite.RespException.RespException(string! message) -> void
 [SER009]virtual RESPite.Transports.TransportReceiver.OnClosed(System.Exception? fault) -> void
 [SER009]abstract RESPite.Transports.TransportReceiver.OnReceived(System.ReadOnlySpan<byte> payload) -> bool
 [SER009]RESPite.Transports.TransportReceiver.TransportReceiver() -> void
+[SER009]virtual RESPite.Transports.DuplexTransport.RemoteEndPoint.get -> System.Net.EndPoint?

@@ -3241,3 +3241,9 @@ StackExchange.Redis.RedisFeatures.ClusterSlotStats.get -> bool
 StackExchange.Redis.RedisFeatures.SetMemberExpiry.get -> bool
 StackExchange.Redis.RedisFeatures.SortedSetMove.get -> bool
 StackExchange.Redis.RedisFeatures.StringBitPositions.get -> bool
+virtual StackExchange.Redis.Configuration.DefaultOptionsProvider.MaxReplySize.get -> long
+virtual StackExchange.Redis.Configuration.Tunnel.BeforeAuthenticateAsync(System.Net.EndPoint! endpoint, System.Net.EndPoint! connectTo, StackExchange.Redis.ConnectionType connectionType, System.Net.Sockets.Socket? socket, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.IO.Stream?>
+[SER009]virtual StackExchange.Redis.Configuration.Tunnel.ConnectTransportAsync(System.Net.EndPoint! endpoint, System.Net.EndPoint! connectTo, StackExchange.Redis.ConnectionType connectionType, StackExchange.Redis.Configuration.TlsOptions tls, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<RESPite.Transports.DuplexTransport?>
+virtual StackExchange.Redis.Configuration.Tunnel.GetSocketConnectEndpointAsync(System.Net.EndPoint! endpoint, System.Net.EndPoint! connectTo, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Net.EndPoint?>
+StackExchange.Redis.ConfigurationOptions.MaxReplySize.get -> long
+StackExchange.Redis.ConfigurationOptions.MaxReplySize.set -> void
