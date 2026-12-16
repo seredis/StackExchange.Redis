@@ -137,6 +137,10 @@ Closed since the last update:
 
 ## Backlog (after the alpha)
 
+- **`RedisArrayIndex` ergonomics.** It converts to `int`/`long` only by explicit checked cast, and has no
+  `IComparable` or `<`/`>` operators, so `count > 0` goes through the implicit `ulong` conversion and comparing
+  with an `int` needs a cast. Additive options: comparison operators and `IComparable<RedisArrayIndex>`. Shipped
+  in 3.x, so additive only.
 - **Run `ActiveActiveCacheScenarioTests`** against a real Active-Active deployment: written and compiled,
   never executed (needs the fault-injector environment). It also asserts what the in-process servers cannot —
   that an inactive member's cache hears a write replicated from elsewhere.

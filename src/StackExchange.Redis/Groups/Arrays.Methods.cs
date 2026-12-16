@@ -94,7 +94,15 @@ public static partial class Arrays
         => arrays.Context.SendAsync<ReadOnlyLease<RedisValue>>(
             $"{RedisCommand.ARGETRANGE}{key}{start}{end}", flags, cancellationToken: cancellationToken);
 
-    /// <summary>ARLEN; the highest index in use, plus one.</summary>
+    /// <summary>
+    /// ARLEN; the notional length of the array: the highest index that holds a value, plus one.
+    /// </summary>
+    /// <remarks>
+    /// Arrays are sparse, so this is <b>not</b> the number of values, unlike <c>LengthAsync</c> on lists, hashes
+    /// and the other groups: with values only at indices 0 and 10, the length is 11. For the number of values,
+    /// use <see cref="CountAsync"/>.
+    /// </remarks>
+    /// <returns>The highest index in use plus one.</returns>
     /// <param name="arrays">The array command group.</param>
     /// <param name="key">The array.</param>
     /// <param name="flags">Command flags.</param>
@@ -103,7 +111,14 @@ public static partial class Arrays
         => arrays.Context.SendAsync<RedisArrayIndex>(
             $"{RedisCommand.ARLEN}{key}", flags, cancellationToken: cancellationToken);
 
-    /// <summary>ARCOUNT; how many slots hold a value.</summary>
+    /// <summary>
+    /// ARCOUNT; the number of values in the array: how many indices hold a value.
+    /// </summary>
+    /// <remarks>
+    /// Arrays are sparse, so this can be much smaller than <see cref="LengthAsync"/>: with values only at
+    /// indices 0 and 10, the count is 2 and the length is 11.
+    /// </remarks>
+    /// <returns>How many indices hold a value.</returns>
     /// <param name="arrays">The array command group.</param>
     /// <param name="key">The array.</param>
     /// <param name="flags">Command flags.</param>
