@@ -15,6 +15,33 @@ public class MaxReplySizeUnitTests(ITestOutputHelper log)
     private const long DefaultLimit = 2L * 1024 * 1024 * 1024;
 
     [Fact]
+    public void NestingWithinTheLimitIsMaterialized()
+    {
+        var reader = Nested(RedisResult.MaxNestingDepth);
+        Assert.True(RedisResult.TryCreate(ref reader, out var result));
+        for (int i = 0; i < RedisResult.MaxNestingDepth; i++) result = Assert.Single((RedisResult[])result!)!;
+        Assert.Equal(1, (int)result!);
+    }
+
+    // materializing recurses per level; unbounded, a few hundred KB of "*1\r\n" overflows the stack and kills the process
+    [Theory]
+    [InlineData(RedisResult.MaxNestingDepth + 1)]
+    [InlineData(200_000)]
+    public void NestingBeyondTheLimitIsRefused(int depth)
+    {
+        var reader = Nested(depth);
+        Assert.False(RedisResult.TryCreate(ref reader, out _));
+    }
+
+    private static RESPite.Messages.RespReader Nested(int depth)
+    {
+        var payload = new StringBuilder();
+        for (int i = 0; i < depth; i++) payload.Append("*1\r\n");
+        payload.Append(":1\r\n");
+        return new RESPite.Messages.RespReader(Encoding.ASCII.GetBytes(payload.ToString()));
+    }
+
+    [Fact]
     public void DefaultIs2GiB()
     {
         Assert.Equal(DefaultLimit, new ConfigurationOptions().MaxReplySize);

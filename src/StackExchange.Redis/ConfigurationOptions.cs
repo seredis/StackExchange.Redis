@@ -723,8 +723,9 @@ namespace StackExchange.Redis
         /// amount of memory for one reply.
         /// </para>
         /// <para>
-        /// The default (<see cref="DefaultOptionsProvider.MaxReplySize"/>) is 2 GiB. Lower it to be more cautious, or
-        /// raise it if you legitimately read larger replies.
+        /// The default (<see cref="DefaultOptionsProvider.MaxReplySize"/>) is 2 GiB. Lower it to be more cautious.
+        /// Zero or negative means no configured limit; whatever the setting, a single reply can never be larger than the
+        /// largest array .NET supports (just under 2 GiB), and a larger one fails the connection too.
         /// </para>
         /// </remarks>
         public long MaxReplySize

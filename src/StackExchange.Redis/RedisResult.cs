@@ -107,6 +107,16 @@ namespace StackExchange.Redis
         /// Designed to be usable outside of the IO-processing pipeline: the buffers are standalone, etc.
         /// </summary>
         internal static bool TryCreate(ref RespReader reader, [NotNullWhen(true)] out RedisResult? redisResult)
+            => TryCreate(0, ref reader, out redisResult);
+
+        /// <summary>
+        /// The deepest nesting of aggregates materialized as a <see cref="RedisResult"/>. Materializing recurses per level,
+        /// so an unbounded depth lets a reply of nothing but <c>*1\r\n</c> overflow the stack, which takes down the process
+        /// rather than the connection. Real replies nest a handful of levels deep.
+        /// </summary>
+        internal const int MaxNestingDepth = 512;
+
+        private static bool TryCreate(int depth, ref RespReader reader, [NotNullWhen(true)] out RedisResult? redisResult)
         {
             reader.MovePastBof();
             try
@@ -138,10 +148,17 @@ namespace StackExchange.Redis
                         return true;
                     }
 
+                    if (depth >= MaxNestingDepth)
+                    {
+                        throw new InvalidOperationException("RESP protocol failure: reply nested too deeply");
+                    }
+
+                    var childDepth = depth + 1;
                     var arr = reader.ReadPastArray(
-                        static (ref RespReader r) =>
+                        ref childDepth,
+                        static (ref int d, ref RespReader r) =>
                         {
-                            if (!TryCreate(ref r, out var result))
+                            if (!TryCreate(d, ref r, out var result))
                             {
                                 return null!; // Will be caught by null check below
                             }

@@ -134,13 +134,24 @@ public struct RespScanState
 
             if (reader.IsNonNullAggregate) ApplyAggregateRules(ref reader);
 
-            if (_streamingAggregateDepth == 0) _delta += reader.Delta();
+            if (_streamingAggregateDepth == 0)
+            {
+                // long: two large aggregate headers can sum past int; more outstanding elements than int can count
+                // (each at least 3 bytes) is more than any buffer could ever complete, so it is a protocol failure
+                long delta = (long)_delta + reader.Delta();
+                if (delta is > int.MaxValue or < -1) ThrowOutOfRange();
+                _delta = (int)delta;
+            }
         }
 
         var bytesRead = reader.BytesConsumed - startOffset;
         _totalBytes += bytesRead;
         return bytesRead;
     }
+
+    [DoesNotReturn]
+    private static void ThrowOutOfRange()
+        => throw new InvalidOperationException("RESP protocol failure: outstanding element count out of range");
 
     private void ApplyAggregateRules(ref RespReader reader)
     {
