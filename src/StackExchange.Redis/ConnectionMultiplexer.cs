@@ -1780,7 +1780,7 @@ namespace StackExchange.Redis
             log.LogInformationEndpointSummaryHeader();
             foreach (var server in tmp)
             {
-                log.LogInformationServerSummary(server.Summary(), server.GetCounters(), server.GetProfile());
+                log.LogInformationServerSummary(server.Summary(), new(server.GetCounters()), server.GetProfile());
             }
             log.LogInformationTimeoutsSummary(
                 Volatile.Read(ref syncTimeouts),
