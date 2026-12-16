@@ -203,6 +203,11 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-16: log values never expose an object graph (#3468 from `main`).** A structured-logging provider
+  can serialize a logged object's whole graph, and on `main` a `PhysicalBridge` reached the password through
+  `Multiplexer.Configuration` (#3467). v4 had no bridge (`LogInformationResurrecting` already took a string) but
+  still logged `ServerCounters` raw in the server summary; it is now wrapped in `ServerCountersLogValue`.
+  `LoggerValueTests` came over unchanged: the reflection check fails on v4 without the wrapper.
 - **2026-12-16: unsubscribe after a role change (#3465 from `main`) - pinning tests only.** On `main` an
   unsubscribe carried the subscription's primary/replica preference, so after a role swap the client refused to
   send it to the connection that owned the subscription. v4 already unsubscribes on the owning server, and both
