@@ -233,7 +233,8 @@ namespace StackExchange.Redis
             {
                 try
                 {
-                    logging.Log?.LogInformationResponse(bridge?.Name, message.CommandAndKey, result);
+                    // formatted now: the result points into a pooled arena that is reset once this reply is processed
+                    logging.Log?.LogInformationResponse(bridge?.Name, message.CommandAndKey, result.ToString());
                 }
                 catch { }
             }

@@ -8,7 +8,9 @@ namespace StackExchange.Redis;
 
 internal static partial class LoggerExtensions
 {
-    // Helper structs for complex ToString() calls
+    // Helper structs for complex ToString() calls. Pass these, never the objects themselves: a structured-logging
+    // provider may serialize an object's whole graph, and some graphs reach the configuration string, password
+    // included (via ConnectionMultiplexer.Configuration, for example). These expose nothing but ToString().
     internal readonly struct EndPointLogValue(EndPoint? endpoint)
     {
         public override string ToString() => Format.ToString(endpoint);
@@ -22,6 +24,16 @@ internal static partial class LoggerExtensions
     internal readonly struct ConfigurationOptionsLogValue(ConfigurationOptions options)
     {
         public override string ToString() => options.ToString(includePassword: false);
+    }
+
+    internal readonly struct BridgeLogValue(PhysicalBridge bridge)
+    {
+        public override string ToString() => bridge.ToString();
+    }
+
+    internal readonly struct ServerCountersLogValue(ServerCounters counters)
+    {
+        public override string ToString() => counters.ToString();
     }
 
     // manual extensions
@@ -494,7 +506,7 @@ internal static partial class LoggerExtensions
         Level = LogLevel.Information,
         EventId = 71,
         Message = "Response from {BridgeName} / {CommandAndKey}: {Result}")]
-    internal static partial void LogInformationResponse(this ILogger logger, string? bridgeName, string commandAndKey, RawResult result);
+    internal static partial void LogInformationResponse(this ILogger logger, string? bridgeName, string commandAndKey, string result);
 
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -609,7 +621,7 @@ internal static partial class LoggerExtensions
         Level = LogLevel.Information,
         EventId = 91,
         Message = "Resurrecting {Bridge} (retry: {RetryCount})")]
-    internal static partial void LogInformationResurrecting(this ILogger logger, PhysicalBridge bridge, long retryCount);
+    internal static partial void LogInformationResurrecting(this ILogger logger, BridgeLogValue bridge, long retryCount);
 
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -677,7 +689,7 @@ internal static partial class LoggerExtensions
         Level = LogLevel.Information,
         EventId = 102,
         Message = "Server summary: {ServerSummary}, counters: {ServerCounters}, profile: {ServerProfile}")]
-    internal static partial void LogInformationServerSummary(this ILogger logger, string serverSummary, ServerCounters serverCounters, string serverProfile);
+    internal static partial void LogInformationServerSummary(this ILogger logger, string serverSummary, ServerCountersLogValue serverCounters, string serverProfile);
 
     [LoggerMessage(
         Level = LogLevel.Information,
