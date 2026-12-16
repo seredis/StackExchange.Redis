@@ -229,6 +229,7 @@ RESPite.RespException.RespException(string! message) -> void
 [SER009]abstract RESPite.Transports.DuplexTransport.GetMemory(int sizeHint = 0) -> System.Memory<byte>
 [SER009]virtual RESPite.Transports.DuplexTransport.GetSpan(int sizeHint = 0) -> System.Span<byte>
 [SER009]virtual RESPite.Transports.DuplexTransport.IsEncrypted.get -> bool
+[SER009]virtual RESPite.Transports.DuplexTransport.RemoteEndPoint.get -> System.Net.EndPoint?
 [SER009]abstract RESPite.Transports.DuplexTransport.Start(RESPite.Transports.TransportReceiver! receiver) -> void
 [SER009]RESPite.Transports.TransportReceiver
 [SER009]virtual RESPite.Transports.TransportReceiver.OnBatchEnd() -> void
