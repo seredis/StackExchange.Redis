@@ -38,13 +38,28 @@ public partial interface IDatabase
     RedisValue[] ArrayGetRange(RedisKey key, RedisArrayIndex start, RedisArrayIndex end, CommandFlags flags = CommandFlags.None);
 
     /// <summary>
-    /// Gets the notional length of the array.
+    /// Gets the notional length of the array (ARLEN): the highest index that holds a value, plus one.
     /// </summary>
+    /// <remarks>
+    /// Arrays are sparse, so this is <b>not</b> the number of values, unlike <see cref="ListLength"/> or
+    /// <see cref="HashLength"/>: with values only at indices 0 and 10, the length is 11. For the number of
+    /// values, use <see cref="ArrayCount"/>.
+    /// </remarks>
+    /// <param name="key">The array.</param>
+    /// <param name="flags">The flags to use for this operation.</param>
+    /// <returns>The highest index in use plus one.</returns>
     RedisArrayIndex ArrayLength(RedisKey key, CommandFlags flags = CommandFlags.None);
 
     /// <summary>
-    /// Gets the number of array cells that have values.
+    /// Gets the number of values in the array (ARCOUNT): how many indices hold a value.
     /// </summary>
+    /// <remarks>
+    /// Arrays are sparse, so this can be much smaller than <see cref="ArrayLength"/>: with values only at
+    /// indices 0 and 10, the count is 2 and the length is 11.
+    /// </remarks>
+    /// <param name="key">The array.</param>
+    /// <param name="flags">The flags to use for this operation.</param>
+    /// <returns>How many indices hold a value.</returns>
     RedisArrayIndex ArrayCount(RedisKey key, CommandFlags flags = CommandFlags.None);
 
     /// <summary>
