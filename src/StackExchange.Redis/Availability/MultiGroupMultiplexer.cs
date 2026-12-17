@@ -1022,7 +1022,9 @@ namespace StackExchange.Redis
             }
 
             public string ClientName => Active.ClientName;
+#pragma warning disable SER309 // public pass-through: includes the password by design
             public string Configuration => Active.Configuration;
+#pragma warning restore SER309
             public int TimeoutMilliseconds => Active.TimeoutMilliseconds;
 
             public long OperationCount

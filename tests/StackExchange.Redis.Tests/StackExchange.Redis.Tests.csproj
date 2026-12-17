@@ -20,6 +20,8 @@
          test body, only fail it. The round-trip unit tests use Timeout as a hang guard against the in-process
          transport, where failing is all that is wanted; threading the token through them buys nothing. -->
     <NoWarn>$(NoWarn);xUnit1069</NoWarn>
+    <!-- these tests check the round-trip text, password included, and have no real passwords to disclose -->
+    <NoWarn>$(NoWarn);SER309</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
