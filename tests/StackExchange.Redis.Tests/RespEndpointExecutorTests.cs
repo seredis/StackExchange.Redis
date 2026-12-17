@@ -296,6 +296,54 @@ public class RespEndpointExecutorTests
     }
 
     [Fact]
+    public async Task AFailedConnectLeavesTheBacklogInPlaceWhileItDecides()
+    {
+        // if what is waiting is to be kept, then it must never leave the queue: in between, the counters miss it, and
+        // another connect could complete and send newer commands first
+        var endpoint = new Endpoint { FailWith = new InvalidOperationException("nothing there") };
+        RespEndpointExecutor? executor = null;
+        var seen = new List<int>();
+        executor = new RespEndpointExecutor(
+            endpoint.ConnectAsync,
+            abortPendingOnConnectionFailure: () =>
+            {
+                lock (seen) seen.Add(executor!.BacklogCount);
+                return false;
+            });
+        await using (executor)
+        {
+            var pending = Wrap(executor).Strings.GetAsync("k").AsTask();
+            await WaitFor(() =>
+            {
+                lock (seen) return seen.Count != 0;
+            });
+
+            lock (seen) Assert.Equal(1, seen[0]);
+            Assert.Equal(1, executor.BacklogCount);
+            Assert.False(pending.IsCompleted);
+        }
+    }
+
+    [Fact]
+    public async Task DisposingFailsWhatARunWasHolding()
+    {
+        // a run takes what was queued before it, and hands it back if it can't be written; after a dispose nothing
+        // reads the queue, so those commands have to be failed instead
+        var endpoint = new Endpoint { Gate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var executor = new RespEndpointExecutor(endpoint.ConnectAsync);
+        var pending = Wrap(executor).Strings.GetAsync("k").AsTask();
+        var run = executor.PrepareRunAsync().AsTask();
+        Assert.Equal(0, executor.BacklogCount); // the run has it
+
+        await executor.DisposeAsync();
+        endpoint.Gate.SetResult(true);
+        Assert.False(await run);
+
+        Assert.Same(pending, await Task.WhenAny(pending, Task.Delay(5000, TestContext.Current.CancellationToken)));
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => pending);
+    }
+
+    [Fact]
     public async Task DisposingFailsWhatWasWaiting()
     {
         var endpoint = new Endpoint { Gate = new(TaskCreationOptions.RunContinuationsAsynchronously) };

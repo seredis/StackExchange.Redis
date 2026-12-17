@@ -37,14 +37,16 @@ public class ConnectFailTimeoutTests(ITestOutputHelper output) : TestBase(output
             server.Ping();
 
             // No need to delay, we're going to try a disconnected connection immediately so it'll fail...
-            conn.IgnoreConnect = true;
+            conn.AllowConnect = false;
             Log("simulating failure");
             server.SimulateConnectionFailure(SimulatedFailureType.All);
             Log("simulated failure");
-            conn.IgnoreConnect = false;
+            // ...and it has to still be disconnected when the ping is issued, so connecting stays forbidden until
+            // after it; otherwise the reconnect can win. AllowConnect, because this core doesn't read IgnoreConnect.
             Log("pinging - expect failure");
             Assert.Throws<RedisConnectionException>(() => server.Ping());
             Log("pinged");
+            conn.AllowConnect = true;
         }
 
         // Heartbeat should reconnect by now

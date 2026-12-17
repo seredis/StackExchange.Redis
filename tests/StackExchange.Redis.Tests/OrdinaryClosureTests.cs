@@ -193,8 +193,22 @@ public class OrdinaryClosureTests(ITestOutputHelper log)
 
             await Task.WhenAll(writers);
 
-            // and the connection still works afterwards: closures are recovered from, not just survived
-            await db.PingAsync();
+            // and the connection still works afterwards: closures are recovered from, not just survived. The last
+            // kill can land just before this, so a ping may still meet the connection it closed; what matters is
+            // that one gets through once the client has reconnected, well inside the deadline.
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (true)
+            {
+                try
+                {
+                    await db.PingAsync();
+                    break;
+                }
+                catch (RedisConnectionException) when (DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(50);
+                }
+            }
         }
         finally
         {
