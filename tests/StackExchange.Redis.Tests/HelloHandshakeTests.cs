@@ -103,6 +103,44 @@ public class HelloHandshakeTests(ITestOutputHelper log)
     }
 
     /// <summary>
+    /// On a cluster, neither key-based question is asked: there is no primary to elect, and a key in a slot that this
+    /// node does not own only earns a <c>-MOVED</c> (#2970). That holds from the very first handshake, because the
+    /// server type is settled before either is considered; v3 could only manage it from the second.
+    /// </summary>
+    [Theory]
+    [InlineData(ServerType.Cluster, true)]
+    [InlineData(ServerType.Cluster, false)]
+    [InlineData(ServerType.Standalone, true)]
+    [InlineData(ServerType.Standalone, false)]
+    public async Task NoKeyIsTouchedByAClusterHandshake(ServerType serverType, bool hello)
+    {
+        const string tieBreaker = "my-tie-breaker";
+        using var server = new RecordingServer(log) { ServerType = serverType };
+        if (serverType == ServerType.Cluster) server.AddEmptyNode(); // more than one node to dial
+        var config = server.GetClientConfig();
+        config.Protocol = RedisProtocol.Resp2;
+        config.TieBreaker = tieBreaker;
+        config.CommandMap = server.CreateCommandMap(except: hello ? ["INFO", "CONFIG"] : ["INFO", "CONFIG", "HELLO"]);
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        Assert.Equal(serverType, conn.GetServerSnapshot()[0].ServerType);
+
+        var tieBreakers = server.Recorded("GET").Where(args => args.Contains(tieBreaker));
+        var roleProbes = server.Recorded("SET").Where(args => args.Contains("replica-read-only"));
+        if (serverType == ServerType.Cluster)
+        {
+            Assert.Empty(tieBreakers);
+            Assert.Empty(roleProbes);
+        }
+        else
+        {
+            // the control: both really are asked elsewhere, so the above is not passing for want of a question
+            Assert.NotEmpty(tieBreakers);
+            Assert.Equal(hello, !roleProbes.Any()); // HELLO already said
+        }
+    }
+
+    /// <summary>
     /// Redis (7.4 through at least 8.x; valkey is unaffected) drops the error reply of a *failing* <c>AUTH</c>
     /// unless that AUTH is the first command in the pipelined batch, which desynchronizes every reply after it.
     /// During the handshake that means the tracer never gets its answer and the connection never becomes usable

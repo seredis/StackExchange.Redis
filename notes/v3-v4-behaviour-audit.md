@@ -166,8 +166,8 @@ Ordered roughly by how likely a v3 user is to notice.
 - NOSCRIPT recovery; LockTake/Extend/Release semantics; pub/sub ordering guarantees; keyspace-prefix
   behaviour; sync-vs-async parity.
 - Handshake wire-economy: the cluster-mode tie-breaker `GET` suppression and the "discover server
-  config only when undescribed" gate are preserved in `RespHandshake` (verified in source — but see
-  coverage gaps: no test pins the former any more).
+  config only when undescribed" gate are preserved in `RespHandshake` (the former
+  pinned by `HelloHandshakeTests.NoKeyIsTouchedByAClusterHandshake`).
 
 ## Suite comparison (2026-11-03)
 
@@ -194,8 +194,9 @@ end-to-end. Each is a candidate ticket, not a known bug:
    both backlog policies; it needed the #2919 fix above). **#3282 — mid-serialization batch write failure.** One
    difference from v3: under the default backlog policy, v3 re-sent the unwritten tail of a batch on the new
    connection; v4 writes a batch as one run, so the tail fails with `RedisConnectionException` instead.
-3. **Cluster tie-breaker probe suppression** (and the one-unslotted-first-round residue of #2970):
-   preserved in source, unpinned by tests.
+3. **Paid** (`HelloHandshakeTests.NoKeyIsTouchedByAClusterHandshake`), and it found a bug: with `HELLO` and `INFO` both
+   unavailable, a cluster was modelled as standalone, so it was probed. **Cluster tie-breaker probe suppression.**
+   v3's one unslotted first round (#2970) does not exist here: the server type is settled before either probe.
 4. **Paid in #3416** (`RequestBufferPoolTests.LargeRequestsAreBufferedInTheConfiguredPoolAndReturnedOnce`).
    **`RequestBufferPool` rents-vs-returns accounting over live traffic** (the old
    `RenderedArgsLeakTests`); the pool is still consumed (`RespTransportFactory`), only property
