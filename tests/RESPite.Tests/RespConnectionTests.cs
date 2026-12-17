@@ -743,6 +743,107 @@ public class RespConnectionTests
     }
 
     /// <summary>
+    /// A transport has a single logical writer, and flushing is part of writing: one that keeps no lock of its own must
+    /// not be staged to, or flushed again, while it is flushing. Getting that wrong sent the same bytes twice, and so
+    /// gave every later caller somebody else's reply.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATransportIsNotWrittenToWhileItIsFlushing(bool combineWrites)
+    {
+        using var flushing = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var transport = new UnsynchronizedTransport(() =>
+        {
+            flushing.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        });
+        var connection = new RespConnection(transport) { CombineWrites = combineWrites };
+
+        var first = new Thread(() => connection.Send(Message("A")));
+        first.Start();
+        Assert.True(flushing.Wait(TimeSpan.FromSeconds(10)));
+
+        var second = new Thread(() => connection.Send(Message("B")));
+        second.Start();
+        var early = transport.Overlapped.Wait(TimeSpan.FromMilliseconds(250)); // it has every chance to get in
+        release.Set();
+        first.Join();
+        second.Join();
+
+        Assert.False(early, "the transport was used while it was flushing");
+        Assert.False(transport.Overlapped.IsSet, "the transport was used while it was flushing");
+        Assert.Equal("AB", transport.Sent); // and both went out, once each
+
+        static InterruptedMessage Message(string request) => new(static () => { }, request);
+    }
+
+    /// <summary>A flush that throws leaves what was sent unknown, so it is a failed write like any other.</summary>
+    [Fact]
+    public void AFailedFlushTakesTheConnectionOutOfUse()
+    {
+        var fault = new InvalidOperationException("simulated: flush failed");
+        var connection = new RespConnection(new UnsynchronizedTransport(() => throw fault));
+        var message = TextMessage.For("A");
+
+        connection.Send(message);
+
+        Assert.Same(fault, Assert.ThrowsAny<Exception>(() => message.GetResult(message.Token)).GetBaseException());
+        Assert.True(connection.IsClosed);
+        Assert.Equal(0, connection.PendingCount);
+        Assert.False(connection.Send(TextMessage.For("B")));
+    }
+
+    /// <summary>A transport with no locking, written to the letter of the contract; it notices being used twice at once.</summary>
+    private sealed class UnsynchronizedTransport(Action onFirstFlush) : DuplexTransport
+    {
+        private readonly byte[] _staged = new byte[1024];
+        private Action? _onFirstFlush = onFirstFlush;
+        private int _count, _flushing;
+
+        internal readonly ManualResetEventSlim Overlapped = new();
+
+        internal string Sent = "";
+
+        private void Check()
+        {
+            if (Volatile.Read(ref _flushing) != 0) Overlapped.Set();
+        }
+
+        public override Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            Check();
+            return _staged.AsMemory(_count);
+        }
+
+        public override void Advance(int count)
+        {
+            Check();
+            _count += count;
+        }
+
+        public override bool Flush()
+        {
+            if (Interlocked.Exchange(ref _flushing, 1) != 0) Overlapped.Set();
+            if (_count != 0)
+            {
+                Sent += Encoding.UTF8.GetString(_staged, 0, _count);
+                Interlocked.Exchange(ref _onFirstFlush, null)?.Invoke();
+                _count = 0;
+            }
+            Volatile.Write(ref _flushing, 0);
+            return true;
+        }
+
+        public override void Start(TransportReceiver receiver)
+        {
+        }
+
+        public override ValueTask DisposeAsync() => default;
+    }
+
+    /// <summary>
     /// A close can come from any thread, including while the read loop is part-way through a reply; the memory that
     /// reply is in must not go back to the pool, where somebody else can write over it, until the read loop is done.
     /// </summary>
@@ -774,10 +875,10 @@ public class RespConnectionTests
     {
         private readonly Action _interrupt;
 
-        internal InterruptedMessage(Action interrupt)
+        internal InterruptedMessage(Action interrupt, string request = "X")
         {
             _interrupt = interrupt;
-            SetRequest(Encoding.UTF8.GetBytes("X"), null, default);
+            SetRequest(Encoding.UTF8.GetBytes(request), null, default);
         }
 
         internal string? Seen;

@@ -98,6 +98,9 @@ internal sealed class StreamDuplexTransport : DuplexTransport
     }
 
     /// <inheritdoc/>
+    internal override bool SynchronizesWrites => _writer.SynchronizesWrites;
+
+    /// <inheritdoc/>
     internal override bool FlushAlone()
     {
         if (_inlineSends) _writer.FlushInline();
