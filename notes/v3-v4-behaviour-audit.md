@@ -202,8 +202,8 @@ end-to-end. Each is a candidate ticket, not a known bug:
    `RenderedArgsLeakTests`); the pool is still consumed (`RespTransportFactory`), only property
    round-trip is tested. A sibling bug (the configured *response* pool being silently ignored) was
    caught and fixed in-branch by a strengthened test — this is exactly the class of regression to pin.
-5. **Caller-array aliasing across deferred batch `ExecuteResp` calls** — guaranteed by construction
-   (arguments render to bytes at call time), near-covered, no exact end-to-end twin.
+5. **Paid** (`RenderedArgsAliasingTests`, v3's own, unchanged). **Caller-array aliasing across deferred batch
+   `ExecuteResp` calls**: arguments render to bytes at call time.
 6. **Paid** (`OrdinaryClosureTests`: refused re-dials, deterministically, and callers plus a subscription racing
    server-side kills, client-side simulated failures and disposal). Re-pinning it found two bugs, both fixed:
    background connection work raising `InternalError` for ordinary connection failures, and a close racing a
@@ -214,13 +214,14 @@ end-to-end. Each is a candidate ticket, not a known bug:
    v3's full set again through the server groups, which the legacy `IServer` methods also use).
    **Per-subcommand retry categories** (MEMORY PURGE, SLOWLOG GET, CONFIG GET): overrides verified
    present in source; only CLUSTER NODES kept a direct test.
-8. **`BeforeSocketConnect` effect**: the test now only counts invocations; verified in source that the
-   callback runs against the real socket pre-connect (`RespTransportFactory`), with the original
-   endpoint. The old writer's short-`GetSpan` torture tests are moot by construction (the new
+8. **Paid** (`ConfigTests.BeforeSocketConnect`): the callback is given the socket that is then used, before it connects,
+   and what it sets sticks. The old writer's short-`GetSpan` torture tests are moot by construction (the new
    serializer owns its buffers and never consumes an external `IBufferWriter`).
-9. **Per-command failure-annotation exception text** (old `ExceptionFactoryTests.MessageFail`): format
-   unpinned; the type contract (`RedisConnectionException`, transport fault as inner, never a raw
-   cancellation) is re-pinned in `ConnectionDroppedExceptionTests`.
+9. **Paid, and it was a live bug** (`TransportCloseTests.EachCommandGetsItsOwnExceptionWhenTheConnectionIsLost`,
+   `RetryEndToEndTests.WithRetry_RidesOutALostConnection`). **Per-command failure detail.** One exception described a
+   lost connection and every command was given that instance, without its own flags or sent status, so `WithRetry` would
+   not retry even a `GET`. Each now gets its own (`ExceptionFactory.PerCommand`, v3's `PerMessage`). The text is the
+   connection's, as it was in v3 for commands in flight; only v3's `Message.Fail` named the command.
 
 ## Fixed alongside this audit
 

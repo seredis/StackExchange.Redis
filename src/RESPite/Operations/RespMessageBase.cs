@@ -232,6 +232,10 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
     {
     }
 
+    /// <summary>Make a fault this operation's own, before anybody sees it.</summary>
+    /// <param name="fault">What it failed with, which other operations on the same connection may have been given too.</param>
+    protected virtual Exception DescribeFault(Exception fault) => fault;
+
     /// <summary>Whether an async consumer attached a continuation, rather than blocking on the result.</summary>
     /// <remarks>
     /// <b>One-way and only ever a positive claim.</b> A continuation is attached exactly once, by the
@@ -609,6 +613,7 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
 
     private bool Fail(Exception exception, bool definite, bool inline = false)
     {
+        exception = DescribeFault(exception);
         Mark(definite);
         OnFinished(exception);
         if (inline || HasFlag(Flag_InlineContinuation))

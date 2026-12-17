@@ -531,6 +531,10 @@ namespace StackExchange.Redis
         protected override void OnSent() => Profile?.SetRequestSent();
 
         /// <inheritdoc/>
+        protected override Exception DescribeFault(Exception fault)
+            => ExceptionFactory.PerCommand(fault, _flags, (CommandStatus)Diagnostics.Status);
+
+        /// <inheritdoc/>
         /// <remarks>
         /// <b>Finished, not consumed.</b> The record is pushed to its session here rather than when the
         /// caller reads the result, because a fire-and-forget command has no reader and would otherwise
