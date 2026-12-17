@@ -204,22 +204,27 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         }
         catch (Exception ex)
         {
-            // FIRST, and nothing that can fail before it; see _writeFault
-            Volatile.Write(ref _writeFault, ex);
-
-            try
-            {
-                ex = CreateWriteFault(ex);
-                Volatile.Write(ref _writeFault, ex);
-            }
-            catch
-            {
-                // no memory to describe it with, so the original will do
-            }
-
             // in case it never reached the queue, where the close would find it
-            TryFail(message, token, ex, definite: false);
+            TryFail(message, token, SetWriteFault(ex), definite: false);
         }
+    }
+
+    private Exception SetWriteFault(Exception ex)
+    {
+        // FIRST, and nothing that can fail before it; see _writeFault
+        Volatile.Write(ref _writeFault, ex);
+
+        try
+        {
+            ex = CreateWriteFault(ex);
+            Volatile.Write(ref _writeFault, ex);
+        }
+        catch
+        {
+            // no memory to describe it with, so the original will do
+        }
+
+        return ex;
     }
 
     private static void TryFail(IRespMessage message, short token, Exception fault, bool definite)
@@ -571,6 +576,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     private void ExitWrite()
     {
         if (!_inbox.IsEmpty) DrainInboxLocked();
+        FlushLocked();
         Monitor.Exit(_writeLock);
         if (!_inbox.IsEmpty) FinishCombining();
         CloseIfWriteFailed();
@@ -587,6 +593,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             try
             {
                 DrainInboxLocked();
+                FlushLocked();
             }
             finally
             {
@@ -595,6 +602,36 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         }
 
         CloseIfWriteFailed();
+    }
+
+    /// <summary>Send what has been staged, if releasing the write lock did not; see <see cref="FlushLocked"/>.</summary>
+    private void FlushWritten(bool alone)
+    {
+        if (!_transport.SynchronizesWrites) return;
+        if (alone) _transport.FlushAlone();
+        else _transport.Flush();
+    }
+
+    /// <summary>Send what has been staged, before the write lock is released. Caller holds the write lock.</summary>
+    /// <remarks>
+    /// A transport that synchronizes its own writes is flushed outside the lock instead (<see cref="FlushWritten"/>),
+    /// which keeps the critical section short. Any other is owed the single writer its contract promises: flushed while
+    /// another thread stages or flushes, it can send a request twice or tear one, and every reply after that goes to the
+    /// wrong caller. The holder does it for everybody it wrote for, so nobody waits for the lock only to flush.
+    /// </remarks>
+    private void FlushLocked()
+    {
+        if (_transport.SynchronizesWrites || IsClosed) return;
+        try
+        {
+            _transport.Flush();
+        }
+        catch (Exception ex)
+        {
+            // what reached the wire is anybody's guess, which is a failed write like any other; the close that follows
+            // the lock's release completes everything that was waiting for a reply
+            SetWriteFault(ex);
+        }
     }
 
     /// <summary>Write, in order, everything senders left for the lock holder. Caller holds the write lock.</summary>
@@ -851,7 +888,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
                 // busy: leave it for the holder, and make sure there still is one (see _inbox)
                 _inbox.Enqueue(new(message, message.Token));
                 FinishCombining();
-                _transport.Flush();
+                FlushWritten(alone: false);
                 return true;
             }
 
@@ -886,13 +923,12 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             ExitWrite();
         }
 
-        // OUTSIDE the lock. The bytes are already committed to the outbound buffer in queue order, so
+        // OUTSIDE the lock, if the transport can take that. The bytes are already committed to the outbound buffer in queue order, so
         // signalling the writer is not order-sensitive; another sender flushing first simply carries ours
         // out with theirs, which is a win rather than a race. Keeping the critical section down to
         // "stamp, enqueue, memcpy" is the point of the whole design - the old core serialises every
         // argument of every command inside its write lock, because that is where WriteTo runs.
-        if (alone) _transport.FlushAlone();
-        else _transport.Flush();
+        FlushWritten(alone);
         return true;
     }
 
@@ -986,8 +1022,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             ExitWrite();
         }
 
-        if (alone) _transport.FlushAlone();
-        else _transport.Flush();
+        FlushWritten(alone);
         return true;
     }
 
@@ -1083,8 +1118,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             ExitWrite();
         }
 
-        if (alone) _transport.FlushAlone();
-        else _transport.Flush();
+        FlushWritten(alone);
         return true;
     }
 
@@ -1176,8 +1210,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             ExitWrite();
         }
 
-        if (alone) _transport.FlushAlone();
-        else _transport.Flush();
+        FlushWritten(alone);
         return true;
     }
 
@@ -1226,8 +1259,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             ExitWrite();
         }
 
-        if (alone) _transport.FlushAlone();
-        else _transport.Flush();
+        FlushWritten(alone);
         return true;
     }
 
@@ -1304,8 +1336,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             ExitWrite();
         }
 
-        if (alone) _transport.FlushAlone();
-        else _transport.Flush();
+        FlushWritten(alone);
         return true;
     }
 
@@ -1366,8 +1397,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             ExitWrite();
         }
 
-        if (alone) _transport.FlushAlone();
-        else _transport.Flush();
+        FlushWritten(alone);
         return true;
     }
 

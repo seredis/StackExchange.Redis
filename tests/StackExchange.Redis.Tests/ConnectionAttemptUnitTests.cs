@@ -200,7 +200,11 @@ public class ConnectionAttemptUnitTests(ITestOutputHelper output)
             // v4 has no ResetNonConnected (v3's initial-connect retry path); the library gives up on an attempt in
             // flight when the endpoint's executor is disposed, which retiring the endpoint does - so retire it while
             // one IS in flight: the initial attempt has timed out by now, and the retry may not have started yet
-            await WaitForAsync(() => conn.Connections.InteractiveEndpoint(endpoint).IsDialling);
+            // - and one that has only just started: the last one can still be tidying up after its own timeout, and
+            // retiring the endpoint then abandons nothing
+            var executor = conn.Connections.InteractiveEndpoint(endpoint);
+            await WaitForAsync(() => !executor.IsDialling);
+            await WaitForAsync(() => executor.IsDialling, 20000);
             await conn.Connections.RetireEndpointAsync(endpoint);
 
             await WaitForAsync(() => attempts.Any(a => a.FailureType == ConnectionFailureType.ConnectionDisposed));
