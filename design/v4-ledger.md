@@ -104,18 +104,6 @@ Closed since the last update:
   for a sibling race first if it recurs.
 - **`RespHashImportProbeTests.AConnectionLocalPreambleIsTheScriptSeamWithADifferentScope`** — once,
   Windows, PR #3427 (2026-12-04), a ledger-only change; green on re-run.
-- **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu), 2026-10-12
-  (Windows net10.0), and again 2026-12-04 (Ubuntu, PR #3424, a docs-only change: `ChurnDoesNotDisableTheCache`
-  benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), and 2026-12-05 (Ubuntu, PR #3431, also
-  docs-only: the same case, 16 sent, 10 KiB inbound). Not reproducible: 400 looped runs of the case on Windows
-  and 2000 on Linux (4 CPUs, as CI) were clean. **The test now diagnoses itself**: a watchdog logs, after 2.5s
-  without progress, the client's byte counters and transport state beside the server's `CLIENT LIST` line for
-  the connection. Client staged more than the server's `tot-net-in` = the write half; server's `tot-net-out`
-  more than the client received = the read half; both agree with the server on `cmd=set` = server-side (an
-  induced `CLIENT PAUSE WRITE` reproduces the exact CI shape and reads that way). Read the next CI failure's
-  log before anything else.
-- **`ConnectionAttemptUnitTests.AbandonedAttemptIsNotReportedAsAFailureToConnect`** (RESP2, net10.0) — once,
-  Ubuntu, 2026-12-13, PR #3462 (notes only): `Condition not met before timeout` after 19s. First sighting.
 - **`QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`** — 2026-10-08 (net8.0, full
   suite) and again 2026-11-13 (Windows push run of 0d18c571, RESP2, `Assert.True` failure). It asserts the
   per-command tasks are settled when `ExecuteAsync` returns, which the retrying transaction executor
@@ -200,6 +188,12 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-17: the "nothing inbound" stall was an empty page at the front of the send buffer.** `CycleBuffer` sizes a
+  page from the previous one, so a small page could be emptied, be too small for the next write, and be trimmed to
+  nothing with a bigger one added after it. It was then offered as "no data": the writer went idle with requests still
+  to send, for the rest of that connection's life. Found from the watchdog in `RespCacheChurnTests` (12,609 bytes
+  committed, writer idle, and exactly that many missing at the server). Also in 3.x since 3.0.7.
+  `CycleBufferTests.CommittedDataIsAlwaysOffered`.
 - **2026-12-17: a close no longer frees the receive buffer while a reply is being read from it.** `Close` can run on
   any thread and released `_inbound` itself, so a reply being parsed could be read out of memory already back in the
   pool. Whichever finishes last now releases it (`RespConnection._receiveState`). Found by tightening
