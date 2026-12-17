@@ -101,8 +101,6 @@ Closed since the last update:
   Ubuntu push run of 079192e0 (2026-12-04), a commit that does not touch that path; green on every run
   either side. Same class as the `ServerTakesPrecendenceOverSnapshot` overwrite fixed in #3360, so check
   for a sibling race first if it recurs.
-- **`RespHashImportProbeTests.AConnectionLocalPreambleIsTheScriptSeamWithADifferentScope`** — once,
-  Windows, PR #3427 (2026-12-04), a ledger-only change; green on re-run.
 - **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu), 2026-10-12
   (Windows net10.0), and again 2026-12-04 (Ubuntu, PR #3424, a docs-only change: `ChurnDoesNotDisableTheCache`
   benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), and 2026-12-05 (Ubuntu, PR #3431, also
@@ -197,6 +195,9 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-17: a same-endpoint `MOVED` no longer dials twice.** If a command had already reconnected while the drop was
+  being recorded, the forced dial replaced that connection without closing it. Found from `MovedUnitTests` failing
+  when run alone on net481. `MovedToSameEndpoint_DoesNotDialAgainIfAlreadyReconnected`.
 - **2026-12-17: a failed read reaches callers as `RedisConnectionException`, as in v3.** They were given whatever the
   stream threw: an `IOException`, or a cancellation that looked like their own. `AFailedReadIsAConnectionFailure`.
 - **2026-12-17: a custom `DuplexTransport` is flushed under the write lock again, as in v3.** v4 flushed after releasing
