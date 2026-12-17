@@ -64,12 +64,6 @@ public class SharedConnectionFixture : IDisposable
             set => _inner.AllowConnect = value;
         }
 
-        public bool IgnoreConnect
-        {
-            get => _inner.IgnoreConnect;
-            set => _inner.IgnoreConnect = value;
-        }
-
         public ServerSelectionStrategy ServerSelectionStrategy => _inner.ServerSelectionStrategy;
 
         public ServerEndPoint GetServerEndPoint(EndPoint endpoint) => _inner.GetServerEndPoint(endpoint);
