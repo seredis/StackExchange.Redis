@@ -207,6 +207,8 @@ public partial class RespHashImportProbeTests(ITestOutputHelper output, SharedCo
         // this probe got wrong, by predicting OnEstablished was never called and "proving" it with a gate
         // that threw. It passed, which means the throw went somewhere unseen rather than that the call
         // never happened. Counting is the honest instrument; throwing on a background reply path is not.
+        // It is told by a continuation of its own, so the commands can be back first.
+        for (var i = 0; i < 100 && Volatile.Read(ref gate.Established) == 0; i++) await Task.Delay(50);
         Assert.True(gate.Established == 1, gate.Describe());
         Assert.Equal("user0", await db.HashGetAsync(k1, "name"));
         Assert.Equal(30, (int)await db.HashGetAsync(k1, "age"));

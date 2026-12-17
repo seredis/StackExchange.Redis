@@ -261,7 +261,7 @@ public class SentinelInitialUnavailablePrimaryUnitTests(ITestOutputHelper log)
         config.Tunnel = InProcessSentinelServer.CreateTunnel(data, sentinel);
         config.AbortOnConnectFail = false;
         config.ConnectRetry = 1;
-        config.ConnectTimeout = 250;
+        config.ConnectTimeout = 1000; // a busy machine can miss less, and then the client is seeded as if no sentinel had answered
         config.SyncTimeout = 500;
         config.ConfigCheckSeconds = 1;
         return config;

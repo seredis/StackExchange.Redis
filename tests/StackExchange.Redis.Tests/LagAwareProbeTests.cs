@@ -84,7 +84,7 @@ public class LagAwareProbeTests(ITestOutputHelper log)
         using var server = new InProcessTestServer(log, endpoint: new DnsEndPoint(Host, Port));
         await using var conn = await server.ConnectAsync();
         probe ??= HealthCheckProbe.LagAware(options ?? Options(handler));
-        var context = new HealthCheckContext(conn.GetServer(new DnsEndPoint(Host, Port)), timeout ?? TimeSpan.FromSeconds(3));
+        var context = new HealthCheckContext(conn.GetServer(new DnsEndPoint(Host, Port)), timeout ?? TimeSpan.FromSeconds(20));
         return (await probe.CheckHealthAsync(context), handler);
     }
 

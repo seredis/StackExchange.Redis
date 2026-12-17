@@ -166,8 +166,8 @@ Ordered roughly by how likely a v3 user is to notice.
 - NOSCRIPT recovery; LockTake/Extend/Release semantics; pub/sub ordering guarantees; keyspace-prefix
   behaviour; sync-vs-async parity.
 - Handshake wire-economy: the cluster-mode tie-breaker `GET` suppression and the "discover server
-  config only when undescribed" gate are preserved in `RespHandshake` (verified in source — but see
-  coverage gaps: no test pins the former any more).
+  config only when undescribed" gate are preserved in `RespHandshake` (the former
+  pinned by `HelloHandshakeTests.NoKeyIsTouchedByAClusterHandshake`).
 
 ## Suite comparison (2026-11-03)
 
@@ -185,23 +185,25 @@ v3/v4 behaviour deltas.
 Regression tests born from production incidents that died with the old core and were not re-pinned
 end-to-end. Each is a candidate ticket, not a known bug:
 
-1. **#2919 — no misrouted replies when write teardown itself fails.** The
-   `ConnectionMultiplexer.BeforeWriteTeardown` seam still exists (its comment still cites #2919 and the
-   deleted `PhysicalConnection.PoisonWrite`) but nothing uses it — re-pinning looks intended and
-   unfinished. Frame-level integrity is covered structurally (`InterpolatedWriterFragmentTests`,
-   reply-pairing in the test executor), not the cross-caller misroute scenario.
-2. **#3282 — mid-serialization batch write failure**: the every-command-completes half is covered
-   (`ConnectionDroppedExceptionTests`); the fault-injected-mid-batch half (written vs unwritten, under
-   both backlog policies) is not.
-3. **Cluster tie-breaker probe suppression** (and the one-unslotted-first-round residue of #2970):
-   preserved in source, unpinned by tests.
+1. **Paid, and it was a live bug** (`RespConnectionTests.AFailedWrite*`,
+   `TransportCloseTests.AFailedWriteRecyclesTheConnectionRatherThanMisroutingReplies`). **#2919 — no misrouted replies
+   when a write fails.** A request was queued for its reply and then written; if the write threw, the entry stayed, the
+   connection carried on, and later callers got each other's replies. A failed write now takes the connection out of
+   use before anything that could itself fail. The unused `BeforeWriteTeardown` seam is gone.
+2. **Paid** (`TransportCloseTests.EveryCommandCompletesWhenTheWriteFailsPartWay`, for batches and transactions, under
+   both backlog policies; it needed the #2919 fix above). **#3282 — mid-serialization batch write failure.** One
+   difference from v3: under the default backlog policy, v3 re-sent the unwritten tail of a batch on the new
+   connection; v4 writes a batch as one run, so the tail fails with `RedisConnectionException` instead.
+3. **Paid** (`HelloHandshakeTests.NoKeyIsTouchedByAClusterHandshake`), and it found a bug: with `HELLO` and `INFO` both
+   unavailable, a cluster was modelled as standalone, so it was probed. **Cluster tie-breaker probe suppression.**
+   v3's one unslotted first round (#2970) does not exist here: the server type is settled before either probe.
 4. **Paid in #3416** (`RequestBufferPoolTests.LargeRequestsAreBufferedInTheConfiguredPoolAndReturnedOnce`).
    **`RequestBufferPool` rents-vs-returns accounting over live traffic** (the old
    `RenderedArgsLeakTests`); the pool is still consumed (`RespTransportFactory`), only property
    round-trip is tested. A sibling bug (the configured *response* pool being silently ignored) was
    caught and fixed in-branch by a strengthened test — this is exactly the class of regression to pin.
-5. **Caller-array aliasing across deferred batch `ExecuteResp` calls** — guaranteed by construction
-   (arguments render to bytes at call time), near-covered, no exact end-to-end twin.
+5. **Paid** (`RenderedArgsAliasingTests`, v3's own, unchanged). **Caller-array aliasing across deferred batch
+   `ExecuteResp` calls**: arguments render to bytes at call time.
 6. **Paid** (`OrdinaryClosureTests`: refused re-dials, deterministically, and callers plus a subscription racing
    server-side kills, client-side simulated failures and disposal). Re-pinning it found two bugs, both fixed:
    background connection work raising `InternalError` for ordinary connection failures, and a close racing a
@@ -212,13 +214,14 @@ end-to-end. Each is a candidate ticket, not a known bug:
    v3's full set again through the server groups, which the legacy `IServer` methods also use).
    **Per-subcommand retry categories** (MEMORY PURGE, SLOWLOG GET, CONFIG GET): overrides verified
    present in source; only CLUSTER NODES kept a direct test.
-8. **`BeforeSocketConnect` effect**: the test now only counts invocations; verified in source that the
-   callback runs against the real socket pre-connect (`RespTransportFactory`), with the original
-   endpoint. The old writer's short-`GetSpan` torture tests are moot by construction (the new
+8. **Paid** (`ConfigTests.BeforeSocketConnect`): the callback is given the socket that is then used, before it connects,
+   and what it sets sticks. The old writer's short-`GetSpan` torture tests are moot by construction (the new
    serializer owns its buffers and never consumes an external `IBufferWriter`).
-9. **Per-command failure-annotation exception text** (old `ExceptionFactoryTests.MessageFail`): format
-   unpinned; the type contract (`RedisConnectionException`, transport fault as inner, never a raw
-   cancellation) is re-pinned in `ConnectionDroppedExceptionTests`.
+9. **Paid, and it was a live bug** (`TransportCloseTests.EachCommandGetsItsOwnExceptionWhenTheConnectionIsLost`,
+   `RetryEndToEndTests.WithRetry_RidesOutALostConnection`). **Per-command failure detail.** One exception described a
+   lost connection and every command was given that instance, without its own flags or sent status, so `WithRetry` would
+   not retry even a `GET`. Each now gets its own (`ExceptionFactory.PerCommand`, v3's `PerMessage`). The text is the
+   connection's, as it was in v3 for commands in flight; only v3's `Message.Fail` named the command.
 
 ## Fixed alongside this audit
 

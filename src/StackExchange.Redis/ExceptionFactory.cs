@@ -184,6 +184,30 @@ namespace StackExchange.Redis
             return ex;
         }
 
+        /// <summary>
+        /// A connection failure is described once, for the connection, and fails everything that was using it. Give each
+        /// command its own copy, with its own flags and sent-status: without those, a retry policy has to assume that the
+        /// command must never be retried, and <see cref="Exception.Data"/> would be shared between unrelated callers.
+        /// </summary>
+        internal static Exception PerCommand(Exception fault, CommandFlags flags, CommandStatus status)
+        {
+            // a retry category means that it already describes one command (or says never to retry)
+            if (fault is not RedisConnectionException shared || (shared.Flags & CommandFlagsInternal.MaskRetryCategory) != 0)
+            {
+                return fault;
+            }
+
+            if (shared.CommandStatus != CommandStatus.Unknown) status = shared.CommandStatus;
+            var ex = new RedisConnectionException(shared.FailureType, flags, shared.Message, shared.InnerException, status)
+            {
+                MaintenanceType = shared.MaintenanceType,
+                HelpLink = shared.HelpLink,
+            };
+            foreach (System.Collections.DictionaryEntry entry in shared.Data) ex.Data[entry.Key] = entry.Value;
+            ex.Data[DataSentStatusKey] = status;
+            return ex;
+        }
+
         internal static Exception? PopulateInnerExceptions(ReadOnlySpan<ServerEndPoint> serverSnapshot)
         {
             var innerExceptions = new List<Exception>();

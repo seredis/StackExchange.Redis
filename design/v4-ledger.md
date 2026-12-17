@@ -67,12 +67,11 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **Test-coverage debts:** six regression pins (born from production incidents) that died with the old core
-  and were not re-pinned end-to-end — #2919 teardown misroute, #3282 mid-batch fault injection, cluster
-  tie-breaker probe suppression, and three more. (`RequestBufferPool` accounting over live traffic was one;
+- **Test-coverage debts:** three regression pins (born from production incidents) that died with the old core
+  and were not re-pinned end-to-end. (`RequestBufferPool` accounting over live traffic was one;
   #3416 pinned it with `RequestBufferPoolTests`. Per-subcommand retry categories were another, re-pinned
-  2026-12-05, as was "ordinary closure never raises `InternalError`".) Behaviour
-  is believed fine; each is a candidate ticket. The list with detail: `notes/v3-v4-behaviour-audit.md`.
+  2026-12-05, as was "ordinary closure never raises `InternalError`".) Don't
+  assume the behaviour is fine: re-pinning #2919, the closure contract and others each found a live bug. The list with detail: `notes/v3-v4-behaviour-audit.md`.
 - **Two-core leftovers:**
   - `Subscription._subscribed` / `IsSubscribed` / `AnySubscribed` now mean only "something subscribed
     this"; collapsing them changes the never-sent case — look, don't delete.
@@ -114,8 +113,6 @@ Closed since the last update:
   more than the client received = the read half; both agree with the server on `cmd=set` = server-side (an
   induced `CLIENT PAUSE WRITE` reproduces the exact CI shape and reads that way). Read the next CI failure's
   log before anything else.
-- **`ConnectionAttemptUnitTests.AbandonedAttemptIsNotReportedAsAFailureToConnect`** (RESP2, net10.0) — once,
-  Ubuntu, 2026-12-13, PR #3462 (notes only): `Condition not met before timeout` after 19s. First sighting.
 - **`QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`** — 2026-10-08 (net8.0, full
   suite) and again 2026-11-13 (Windows push run of 0d18c571, RESP2, `Assert.True` failure). It asserts the
   per-command tasks are settled when `ExecuteAsync` returns, which the retrying transaction executor
@@ -206,6 +203,32 @@ Newest first; closed entries are deleted (this file's git history holds them).
   reasons are beside the method); the groups keep their own token. Batches and transactions throw.
   `DatabaseCancellationTests` invokes every `IDatabaseAsync` command by reflection, so a new member that forgets the
   token fails. It also found that `Hashes.ScanNoValuesAsync` dropped the token on its page requests; fixed.
+- **2026-12-17: the "nothing inbound" stall was an empty page at the front of the send buffer.** `CycleBuffer` sizes a
+  page from the previous one, so a small page could be emptied, be too small for the next write, and be trimmed to
+  nothing with a bigger one added after it. It was then offered as "no data": the writer went idle with requests still
+  to send, for the rest of that connection's life. Found from the watchdog in `RespCacheChurnTests` (12,609 bytes
+  committed, writer idle, and exactly that many missing at the server). Also in 3.x since 3.0.7.
+  `CycleBufferTests.CommittedDataIsAlwaysOffered`.
+- **2026-12-17: a same-endpoint `MOVED` no longer dials twice.** If a command had already reconnected while the drop was
+  being recorded, the forced dial replaced that connection without closing it. Found from `MovedUnitTests` failing
+  when run alone on net481. `MovedToSameEndpoint_DoesNotDialAgainIfAlreadyReconnected`.
+- **2026-12-17: a failed read reaches callers as `RedisConnectionException`, as in v3.** They were given whatever the
+  stream threw: an `IOException`, or a cancellation that looked like their own. `AFailedReadIsAConnectionFailure`.
+- **2026-12-17: a custom `DuplexTransport` is flushed under the write lock again, as in v3.** v4 flushed after releasing
+  it, so a transport with no lock of its own could send a request twice, and every later caller got somebody else's
+  reply. The lock's holder now flushes before letting go; our stream transport has its own lock and is still flushed
+  outside ours (`DuplexTransport.SynchronizesWrites`). A `Flush` that throws is now a failed write.
+- **2026-12-17: a close no longer frees the receive buffer while a reply is being read from it.** `Close` can run on
+  any thread and released `_inbound` itself, so a reply being parsed could be read out of memory already back in the
+  pool. Whichever finishes last now releases it (`RespConnection._receiveState`). Found by tightening
+  `OrdinaryClosureTests`, which also showed callers getting a raw `InvalidOperationException` when a write raced a
+  close (now `SocketClosed`): 10 of 25 runs failed before, none of 50 after. Also in 4.0.237-alpha and earlier.
+- **2026-12-17: a failed write takes the connection out of use (#2919 again, in v4's core).** Re-pinning the audit debt
+  found that v4 had the bug: after a write that threw (no memory for a buffer, or a tunnel's transport throwing), the
+  request stayed queued and later callers on that connection got each other's replies. `RespConnection._writeFault` is
+  set before anything that can fail, stops further writes and reply matching, and the connection closes once the write
+  lock is released. The command fails with `RedisConnectionException`, not the raw exception. Same fix: with
+  `CombineWrites`, a failure writing for another sender left the write lock held. 4.0.237-alpha and earlier have both.
 - **2026-12-17: a failed connect no longer takes the backlog out of the queue to decide its fate.** When it was then
   kept, the gap let counters miss it (the `TotalOutstandingIncludesBacklogQueue` flake), and let another connect send
   newer commands first. Also, commands held by a batch or transaction that was waiting for the connection were put

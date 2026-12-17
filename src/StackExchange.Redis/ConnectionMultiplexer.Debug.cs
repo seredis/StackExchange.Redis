@@ -18,15 +18,6 @@ public partial class ConnectionMultiplexer
     }
 
     /// <summary>
-    /// Test seam: invoked immediately before a failed write attempts to tear the connection down.
-    /// Lets tests simulate the case that motivated <c>PhysicalConnection.PoisonWrite</c> - an
-    /// OutOfMemoryException landing in the failure path itself, so teardown never completes (#2919).
-    /// </summary>
-    internal volatile Action? BeforeWriteTeardown;
-
-    internal void OnBeforeWriteTeardown() => BeforeWriteTeardown?.Invoke();
-
-    /// <summary>
     /// Invoked by the garbage collector.
     /// </summary>
     ~ConnectionMultiplexer()
@@ -40,19 +31,8 @@ public partial class ConnectionMultiplexer
         set => AllowConnect = value;
     }
 
-    bool IInternalConnectionMultiplexer.IgnoreConnect
-    {
-        get => IgnoreConnect;
-        set => IgnoreConnect = value;
-    }
-
     /// <summary>
     /// For debugging: when not enabled, servers cannot connect.
     /// </summary>
     internal volatile bool AllowConnect = true;
-
-    /// <summary>
-    /// For debugging: when not enabled, end-connect is silently ignored (to simulate a long-running connect).
-    /// </summary>
-    internal volatile bool IgnoreConnect;
 }

@@ -1,5 +1,8 @@
+using System;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace StackExchange.Redis.Tests;
@@ -221,5 +224,58 @@ public class MovedUnitTests(ITestOutputHelper log)
 
         // Verify reconnection occurred
         Assert.Equal(initialConnectionCount + 1, testServer.TotalClientCount);
+    }
+
+    /// <summary>
+    /// Something else can reconnect while a same-endpoint MOVED is still being recorded. Dialling again then replaced
+    /// that connection with another, and never closed it.
+    /// </summary>
+    [Fact]
+    public async Task MovedToSameEndpoint_DoesNotDialAgainIfAlreadyReconnected()
+    {
+        RedisKey key = Me();
+        using var testServer = new MovedTestServer(triggerKey: key, log: log);
+        var logger = new OnConnectionIssue();
+        var config = testServer.GetClientConfig(withPubSub: false);
+        config.LoggerFactory = logger;
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        var db = conn.GetDatabase();
+        await db.PingAsync();
+        var before = testServer.TotalClientCount;
+
+        // logged between the old connection being dropped and its replacement being dialled
+        logger.Callback = () => db.Ping();
+        Assert.True(await db.StringSetAsync(key, "value"));
+        Assert.True(logger.Called, "the connection issue was not logged, so this did not test anything");
+        await db.PingAsync();
+
+        Assert.Equal(before + 1, testServer.TotalClientCount);
+    }
+
+    private sealed class OnConnectionIssue : ILoggerFactory, ILogger
+    {
+        private Action? _callback;
+
+        public Action? Callback
+        {
+            set => Volatile.Write(ref _callback, value);
+        }
+
+        public bool Called { get; private set; }
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (eventId.Id == 89 && Interlocked.Exchange(ref _callback, null) is { } callback)
+            {
+                callback();
+                Called = true;
+            }
+        }
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public ILogger CreateLogger(string categoryName) => this;
+        public void AddProvider(ILoggerProvider provider) { }
+        public void Dispose() { }
     }
 }

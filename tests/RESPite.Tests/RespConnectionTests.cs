@@ -79,6 +79,9 @@ public class RespConnectionTests
 
         internal Action? OnWrite;
 
+        /// <summary>Thrown instead of staging anything, as when a buffer cannot be rented.</summary>
+        internal Exception? FailWrites;
+
         public override Memory<byte> GetMemory(int sizeHint = 0)
         {
             if (_length + Math.Max(sizeHint, 1) > _out.Length) Array.Resize(ref _out, _length + sizeHint + 1024);
@@ -89,6 +92,7 @@ public class RespConnectionTests
 
         internal override void Write(ReadOnlySpan<byte> payload)
         {
+            if (FailWrites is { } fault) throw fault;
             base.Write(payload);
             OnWrite?.Invoke();
         }
@@ -736,6 +740,299 @@ public class RespConnectionTests
         Assert.True(((IRespMessage)message).IsFinished, "the request must be failed, not left queued on a dead connection");
         Assert.Equal(0, connection.PendingCount);
         Assert.ThrowsAny<Exception>(() => message.GetResult(message.Token));
+    }
+
+    /// <summary>
+    /// A transport has a single logical writer, and flushing is part of writing: one that keeps no lock of its own must
+    /// not be staged to, or flushed again, while it is flushing. Getting that wrong sent the same bytes twice, and so
+    /// gave every later caller somebody else's reply.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATransportIsNotWrittenToWhileItIsFlushing(bool combineWrites)
+    {
+        using var flushing = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var transport = new UnsynchronizedTransport(() =>
+        {
+            flushing.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        });
+        var connection = new RespConnection(transport) { CombineWrites = combineWrites };
+
+        var first = new Thread(() => connection.Send(Message("A")));
+        first.Start();
+        Assert.True(flushing.Wait(TimeSpan.FromSeconds(10)));
+
+        var second = new Thread(() => connection.Send(Message("B")));
+        second.Start();
+        var early = transport.Overlapped.Wait(TimeSpan.FromMilliseconds(250)); // it has every chance to get in
+        release.Set();
+        first.Join();
+        second.Join();
+
+        Assert.False(early, "the transport was used while it was flushing");
+        Assert.False(transport.Overlapped.IsSet, "the transport was used while it was flushing");
+        Assert.Equal("AB", transport.Sent); // and both went out, once each
+
+        static InterruptedMessage Message(string request) => new(static () => { }, request);
+    }
+
+    /// <summary>A flush that throws leaves what was sent unknown, so it is a failed write like any other.</summary>
+    [Fact]
+    public void AFailedFlushTakesTheConnectionOutOfUse()
+    {
+        var fault = new InvalidOperationException("simulated: flush failed");
+        var connection = new RespConnection(new UnsynchronizedTransport(() => throw fault));
+        var message = TextMessage.For("A");
+
+        connection.Send(message);
+
+        Assert.Same(fault, Assert.ThrowsAny<Exception>(() => message.GetResult(message.Token)).GetBaseException());
+        Assert.True(connection.IsClosed);
+        Assert.Equal(0, connection.PendingCount);
+        Assert.False(connection.Send(TextMessage.For("B")));
+    }
+
+    /// <summary>A transport with no locking, written to the letter of the contract; it notices being used twice at once.</summary>
+    private sealed class UnsynchronizedTransport(Action onFirstFlush) : DuplexTransport
+    {
+        private readonly byte[] _staged = new byte[1024];
+        private Action? _onFirstFlush = onFirstFlush;
+        private int _count, _flushing;
+
+        internal readonly ManualResetEventSlim Overlapped = new();
+
+        internal string Sent = "";
+
+        private void Check()
+        {
+            if (Volatile.Read(ref _flushing) != 0) Overlapped.Set();
+        }
+
+        public override Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            Check();
+            return _staged.AsMemory(_count);
+        }
+
+        public override void Advance(int count)
+        {
+            Check();
+            _count += count;
+        }
+
+        public override bool Flush()
+        {
+            if (Interlocked.Exchange(ref _flushing, 1) != 0) Overlapped.Set();
+            if (_count != 0)
+            {
+                Sent += Encoding.UTF8.GetString(_staged, 0, _count);
+                Interlocked.Exchange(ref _onFirstFlush, null)?.Invoke();
+                _count = 0;
+            }
+            Volatile.Write(ref _flushing, 0);
+            return true;
+        }
+
+        public override void Start(TransportReceiver receiver)
+        {
+        }
+
+        public override ValueTask DisposeAsync() => default;
+    }
+
+    /// <summary>
+    /// A close can come from any thread, including while the read loop is part-way through a reply; the memory that
+    /// reply is in must not go back to the pool, where somebody else can write over it, until the read loop is done.
+    /// </summary>
+    [Fact]
+    public void AReplyBeingReadSurvivesACloseOnAnotherThread()
+    {
+        using var pool = new ScribblingPool();
+        var transport = new FakeTransport();
+        var connection = new RespConnection(transport, pool);
+        var message = new InterruptedMessage(() =>
+        {
+            var closer = new Thread(() => connection.DisposeAsync().AsTask().GetAwaiter().GetResult());
+            closer.Start();
+            closer.Join();
+        });
+
+        Assert.True(connection.Send(message));
+        transport.Receive("+hello\r\n");
+
+        Assert.Equal("hello", message.Seen);
+        Assert.Equal(0, pool.Outstanding); // deferred, not leaked
+
+        transport.Receive("+late\r\n"); // and nothing is rented for what arrives afterwards
+        Assert.Equal(0, pool.Outstanding);
+    }
+
+    /// <summary>Interrupts its own parse, then reads what it was given.</summary>
+    private sealed class InterruptedMessage : RespMessageBase<string?>
+    {
+        private readonly Action _interrupt;
+
+        internal InterruptedMessage(Action interrupt, string request = "X")
+        {
+            _interrupt = interrupt;
+            SetRequest(Encoding.UTF8.GetBytes(request), null, default);
+        }
+
+        internal string? Seen;
+
+        protected override string? Parse(ref RespReader reader)
+        {
+            Assert.True(reader.TryGetSpan(out var span));
+            _interrupt();
+            return Seen = Encoding.UTF8.GetString(span.ToArray());
+        }
+    }
+
+    /// <summary>Overwrites memory as soon as it is returned, which is what its next user would do.</summary>
+    private sealed class ScribblingPool : System.Buffers.MemoryPool<byte>
+    {
+        internal int Outstanding;
+
+        public override int MaxBufferSize => int.MaxValue;
+
+        public override System.Buffers.IMemoryOwner<byte> Rent(int minBufferSize = -1)
+        {
+            Interlocked.Increment(ref Outstanding);
+            return new Owner(this, new byte[Math.Max(minBufferSize, 16)]);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+
+        private sealed class Owner(ScribblingPool pool, byte[] array) : System.Buffers.IMemoryOwner<byte>
+        {
+            public Memory<byte> Memory => array;
+
+            public void Dispose()
+            {
+                array.AsSpan().Fill((byte)'!');
+                Interlocked.Decrement(ref pool.Outstanding);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The request is queued for a reply before it is written; if the write then fails, the queue is one ahead of the
+    /// wire, and every later caller gets somebody else's reply unless the connection is taken out of use (#2919).
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)] // a run
+    public void AFailedWriteNeverMisroutesLaterReplies(int count)
+    {
+        var transport = new InterceptingTransport();
+        var connection = new RespConnection(transport);
+        var fault = new OutOfMemoryException("simulated: no buffer");
+
+        var before = TextMessage.For("BEFORE");
+        Assert.True(connection.Send(before));
+
+        transport.FailWrites = fault;
+        var boom = new TextMessage[count];
+        for (var i = 0; i < count; i++) boom[i] = TextMessage.For("BOOM" + i);
+        switch (count)
+        {
+            case 1: connection.Send(boom[0]); break;
+            case 2: connection.Send(boom[0], boom[1]); break;
+            default: connection.Send(Array.ConvertAll(boom, static x => RespRunEntry.Of(x)), count); break;
+        }
+        transport.FailWrites = null;
+
+        // the sender is told through the request, not by an exception that would skip whatever it was doing
+        foreach (var failed in boom) Assert.Same(fault, Assert.ThrowsAny<Exception>(() => failed.GetResult(failed.Token)).GetBaseException());
+        Assert.ThrowsAny<Exception>(() => before.GetResult(before.Token));
+
+        Assert.True(connection.IsClosed);
+        Assert.False(connection.Send(TextMessage.For("LATER")));
+        transport.Receive("+later\r\n"); // nobody left to give it to
+    }
+
+    /// <summary>The symptom itself: after a failed write, a later caller may fail, but never gets another caller's reply.</summary>
+    [Fact]
+    public void AFailedWriteNeverGivesACallerSomebodyElsesReply()
+    {
+        var transport = new InterceptingTransport();
+        var connection = new RespConnection(transport);
+
+        transport.FailWrites = new OutOfMemoryException("simulated: no buffer");
+        TrySend("BOOM");
+        transport.FailWrites = null;
+
+        var sent = new List<(string Name, TextMessage Message)>();
+        for (var i = 0; i < 4; i++)
+        {
+            var name = "k" + i;
+            if (TrySend(name) is not { } message) continue; // refused, which is fine
+            sent.Add((name, message));
+            transport.Receive("+" + name + "\r\n"); // the server answers what it was sent, in order
+        }
+
+        foreach (var (name, message) in sent)
+        {
+            string? actual;
+            try
+            {
+                actual = message.GetResult(message.Token);
+            }
+            catch (Exception)
+            {
+                continue; // failed or unanswered, which is fine
+            }
+
+            Assert.Equal(name, actual);
+        }
+
+        TextMessage? TrySend(string name)
+        {
+            var message = TextMessage.For(name);
+            try
+            {
+                return connection.Send(message) ? message : null;
+            }
+            catch (OutOfMemoryException)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>A sender writing for others must not let a failure of theirs escape while it holds the write lock.</summary>
+    [Fact]
+    public async Task AFailedWriteForAnotherSenderReleasesTheWriteLock()
+    {
+        var transport = new InterceptingTransport();
+        var connection = new RespConnection(transport) { CombineWrites = true };
+        var fault = new OutOfMemoryException("simulated: no buffer");
+        var theirs = TextMessage.For("THEIRS");
+        transport.OnWrite = () =>
+        {
+            transport.OnWrite = null;
+            // finds the lock held, and leaves it for us; a thread, since waiting for a task can run it on this one
+            var other = new Thread(() => connection.Send(theirs));
+            other.Start();
+            other.Join();
+            transport.FailWrites = fault;
+        };
+
+        var ours = TextMessage.For("OURS");
+        connection.Send(ours);
+
+        Assert.Same(fault, Assert.ThrowsAny<Exception>(() => theirs.GetResult(theirs.Token)).GetBaseException());
+        Assert.True(connection.IsClosed);
+
+        var next = Task.Run(() => connection.Send(TextMessage.For("A"), TextMessage.For("B")));
+        Assert.Same(next, await Task.WhenAny(next, Task.Delay(5000)));
+        Assert.False(await next);
     }
 
     [Fact]

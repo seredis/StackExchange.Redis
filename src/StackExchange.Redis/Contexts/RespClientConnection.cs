@@ -1,8 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using RESPite.Messages;
 using RESPite.Operations;
+using RESPite.Streams;
 
 namespace StackExchange.Redis
 {
@@ -109,6 +112,46 @@ namespace StackExchange.Redis
                 ? $"This client closed the connection to {Format.ToString(endpoint)}."
                 : "This client closed the connection.";
             return new RedisConnectionException(ConnectionFailureType.ConnectionDisposed, CommandFlags.None, message, null, CommandStatus.Unknown);
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// Usually this is a write racing a close, which finds the output already completed; that is a closed socket
+        /// like any other, and not the internal failure that running out of memory is.
+        /// </remarks>
+        protected override Exception CreateWriteFault(Exception fault)
+        {
+            var type = fault switch
+            {
+                OutputCompletedException or ObjectDisposedException or EndOfStreamException => ConnectionFailureType.SocketClosed,
+                SocketException or IOException => ConnectionFailureType.SocketFailure,
+                _ => ConnectionFailureType.InternalFailure,
+            };
+            var message = Server?.EndPoint is { } endpoint
+                ? $"A write to {Format.ToString(endpoint)} failed: {fault.Message}"
+                : $"A write failed: {fault.Message}";
+            return new RedisConnectionException(type, CommandFlags.None, message, fault, CommandStatus.Unknown);
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// Whatever a stream throws when it goes away, a caller sees the type v3 gave them. A cancelled read is how some
+        /// streams report having been closed; unwrapped, it looks as if the caller's own command had been cancelled.
+        /// </remarks>
+        protected override Exception CreateReadFault(Exception fault)
+        {
+            if (fault is RedisConnectionException) return fault; // ours already: a reply over the limit, for example
+
+            var type = fault switch
+            {
+                OperationCanceledException or ObjectDisposedException or EndOfStreamException => ConnectionFailureType.SocketClosed,
+                SocketException or IOException => ConnectionFailureType.SocketFailure,
+                _ => ConnectionFailureType.InternalFailure,
+            };
+            var message = Server?.EndPoint is { } endpoint
+                ? $"A read from {Format.ToString(endpoint)} failed: {fault.Message}"
+                : $"A read failed: {fault.Message}";
+            return new RedisConnectionException(type, CommandFlags.None, message, fault, CommandStatus.Unknown);
         }
 
         /// <inheritdoc/>

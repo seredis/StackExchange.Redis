@@ -57,6 +57,9 @@ internal abstract class BufferedStreamWriter(Stream target, CancellationToken ca
 
     public virtual bool IsSync => false;
 
+    /// <summary>Whether this can be flushed while another thread is writing or flushing.</summary>
+    public virtual bool SynchronizesWrites => false;
+
     public static BufferedStreamWriter Create(WriteMode mode, Stream target, MemoryPool<byte>? bufferPool, CancellationToken cancellationToken)
         => mode switch
         {
@@ -125,8 +128,18 @@ internal abstract class BufferedStreamWriter(Stream target, CancellationToken ca
     public virtual bool TransitionToAsync() => false;
 }
 
+/// <summary>
+/// A write arrived after the output was completed: the connection closed first, so this is an ordinary closure and not
+/// a defect. Its own type so that whoever reports it can tell.
+/// </summary>
+internal sealed class OutputCompletedException(string message, Exception? innerException)
+    : InvalidOperationException(message, innerException);
+
 internal abstract class CycleBufferStreamWriter : BufferedStreamWriter, ICycleBufferCallback
 {
+    /// <inheritdoc/>
+    public sealed override bool SynchronizesWrites => true; // every operation takes the lock
+
     protected CycleBufferStreamWriter(MemoryPool<byte>? pool, Stream target, CancellationToken cancellationToken, StateFlags flags = StateFlags.None)
         : base(target, cancellationToken)
     {
@@ -351,8 +364,8 @@ internal abstract class CycleBufferStreamWriter : BufferedStreamWriter, ICycleBu
     protected void ThrowCompleteOrFaulted()
     {
         var ex = Volatile.Read(ref _exception);
-        if (ex is null) throw new InvalidOperationException("Output has been completed successfully.");
-        throw new InvalidOperationException($"Output has been completed with fault: " + ex.Message, ex);
+        if (ex is null) throw new OutputCompletedException("Output has been completed successfully.", null);
+        throw new OutputCompletedException("Output has been completed with fault: " + ex.Message, ex);
     }
 
     internal StateFlags State => _stateFlags;
