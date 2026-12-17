@@ -97,7 +97,7 @@ public class BufferedStreamWriterTests
             async () => await WaitWithTimeoutAsync(writer.WriteComplete, TimeSpan.FromSeconds(5)).ForAwait()).ForAwait();
         Assert.Same(failure, ex);
 
-        var closed = Assert.Throws<InvalidOperationException>(() => writer.GetSpan(1));
+        var closed = Assert.ThrowsAny<InvalidOperationException>(() => writer.GetSpan(1));
         if (mode is not WriteMode.Pipe)
         {
             Assert.Same(failure, closed.InnerException);

@@ -743,6 +743,83 @@ public class RespConnectionTests
     }
 
     /// <summary>
+    /// A close can come from any thread, including while the read loop is part-way through a reply; the memory that
+    /// reply is in must not go back to the pool, where somebody else can write over it, until the read loop is done.
+    /// </summary>
+    [Fact]
+    public void AReplyBeingReadSurvivesACloseOnAnotherThread()
+    {
+        using var pool = new ScribblingPool();
+        var transport = new FakeTransport();
+        var connection = new RespConnection(transport, pool);
+        var message = new InterruptedMessage(() =>
+        {
+            var closer = new Thread(() => connection.DisposeAsync().AsTask().GetAwaiter().GetResult());
+            closer.Start();
+            closer.Join();
+        });
+
+        Assert.True(connection.Send(message));
+        transport.Receive("+hello\r\n");
+
+        Assert.Equal("hello", message.Seen);
+        Assert.Equal(0, pool.Outstanding); // deferred, not leaked
+
+        transport.Receive("+late\r\n"); // and nothing is rented for what arrives afterwards
+        Assert.Equal(0, pool.Outstanding);
+    }
+
+    /// <summary>Interrupts its own parse, then reads what it was given.</summary>
+    private sealed class InterruptedMessage : RespMessageBase<string?>
+    {
+        private readonly Action _interrupt;
+
+        internal InterruptedMessage(Action interrupt)
+        {
+            _interrupt = interrupt;
+            SetRequest(Encoding.UTF8.GetBytes("X"), null, default);
+        }
+
+        internal string? Seen;
+
+        protected override string? Parse(ref RespReader reader)
+        {
+            Assert.True(reader.TryGetSpan(out var span));
+            _interrupt();
+            return Seen = Encoding.UTF8.GetString(span.ToArray());
+        }
+    }
+
+    /// <summary>Overwrites memory as soon as it is returned, which is what its next user would do.</summary>
+    private sealed class ScribblingPool : System.Buffers.MemoryPool<byte>
+    {
+        internal int Outstanding;
+
+        public override int MaxBufferSize => int.MaxValue;
+
+        public override System.Buffers.IMemoryOwner<byte> Rent(int minBufferSize = -1)
+        {
+            Interlocked.Increment(ref Outstanding);
+            return new Owner(this, new byte[Math.Max(minBufferSize, 16)]);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+        }
+
+        private sealed class Owner(ScribblingPool pool, byte[] array) : System.Buffers.IMemoryOwner<byte>
+        {
+            public Memory<byte> Memory => array;
+
+            public void Dispose()
+            {
+                array.AsSpan().Fill((byte)'!');
+                Interlocked.Decrement(ref pool.Outstanding);
+            }
+        }
+    }
+
+    /// <summary>
     /// The request is queued for a reply before it is written; if the write then fails, the queue is one ahead of the
     /// wire, and every later caller gets somebody else's reply unless the connection is taken out of use (#2919).
     /// </summary>

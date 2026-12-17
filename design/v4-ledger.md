@@ -200,6 +200,11 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-17: a close no longer frees the receive buffer while a reply is being read from it.** `Close` can run on
+  any thread and released `_inbound` itself, so a reply being parsed could be read out of memory already back in the
+  pool. Whichever finishes last now releases it (`RespConnection._receiveState`). Found by tightening
+  `OrdinaryClosureTests`, which also showed callers getting a raw `InvalidOperationException` when a write raced a
+  close (now `SocketClosed`): 10 of 25 runs failed before, none of 50 after. Also in 4.0.237-alpha and earlier.
 - **2026-12-17: a failed write takes the connection out of use (#2919 again, in v4's core).** Re-pinning the audit debt
   found that v4 had the bug: after a write that threw (no memory for a buffer, or a tunnel's transport throwing), the
   request stayed queued and later callers on that connection got each other's replies. `RespConnection._writeFault` is

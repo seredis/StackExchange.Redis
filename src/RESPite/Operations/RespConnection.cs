@@ -1383,10 +1383,51 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     {
         // TRANSPORT-OWNED and valid only for this call, so it is copied before anything else happens
         Volatile.Write(ref _bytesReceived, _bytesReceived + payload.Length);
-        if (!Append(payload)) return false;
-        Drain();
-        return true;
+        if (!TryEnterReceive()) return false;
+        try
+        {
+            if (!Append(payload)) return false;
+            Drain();
+            return true;
+        }
+        finally
+        {
+            ExitReceive();
+        }
     }
+
+    /// <summary>
+    /// Who may release <see cref="_inbound"/>: the low bit is set once the connection has closed, and the rest counts
+    /// the receives in progress (in twos; more than one only if a receive re-enters).
+    /// </summary>
+    /// <remarks>
+    /// A close can come from any thread. If it released the buffer itself, a reply still being read would be read out of
+    /// memory that had gone back to the pool, and so possibly out of somebody else's data. So whichever finishes last
+    /// releases it: the close if nothing is being received, and otherwise the read loop on its way out.
+    /// </remarks>
+    private int _receiveState;
+
+    private bool TryEnterReceive()
+    {
+        if ((Interlocked.Add(ref _receiveState, 2) & 1) == 0) return true;
+
+        ExitReceive(); // closed already: there is no buffer to receive into, and nobody to receive for
+        return false;
+    }
+
+    private void ExitReceive()
+    {
+        if (Interlocked.Add(ref _receiveState, -2) == 1) ReleaseInbound();
+    }
+
+    // once per connection, from Close
+    private void EndReceives()
+    {
+        if (Interlocked.Increment(ref _receiveState) == 1) ReleaseInbound();
+    }
+
+    // our own reference; payloads that retained the buffer keep it alive past this
+    private void ReleaseInbound() => Interlocked.Exchange(ref _inbound, null)?.Release();
 
     /// <inheritdoc/>
     /// <remarks>
@@ -1714,9 +1755,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         Volatile.Write(ref _fault, fault);
         var reason = fault ?? ClosedFault();
 
-        // our own reference on the receive buffer; outstanding payloads keep it alive past this
-        var buffer = Interlocked.Exchange(ref _inbound, null);
-        buffer?.Release();
+        EndReceives();
 
         FailUnanswered(reason);
 

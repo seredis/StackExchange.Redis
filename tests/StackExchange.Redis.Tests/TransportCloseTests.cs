@@ -46,8 +46,11 @@ public class TransportCloseTests(ITestOutputHelper output)
     /// A write that fails after its command was queued for a reply must take the connection out of use; carrying on
     /// would give every later caller somebody else's reply (#2919).
     /// </summary>
-    [Fact]
-    public async Task AFailedWriteRecyclesTheConnectionRatherThanMisroutingReplies()
+    [Theory]
+    [InlineData(typeof(OutOfMemoryException), ConnectionFailureType.InternalFailure)]
+    [InlineData(typeof(IOException), ConnectionFailureType.SocketFailure)]
+    [InlineData(typeof(EndOfStreamException), ConnectionFailureType.SocketClosed)]
+    public async Task AFailedWriteRecyclesTheConnectionRatherThanMisroutingReplies(Type faultType, ConnectionFailureType expected)
     {
         const int Keys = 8;
         using var server = new InProcessTestServer(output);
@@ -63,10 +66,11 @@ public class TransportCloseTests(ITestOutputHelper output)
         for (var i = 0; i < Keys; i++) await db.StringSetAsync("k" + i, "v" + i);
 
         var first = tunnel.Interactive!;
-        var fault = new OutOfMemoryException("simulated: no buffer");
+        var fault = (Exception)Activator.CreateInstance(faultType)!;
         first.FailNextWrite(fault);
         var ex = await Assert.ThrowsAsync<RedisConnectionException>(() => db.StringGetAsync("k0"));
         Assert.Same(fault, ex.GetBaseException());
+        Assert.Equal(expected, ex.FailureType);
         Assert.Same(fault, (await failed.Task.WaitAsync(TimeSpan.FromSeconds(5))).Exception?.GetBaseException());
 
         // failing while it reconnects is fine; the wrong answer is not
