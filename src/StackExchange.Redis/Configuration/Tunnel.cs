@@ -116,9 +116,40 @@ namespace StackExchange.Redis.Configuration
         /// <see cref="RESPite.Transports.DuplexTransport.IsEncrypted"/>; if
         /// <see cref="TlsOptions.IsEnabled"/> is set and the transport reports otherwise, the
         /// connection is failed rather than used.
+        /// <para>
+        /// The library calls the overload that also takes the address to dial,
+        /// <see cref="ConnectTransportAsync(EndPoint, EndPoint, ConnectionType, TlsOptions, CancellationToken)"/>, whose
+        /// default implementation calls this one. A tunnel that wraps another should override and forward that
+        /// overload, as <see cref="LoggingTunnel"/> does: a wrapper that overrides only this one hides the dial target
+        /// from the tunnel it wraps, and forwarding here to a tunnel that implements only the other overload gets
+        /// null back, which quietly selects the socket path.
+        /// </para>
         /// </remarks>
         [Experimental(RESPite.Experiments.Transport, UrlFormat = RESPite.Experiments.UrlFormat)]
         public virtual ValueTask<RESPite.Transports.DuplexTransport?> ConnectTransportAsync(EndPoint endpoint, ConnectionType connectionType, TlsOptions tls, CancellationToken cancellationToken) => default;
+
+        /// <summary>
+        /// <see cref="ConnectTransportAsync(EndPoint, ConnectionType, TlsOptions, CancellationToken)"/>, also told
+        /// where to dial. This is the overload the library calls; the default implementation calls the other,
+        /// ignoring <paramref name="connectTo"/>.
+        /// </summary>
+        /// <param name="endpoint">The logical endpoint being connected to; its identity, and the TLS host derived from
+        /// it, are unchanged by a handoff.</param>
+        /// <param name="connectTo">
+        /// Where to dial: <paramref name="endpoint"/> itself, or the replacement a server named during maintenance
+        /// (a <c>MOVING</c> notification), for as long as the announced window lasts. The library's own socket path
+        /// dials the same target.
+        /// </param>
+        /// <param name="connectionType">Whether this is the interactive or subscription connection.</param>
+        /// <param name="tls">The TLS intent this transport must honour.</param>
+        /// <param name="cancellationToken">Cancellation for the connect attempt.</param>
+        /// <remarks>
+        /// A transport that dials <paramref name="connectTo"/> should verify TLS against the host of
+        /// <paramref name="endpoint"/> (<see cref="TlsOptions.ResolveHost(EndPoint)"/>), as the socket path does.
+        /// </remarks>
+        [Experimental(RESPite.Experiments.Transport, UrlFormat = RESPite.Experiments.UrlFormat)]
+        public virtual ValueTask<RESPite.Transports.DuplexTransport?> ConnectTransportAsync(EndPoint endpoint, EndPoint connectTo, ConnectionType connectionType, TlsOptions tls, CancellationToken cancellationToken)
+            => ConnectTransportAsync(endpoint, connectionType, tls, cancellationToken);
 
         private sealed class HttpProxyTunnel : Tunnel
         {

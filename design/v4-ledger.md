@@ -39,7 +39,9 @@ Closed since the last update:
   the rest was ported, through 8f28c5e9 (#3454), and #3460 (4b1f7336, tunnels told the handoff target) on 2026-12-13: #3448 and #3447 as pinning tests (v4 was already correct; #3447's
   mechanism test drives v3's write lock and was not ported), #3452 directly, #3454's `TimeoutAfter` half (its
   heartbeat half has no v4 counterpart), and #3334, which also stops `ZREMRANGEBYLEX` reordering its bounds, as
-  v3 never did. #3435 (release.yml) was already on v4. **True drift right now is none.** The final landing on
+  v3 never did. #3435 (release.yml) was already on v4. On 2026-12-16 `main` through ec723598 (#3474): the
+  GHSA-xwcw-j975-4rq6 fix (#3476), #3455 (#3479), #3465 as pinning tests (#3477), #3468 (#3478), and #3474's
+  API ship (the same 3.5.15 lines moved to Shipped here). **True drift right now is none.** The final landing on
   `main` must be a real merge, never a squash.
 - **Cache performance — ideas still to explore** (the design as built, with reasons and rejections:
   `design/client-side-cache.md`; tools: `CacheHitSendBenchmarks` with `--inProcess`, `cache-scaling`,
@@ -203,6 +205,13 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-16: transport-owning tunnels follow a `MOVING` too (#3455 from `main`).** `Tunnel` gains
+  `ConnectTransportAsync(endpoint, connectTo, ...)`, which the library now calls (its default calls the old
+  overload), and `DuplexTransport` gains a virtual `RemoteEndPoint` (default null). `RespTransportFactory` passes
+  `HandoffTarget ?? endpoint` and takes the connection's remote address from what the transport reports (read
+  safely: a throw is "unknown"; IPv4-mapped IPv6 is reported as IPv4), so the moving-endpoint type and the DNS
+  probe work behind a transport as they do behind a socket. `LoggingTunnel` forwards both. `TransportMaintenanceTests`
+  came over unchanged; all 8 fail on v4 without the factory change. Closes the gap left by #3458 and #3461.
 - **2026-12-16: log values never expose an object graph (#3468 from `main`).** A structured-logging provider
   can serialize a logged object's whole graph, and on `main` a `PhysicalBridge` reached the password through
   `Multiplexer.Configuration` (#3467). v4 had no bridge (`LogInformationResurrecting` already took a string) but
@@ -213,6 +222,12 @@ Newest first; closed entries are deleted (this file's git history holds them).
   send it to the connection that owned the subscription. v4 already unsubscribes on the owning server, and both
   of main's tests pass unchanged on v4 without a code change. The second test drained each subscription
   connection with an old-core internal round trip; on v4 it checks the server-side subscriber count instead.
+- **2026-12-16: `MaxReplySize` and RESP length hardening (GHSA-xwcw-j975-4rq6, #3476 from `main`).** A reply
+  whose declared size exceeds `ConfigurationOptions.MaxReplySize` (default 2 GiB) fails the connection before it is
+  buffered. The `RespReader` bulk-length and streaming-chunk bounds checks, aggregate counts, scan deltas and frame
+  arithmetic are computed in `long`, so a length near `int.MaxValue` cannot wrap. v4 only: a frame larger than any
+  receive buffer can hold (`MaxBufferSize`) fails the connection instead of overflowing the growth arithmetic;
+  v4's geometric growth is kept, and main's `EffectiveMaxReplySize` was not ported because that close covers it.
 - **2026-12-16: the command-group types are `Redis*`.** `RespArrays` ... `RespVectorSets` are now
   `RedisArrays` ... `RedisVectorSets`: they are the Redis command surface. `Resp` stays on the protocol and
   infrastructure types (batch, transaction, contexts, executor, `Protocol`), and on the borrowed counterparts of
