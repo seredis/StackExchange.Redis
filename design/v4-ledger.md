@@ -114,11 +114,6 @@ Closed since the last update:
   more than the client received = the read half; both agree with the server on `cmd=set` = server-side (an
   induced `CLIENT PAUSE WRITE` reproduces the exact CI shape and reads that way). Read the next CI failure's
   log before anything else.
-- **`BacklogTests.TotalOutstandingIncludesBacklogQueue`** — intermittent and pre-existing (bisect put an
-  unrelated commit at the same failure rate as the head). First suspect: the pings completing or faulting
-  before the counters are read. Seen again 2026-12-13 (Ubuntu, net10.0, RESP2, PR #3462 - notes only):
-  `Expected PendingUnsentItems >= 3, got 0` at line 453, 4ms in, right after "asserting disconnected counters" -
-  consistent with that suspect.
 - **`ConnectionAttemptUnitTests.AbandonedAttemptIsNotReportedAsAFailureToConnect`** (RESP2, net10.0) — once,
   Ubuntu, 2026-12-13, PR #3462 (notes only): `Condition not met before timeout` after 19s. First sighting.
 - **`QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`** — 2026-10-08 (net8.0, full
@@ -205,6 +200,11 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-17: a failed connect no longer takes the backlog out of the queue to decide its fate.** When it was then
+  kept, the gap let counters miss it (the `TotalOutstandingIncludesBacklogQueue` flake), and let another connect send
+  newer commands first. Also, commands held by a batch or transaction that was waiting for the connection were put
+  back after a dispose, so their callers were never answered; they are now failed.
+- **2026-12-17: 4.0.237-alpha cut** on 9ae56ba4, with the GHSA-xwcw-j975-4rq6 fix.
 - **2026-12-16: transport-owning tunnels follow a `MOVING` too (#3455 from `main`).** `Tunnel` gains
   `ConnectTransportAsync(endpoint, connectTo, ...)`, which the library now calls (its default calls the old
   overload), and `DuplexTransport` gains a virtual `RemoteEndPoint` (default null). `RespTransportFactory` passes
