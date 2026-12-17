@@ -67,12 +67,12 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **Test-coverage debts:** six regression pins (born from production incidents) that died with the old core
-  and were not re-pinned end-to-end — #2919 teardown misroute, #3282 mid-batch fault injection, cluster
+- **Test-coverage debts:** five regression pins (born from production incidents) that died with the old core
+  and were not re-pinned end-to-end — #3282 mid-batch fault injection, cluster
   tie-breaker probe suppression, and three more. (`RequestBufferPool` accounting over live traffic was one;
   #3416 pinned it with `RequestBufferPoolTests`. Per-subcommand retry categories were another, re-pinned
-  2026-12-05, as was "ordinary closure never raises `InternalError`".) Behaviour
-  is believed fine; each is a candidate ticket. The list with detail: `notes/v3-v4-behaviour-audit.md`.
+  2026-12-05, as was "ordinary closure never raises `InternalError`".) Don't
+  assume the behaviour is fine: re-pinning #2919, the closure contract and others each found a live bug. The list with detail: `notes/v3-v4-behaviour-audit.md`.
 - **Two-core leftovers:**
   - `Subscription._subscribed` / `IsSubscribed` / `AnySubscribed` now mean only "something subscribed
     this"; collapsing them changes the never-sent case — look, don't delete.
@@ -200,6 +200,12 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-17: a failed write takes the connection out of use (#2919 again, in v4's core).** Re-pinning the audit debt
+  found that v4 had the bug: after a write that threw (no memory for a buffer, or a tunnel's transport throwing), the
+  request stayed queued and later callers on that connection got each other's replies. `RespConnection._writeFault` is
+  set before anything that can fail, stops further writes and reply matching, and the connection closes once the write
+  lock is released. The command fails with `RedisConnectionException`, not the raw exception. Same fix: with
+  `CombineWrites`, a failure writing for another sender left the write lock held. 4.0.237-alpha and earlier have both.
 - **2026-12-17: a failed connect no longer takes the backlog out of the queue to decide its fate.** When it was then
   kept, the gap let counters miss it (the `TotalOutstandingIncludesBacklogQueue` flake), and let another connect send
   newer commands first. Also, commands held by a batch or transaction that was waiting for the connection were put

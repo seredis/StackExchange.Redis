@@ -112,6 +112,15 @@ namespace StackExchange.Redis
         }
 
         /// <inheritdoc/>
+        protected override Exception CreateWriteFault(Exception fault)
+        {
+            var message = Server?.EndPoint is { } endpoint
+                ? $"A write to {Format.ToString(endpoint)} failed: {fault.Message}"
+                : $"A write failed: {fault.Message}";
+            return new RedisConnectionException(ConnectionFailureType.InternalFailure, CommandFlags.None, message, fault, CommandStatus.Unknown);
+        }
+
+        /// <inheritdoc/>
         /// <remarks>
         /// <see cref="ConfigurationOptions.MaxReplySize"/>'s failure, under the shipped type and
         /// <see cref="ConnectionFailureType.ProtocolFailure"/>, so a caller catching <see cref="RedisConnectionException"/>

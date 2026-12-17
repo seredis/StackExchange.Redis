@@ -185,11 +185,11 @@ v3/v4 behaviour deltas.
 Regression tests born from production incidents that died with the old core and were not re-pinned
 end-to-end. Each is a candidate ticket, not a known bug:
 
-1. **#2919 — no misrouted replies when write teardown itself fails.** The
-   `ConnectionMultiplexer.BeforeWriteTeardown` seam still exists (its comment still cites #2919 and the
-   deleted `PhysicalConnection.PoisonWrite`) but nothing uses it — re-pinning looks intended and
-   unfinished. Frame-level integrity is covered structurally (`InterpolatedWriterFragmentTests`,
-   reply-pairing in the test executor), not the cross-caller misroute scenario.
+1. **Paid, and it was a live bug** (`RespConnectionTests.AFailedWrite*`,
+   `TransportCloseTests.AFailedWriteRecyclesTheConnectionRatherThanMisroutingReplies`). **#2919 — no misrouted replies
+   when a write fails.** A request was queued for its reply and then written; if the write threw, the entry stayed, the
+   connection carried on, and later callers got each other's replies. A failed write now takes the connection out of
+   use before anything that could itself fail. The unused `BeforeWriteTeardown` seam is gone.
 2. **#3282 — mid-serialization batch write failure**: the every-command-completes half is covered
    (`ConnectionDroppedExceptionTests`); the fault-injected-mid-batch half (written vs unwritten, under
    both backlog policies) is not.

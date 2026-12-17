@@ -191,6 +191,69 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// </remarks>
     private void Stage(IRespMessage message, short token, ReadOnlySpan<byte> payload, long received)
     {
+        if (Volatile.Read(ref _writeFault) is { } earlier)
+        {
+            // an earlier write may have left half a command behind; anything after it would be read as part of it
+            TryFail(message, token, earlier, definite: true);
+            return;
+        }
+
+        try
+        {
+            StageCore(message, token, payload, received);
+        }
+        catch (Exception ex)
+        {
+            // FIRST, and nothing that can fail before it; see _writeFault
+            Volatile.Write(ref _writeFault, ex);
+
+            try
+            {
+                ex = CreateWriteFault(ex);
+                Volatile.Write(ref _writeFault, ex);
+            }
+            catch
+            {
+                // no memory to describe it with, so the original will do
+            }
+
+            // in case it never reached the queue, where the close would find it
+            TryFail(message, token, ex, definite: false);
+        }
+    }
+
+    private static void TryFail(IRespMessage message, short token, Exception fault, bool definite)
+    {
+        try
+        {
+            message.TrySetException(token, fault, definite);
+        }
+        catch
+        {
+            // the caller holds the write lock, and has to get as far as releasing it
+        }
+    }
+
+    /// <summary>
+    /// Why a write failed part-way, if one has; from then on nothing more is written, and no reply is matched.
+    /// </summary>
+    /// <remarks>
+    /// A request is queued for its reply before it is written, so a write that fails leaves the queue one ahead of the
+    /// wire, and every later caller would get somebody else's reply (#2919). Set on its own, rather than relying on
+    /// <see cref="Close"/>, because closing allocates and runs the owner's code: a write that failed for want of memory
+    /// may well fail there too, and then the worst case has to be a timeout, not a wrong answer. Closing also has to
+    /// wait until the write lock is released; see <see cref="CloseIfWriteFailed"/>.
+    /// </remarks>
+    private Exception? _writeFault;
+
+    /// <summary>Finish what a failed write started. Not under the write lock: the owner's callback takes its own.</summary>
+    private void CloseIfWriteFailed()
+    {
+        if (Volatile.Read(ref _writeFault) is { } fault) Close(fault);
+    }
+
+    private void StageCore(IRespMessage message, short token, ReadOnlySpan<byte> payload, long received)
+    {
         message.OnEnqueued(this, _bytesSent, received);
         if (message.Prefix is { } prefix)
         {
@@ -510,6 +573,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         if (!_inbox.IsEmpty) DrainInboxLocked();
         Monitor.Exit(_writeLock);
         if (!_inbox.IsEmpty) FinishCombining();
+        CloseIfWriteFailed();
     }
 
     /// <summary>
@@ -529,6 +593,8 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
                 Monitor.Exit(_writeLock);
             }
         }
+
+        CloseIfWriteFailed();
     }
 
     /// <summary>Write, in order, everything senders left for the lock holder. Caller holds the write lock.</summary>
@@ -757,7 +823,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     }
 
     /// <summary>Whether the connection has closed, for any reason.</summary>
-    public bool IsClosed => Volatile.Read(ref _closed) != 0;
+    public bool IsClosed => Volatile.Read(ref _closed) != 0 || Volatile.Read(ref _writeFault) is not null;
 
     /// <summary>Write an operation and queue it for its reply.</summary>
     /// <param name="message">The operation; it completes itself when the reply lands.</param>
@@ -776,7 +842,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         // command, which flags, how far it got - and a generic exception invented at this layer would
         // win the outcome claim and lock the good one out. Close() still faults what it has already
         // queued, because by then nobody else can.
-        if (Volatile.Read(ref _closed) != 0) return false;
+        if (IsClosed) return false;
 
         if (CombineWrites)
         {
@@ -871,7 +937,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         if (preamble is null) throw new ArgumentNullException(nameof(preamble));
 
         wrotePreamble = null;
-        if (Volatile.Read(ref _closed) != 0) return false;
+        if (IsClosed) return false;
 
         EnterWrite();
         var alone = _pending.IsEmpty; // nothing else in flight: see DuplexTransport.FlushAlone
@@ -968,7 +1034,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         if (isFirstNeeded is null) throw new ArgumentNullException(nameof(isFirstNeeded));
 
         wroteFirst = false;
-        if (Volatile.Read(ref _closed) != 0) return false;
+        if (IsClosed) return false;
 
         EnterWrite();
         var alone = _pending.IsEmpty; // nothing else in flight: see DuplexTransport.FlushAlone
@@ -1058,7 +1124,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
 
         wroteSelect = null;
         wroteFirst = false;
-        if (Volatile.Read(ref _closed) != 0) return false;
+        if (IsClosed) return false;
 
         EnterWrite();
         var alone = _pending.IsEmpty; // nothing else in flight: see DuplexTransport.FlushAlone
@@ -1129,7 +1195,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     {
         if (first is null) throw new ArgumentNullException(nameof(first));
         if (second is null) throw new ArgumentNullException(nameof(second));
-        if (Volatile.Read(ref _closed) != 0) return false;
+        if (IsClosed) return false;
 
         EnterWrite();
         var alone = _pending.IsEmpty; // nothing else in flight: see DuplexTransport.FlushAlone
@@ -1194,7 +1260,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
 
         wrotePreamble = null;
         if (count <= 0) return true;
-        if (Volatile.Read(ref _closed) != 0) return false;
+        if (IsClosed) return false;
 
         EnterWrite();
         var alone = _pending.IsEmpty; // nothing else in flight: see DuplexTransport.FlushAlone
@@ -1263,7 +1329,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     {
         if (operations is null) throw new ArgumentNullException(nameof(operations));
         if (count <= 0) return true;
-        if (Volatile.Read(ref _closed) != 0) return false;
+        if (IsClosed) return false;
 
         EnterWrite();
         var alone = _pending.IsEmpty; // nothing else in flight: see DuplexTransport.FlushAlone
@@ -1600,7 +1666,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     {
         lock (_pendingLock)
         {
-            closed = Volatile.Read(ref _closed) != 0;
+            closed = IsClosed;
             if (closed)
             {
                 entry = default;
@@ -1698,6 +1764,10 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// particular type for "the connection went away under my command" (as StackExchange.Redis's do) overrides both.
     /// </remarks>
     protected virtual Exception CreateClosedFault() => new InvalidOperationException("The connection is closed.");
+
+    /// <summary>What to fail commands with when a write failed part-way, which takes the connection out of use.</summary>
+    /// <param name="fault">What the write threw.</param>
+    protected virtual Exception CreateWriteFault(Exception fault) => fault;
 
     private Exception ClosedFault()
         => _fault ?? CreateClosedFault();
