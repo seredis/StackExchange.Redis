@@ -100,6 +100,72 @@ public class TransportCloseTests(ITestOutputHelper output)
         Assert.NotSame(first, tunnel.Interactive);
     }
 
+    /// <summary>
+    /// A batch or transaction whose write fails part-way: what was already written may have run, nothing after the
+    /// failure can have, and every command is told, rather than left waiting for a reply that cannot come (#3282).
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task EveryCommandCompletesWhenTheWriteFailsPartWay(bool transaction, bool queueWhileDisconnected)
+    {
+        using var server = new InProcessTestServer(output);
+        var tunnel = new StreamTransportTunnel(server.Tunnel);
+        var config = server.GetClientConfig(withPubSub: false, defaultOnly: true);
+        config.Tunnel = tunnel;
+        config.BacklogPolicy = queueWhileDisconnected ? BacklogPolicy.Default : BacklogPolicy.FailFast;
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        var db = conn.GetDatabase();
+        RedisKey key = "counter";
+        await db.KeyDeleteAsync(key);
+
+        var first = tunnel.Interactive!;
+        IBatch batch = transaction ? db.CreateTransaction() : db.CreateBatch();
+        var commands = new Task<long>[4];
+        for (var i = 0; i < commands.Length; i++) commands[i] = batch.StringIncrementAsync(key);
+
+        var fault = new OutOfMemoryException("simulated: no buffer");
+        first.FailNextWrite(fault, after: 2); // each command is one write
+        if (batch is ITransaction tran)
+        {
+            var ex = await Assert.ThrowsAsync<RedisConnectionException>(() => tran.ExecuteAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Same(fault, ex.GetBaseException());
+        }
+        else
+        {
+            batch.Execute();
+        }
+
+        var succeeded = 0;
+        for (var i = 0; i < commands.Length; i++)
+        {
+            try
+            {
+                await commands[i].WaitAsync(TimeSpan.FromSeconds(5)); // a TimeoutException here is the bug
+                succeeded++;
+                Assert.True(i < 2 && !transaction, $"command {i} was never written, so it cannot have succeeded");
+            }
+            catch (Exception ex) when (ex is RedisConnectionException || (transaction && ex is OperationCanceledException))
+            {
+                output.WriteLine($"{i}: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        // and the client recovers, with nothing having run that could not have
+        await UntilReconnected(conn);
+        Assert.NotSame(first, tunnel.Interactive);
+        Assert.InRange((long)await db.StringGetAsync(key), succeeded, transaction ? 0 : 2);
+    }
+
+    private static async Task UntilReconnected(ConnectionMultiplexer conn)
+    {
+        for (var i = 0; i < 200 && !conn.IsConnected; i++) await Task.Delay(50);
+        Assert.True(conn.IsConnected, "did not reconnect");
+    }
+
     /// <summary>Connects through the in-process server's tunnel, but hands the client a <see cref="DuplexTransport"/>
     /// over that stream instead of the stream itself.</summary>
     private sealed class StreamTransportTunnel(Tunnel inner) : Tunnel
@@ -134,13 +200,24 @@ public class TransportCloseTests(ITestOutputHelper output)
 
         private Exception? _failNextWrite;
 
-        public void FailNextWrite(Exception fault) => Volatile.Write(ref _failNextWrite, fault);
+        private int _writesBeforeFailing;
+
+        /// <summary>Fail one write, once this many more have succeeded.</summary>
+        public void FailNextWrite(Exception fault, int after = 0)
+        {
+            Volatile.Write(ref _writesBeforeFailing, after);
+            Volatile.Write(ref _failNextWrite, fault);
+        }
 
         public void CloseAsIfByPeer() => _peerClosed.Cancel();
 
         public override Memory<byte> GetMemory(int sizeHint = 0)
         {
-            if (Interlocked.Exchange(ref _failNextWrite, null) is { } fault) throw fault;
+            if (Volatile.Read(ref _failNextWrite) is { } fault && Interlocked.Decrement(ref _writesBeforeFailing) < 0)
+            {
+                Volatile.Write(ref _failNextWrite, null);
+                throw fault;
+            }
             return Reserve(sizeHint).AsMemory(_stagedCount);
         }
 

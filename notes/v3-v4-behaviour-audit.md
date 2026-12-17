@@ -190,9 +190,10 @@ end-to-end. Each is a candidate ticket, not a known bug:
    when a write fails.** A request was queued for its reply and then written; if the write threw, the entry stayed, the
    connection carried on, and later callers got each other's replies. A failed write now takes the connection out of
    use before anything that could itself fail. The unused `BeforeWriteTeardown` seam is gone.
-2. **#3282 — mid-serialization batch write failure**: the every-command-completes half is covered
-   (`ConnectionDroppedExceptionTests`); the fault-injected-mid-batch half (written vs unwritten, under
-   both backlog policies) is not.
+2. **Paid** (`TransportCloseTests.EveryCommandCompletesWhenTheWriteFailsPartWay`, for batches and transactions, under
+   both backlog policies; it needed the #2919 fix above). **#3282 — mid-serialization batch write failure.** One
+   difference from v3: under the default backlog policy, v3 re-sent the unwritten tail of a batch on the new
+   connection; v4 writes a batch as one run, so the tail fails with `RedisConnectionException` instead.
 3. **Cluster tie-breaker probe suppression** (and the one-unslotted-first-round residue of #2970):
    preserved in source, unpinned by tests.
 4. **Paid in #3416** (`RequestBufferPoolTests.LargeRequestsAreBufferedInTheConfiguredPoolAndReturnedOnce`).
