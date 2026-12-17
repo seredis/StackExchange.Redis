@@ -120,6 +120,7 @@ public class OrdinaryClosureTests(ITestOutputHelper log)
         void Record(Exception ex)
         {
             Interlocked.Increment(ref faults);
+            if (ex is InvalidOperationException) internalFailures.Enqueue(ex); // a raw transport fault, not ours
             for (Exception? walk = ex; walk is not null; walk = walk.InnerException)
             {
                 if (walk is RedisConnectionException { FailureType: ConnectionFailureType.InternalFailure })

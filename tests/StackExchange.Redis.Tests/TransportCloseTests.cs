@@ -42,6 +42,64 @@ public class TransportCloseTests(ITestOutputHelper output)
         Assert.Equal(ConnectionFailureType.SocketClosed, args.FailureType);
     }
 
+    /// <summary>
+    /// A write that fails after its command was queued for a reply must take the connection out of use; carrying on
+    /// would give every later caller somebody else's reply (#2919).
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(OutOfMemoryException), ConnectionFailureType.InternalFailure)]
+    [InlineData(typeof(IOException), ConnectionFailureType.SocketFailure)]
+    [InlineData(typeof(EndOfStreamException), ConnectionFailureType.SocketClosed)]
+    public async Task AFailedWriteRecyclesTheConnectionRatherThanMisroutingReplies(Type faultType, ConnectionFailureType expected)
+    {
+        const int Keys = 8;
+        using var server = new InProcessTestServer(output);
+        var tunnel = new StreamTransportTunnel(server.Tunnel);
+        var config = server.GetClientConfig(withPubSub: false, defaultOnly: true);
+        config.Tunnel = tunnel;
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        var failed = new TaskCompletionSource<ConnectionFailedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        conn.ConnectionFailed += (_, e) => failed.TrySetResult(e);
+
+        var db = conn.GetDatabase();
+        for (var i = 0; i < Keys; i++) await db.StringSetAsync("k" + i, "v" + i);
+
+        var first = tunnel.Interactive!;
+        var fault = (Exception)Activator.CreateInstance(faultType)!;
+        first.FailNextWrite(fault);
+        var ex = await Assert.ThrowsAsync<RedisConnectionException>(() => db.StringGetAsync("k0"));
+        Assert.Same(fault, ex.GetBaseException());
+        Assert.Equal(expected, ex.FailureType);
+        Assert.Same(fault, (await failed.Task.WaitAsync(TimeSpan.FromSeconds(5))).Exception?.GetBaseException());
+
+        // failing while it reconnects is fine; the wrong answer is not
+        var answered = 0;
+        for (var round = 0; round < 10; round++)
+        {
+            var pending = new Task<RedisValue>[Keys];
+            for (var i = 0; i < Keys; i++) pending[i] = db.StringGetAsync("k" + i);
+            for (var i = 0; i < Keys; i++)
+            {
+                RedisValue actual;
+                try
+                {
+                    actual = await pending[i];
+                }
+                catch (RedisException)
+                {
+                    continue;
+                }
+
+                Assert.Equal("v" + i, (string?)actual);
+                answered++;
+            }
+        }
+
+        Assert.NotEqual(0, answered);
+        Assert.NotSame(first, tunnel.Interactive);
+    }
+
     /// <summary>Connects through the in-process server's tunnel, but hands the client a <see cref="DuplexTransport"/>
     /// over that stream instead of the stream itself.</summary>
     private sealed class StreamTransportTunnel(Tunnel inner) : Tunnel
@@ -74,9 +132,17 @@ public class TransportCloseTests(ITestOutputHelper output)
 
         public void DropWrites() => _dropWrites = true;
 
+        private Exception? _failNextWrite;
+
+        public void FailNextWrite(Exception fault) => Volatile.Write(ref _failNextWrite, fault);
+
         public void CloseAsIfByPeer() => _peerClosed.Cancel();
 
-        public override Memory<byte> GetMemory(int sizeHint = 0) => Reserve(sizeHint).AsMemory(_stagedCount);
+        public override Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            if (Interlocked.Exchange(ref _failNextWrite, null) is { } fault) throw fault;
+            return Reserve(sizeHint).AsMemory(_stagedCount);
+        }
 
         public override void Advance(int count) => _stagedCount += count;
 
