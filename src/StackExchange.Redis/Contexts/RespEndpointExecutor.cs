@@ -2404,18 +2404,7 @@ namespace StackExchange.Redis
                 // arrived since, and losing that is losing the ordering this method exists for. Restored
                 // whether or not the slot was ever held, because it is claimed when we ASK - so a wait that
                 // ends in failure is also a wait that is holding somebody else's commands.
-                if (earlier is { Count: > 0 })
-                {
-                    lock (_sync)
-                    {
-                        if (_backlog is { Count: > 0 })
-                        {
-                            foreach (var later in _backlog) earlier.Enqueue(later);
-                        }
-
-                        _backlog = earlier;
-                    }
-                }
+                if (earlier is not null) PutBack(earlier);
 
                 if (held) ReleaseWrites();
             }
@@ -2863,14 +2852,6 @@ namespace StackExchange.Redis
                     }
                 }
 
-                Queue<RespPayloadOperation>? stranded;
-                lock (_sync)
-                {
-                    _connecting = null;
-                    stranded = _backlog;
-                    _backlog = null;
-                }
-
                 // WHETHER a failed connect kills what was waiting for it is the caller's policy, and this
                 // used to decide unconditionally that it did. That is BacklogPolicy.FailFast's behaviour
                 // applied to everybody: under the default policy a command is supposed to wait, up to its
@@ -2881,23 +2862,31 @@ namespace StackExchange.Redis
                 //
                 // Bounded either way: what is NOT aborted here is still bounded by each operation's own
                 // timeout, which is what makes "queue until it is answerable" safe rather than unlimited.
-                if (stranded is not null)
+                //
+                // Decided BEFORE the lock, so that a backlog which is being kept never leaves the queue. Taking it
+                // out and putting it back let the counters miss it, let another connect complete and send newer
+                // commands first, and lost it entirely if a dispose came in between.
+                var abandon = _abortPendingOnConnectionFailure?.Invoke() ?? true;
+                Queue<RespPayloadOperation>? stranded = null;
+                lock (_sync)
                 {
-                    var abandon = _abortPendingOnConnectionFailure?.Invoke() ?? true;
+                    _connecting = null;
                     if (abandon)
                     {
-                        // each told in terms of ITS OWN command, since that is what the caller asked for
-                        // and what the v3 diagnosis named; they are only in one queue by accident of
-                        // timing
-                        while (stranded.Count != 0)
-                        {
-                            var operation = stranded.Dequeue();
-                            Fail(operation, NoConnection(operation.Command) ?? fault);
-                        }
+                        stranded = _backlog;
+                        _backlog = null;
                     }
-                    else
+                }
+
+                if (stranded is not null)
+                {
+                    // each told in terms of ITS OWN command, since that is what the caller asked for
+                    // and what the v3 diagnosis named; they are only in one queue by accident of
+                    // timing
+                    while (stranded.Count != 0)
                     {
-                        PutBack(stranded);
+                        var operation = stranded.Dequeue();
+                        Fail(operation, NoConnection(operation.Command) ?? fault);
                     }
                 }
 
@@ -2939,9 +2928,9 @@ namespace StackExchange.Redis
         /// <summary>Return commands to the front of the backlog, having not sent them.</summary>
         /// <param name="waiting">What was taken off the queue, in arrival order.</param>
         /// <remarks>
-        /// <b>At the FRONT</b>, which is the same rule <c>PrepareRunAsync</c> follows when a run it was
-        /// holding never gets written: these were queued before anything that has arrived since, and
-        /// putting them behind it would reorder the caller's commands to no purpose.
+        /// <b>At the FRONT</b>: these were queued before anything that has arrived since, and putting them
+        /// behind it would reorder the caller's commands to no purpose. After a dispose they are failed
+        /// instead, since nothing will read the queue again.
         /// </remarks>
         private void PutBack(Queue<RespPayloadOperation> waiting)
         {
@@ -2949,13 +2938,25 @@ namespace StackExchange.Redis
 
             lock (_sync)
             {
-                if (_backlog is { Count: > 0 })
+                if (!_disposed)
                 {
-                    foreach (var later in _backlog) waiting.Enqueue(later);
-                }
+                    if (_backlog is { Count: > 0 })
+                    {
+                        foreach (var later in _backlog) waiting.Enqueue(later);
+                    }
 
-                _backlog = waiting;
+                    _backlog = waiting;
+                    return;
+                }
             }
+
+            FailDisposed(waiting);
+        }
+
+        private static void FailDisposed(Queue<RespPayloadOperation> waiting)
+        {
+            var ex = new ObjectDisposedException(nameof(RespEndpointExecutor));
+            while (waiting.Count != 0) Fail(waiting.Dequeue(), ex);
         }
 
         private static void Fail(RespPayloadOperation operation, Exception exception)
@@ -2986,11 +2987,7 @@ namespace StackExchange.Redis
                 _backlog = null;
             }
 
-            if (stranded is not null)
-            {
-                var ex = new ObjectDisposedException(nameof(RespEndpointExecutor));
-                while (stranded.Count != 0) Fail(stranded.Dequeue(), ex);
-            }
+            if (stranded is not null) FailDisposed(stranded);
 
             if (connection is not null)
             {
