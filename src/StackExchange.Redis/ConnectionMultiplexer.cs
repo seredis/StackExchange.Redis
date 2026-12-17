@@ -140,7 +140,7 @@ namespace StackExchange.Redis
         /// <summary>
         /// Gets the configuration of the connection.
         /// </summary>
-        public string Configuration => RawConfig.ToString();
+        public string Configuration => RawConfig.ToString(includePassword: true);
 
         /// <summary>
         /// Indicates whether any servers are connected.

@@ -894,7 +894,9 @@ namespace StackExchange.Redis
             }
 
             public string ClientName => Active.ClientName;
+#pragma warning disable SER390 // public pass-through: includes the password by design
             public string Configuration => Active.Configuration;
+#pragma warning restore SER390
             public int TimeoutMilliseconds => Active.TimeoutMilliseconds;
 
             public long OperationCount

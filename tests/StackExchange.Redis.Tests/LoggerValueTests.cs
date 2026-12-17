@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
@@ -71,6 +72,95 @@ public class LoggerValueTests(ITestOutputHelper output) : TestBase(output)
         Assert.True(logger.Leaks.Count == 0, string.Join(Environment.NewLine, logger.Leaks));
     }
 
+    private const string Canary = "canary-7f3a9c";
+
+    /// <summary>
+    /// A password must never reach anything a user is likely to log: our log events (formatted, structured, or
+    /// via an exception), the connect log, exceptions thrown to callers, or the status and counter reports.
+    /// </summary>
+    [Fact]
+    public async Task PasswordNeverReachesLogsExceptionsOrStatus()
+    {
+        using var server = new InProcessTestServer(Output) { Password = Canary };
+        var logger = new GraphWalkingLogger(Canary, maxDepth: 4);
+        var options = server.GetClientConfig();
+        options.Password = Canary;
+        options.LoggerFactory = new LoggerTests.TestWrapperLoggerFactory(logger);
+        var connectLog = new StringWriter();
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(options, connectLog);
+        Assert.Contains(Canary, conn.Configuration); // the canary is live: the public pass-through does carry it
+
+        var db = conn.GetDatabase();
+        await db.PingAsync();
+        var ep = options.EndPoints[0];
+        var srv = conn.GetServer(ep);
+        srv.SimulateConnectionFailure(SimulatedFailureType.All);
+        for (var deadline = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < deadline && !srv.IsConnected; await Task.Delay(50))
+        {
+        }
+        await db.PingAsync();
+
+        logger.Check("connect log", connectLog.ToString());
+        logger.Check("GetStatus()", conn.GetStatus());
+        logger.Check("multiplexer ToString()", conn.ToString());
+        logger.Check("server ToString()", srv.ToString());
+        logger.Check("GetCounters()", conn.GetCounters().ToString());
+        logger.Check("server GetCounters()", srv.GetCounters().ToString());
+        logger.Check("ClientName", conn.ClientName);
+        Assert.True(logger.Leaks.Count == 0, string.Join(Environment.NewLine, logger.Leaks));
+    }
+
+    [Fact]
+    public async Task WrongPasswordIsNotEchoed()
+    {
+        using var server = new InProcessTestServer(Output) { Password = "the-right-one" };
+        var logger = new GraphWalkingLogger(Canary, maxDepth: 4);
+        var options = server.GetClientConfig();
+        options.Password = Canary;
+        options.AbortOnConnectFail = false;
+        options.ConnectTimeout = 1000;
+        options.LoggerFactory = new LoggerTests.TestWrapperLoggerFactory(logger);
+        var connectLog = new StringWriter();
+
+        await using (var conn = await ConnectionMultiplexer.ConnectAsync(options, connectLog))
+        {
+            var ex = await Assert.ThrowsAnyAsync<Exception>(() => conn.GetDatabase().PingAsync());
+            logger.Check("command exception", ex.ToString());
+            logger.Check("GetStatus()", conn.GetStatus());
+        }
+
+        options.AbortOnConnectFail = true;
+        var connectEx = await Assert.ThrowsAnyAsync<Exception>(() => ConnectionMultiplexer.ConnectAsync(options, connectLog));
+        logger.Check("connect exception", connectEx.ToString());
+        logger.Check("connect log", connectLog.ToString());
+        Assert.True(logger.Leaks.Count == 0, string.Join(Environment.NewLine, logger.Leaks));
+    }
+
+    [Fact]
+    public async Task UnreachableServerDoesNotExposeThePassword()
+    {
+        var logger = new GraphWalkingLogger(Canary, maxDepth: 4);
+        var options = ConfigurationOptions.Parse($"127.0.0.1:1,password={Canary},abortConnect=false,connectTimeout=100,syncTimeout=500,asyncTimeout=500");
+        options.LoggerFactory = new LoggerTests.TestWrapperLoggerFactory(logger);
+        var connectLog = new StringWriter();
+
+        await using (var conn = await ConnectionMultiplexer.ConnectAsync(options, connectLog))
+        {
+            var ex = await Assert.ThrowsAnyAsync<Exception>(() => conn.GetDatabase().StringGetAsync("k"));
+            logger.Check("command exception", ex.ToString());
+            var syncEx = Assert.ThrowsAny<Exception>(() => conn.GetDatabase().StringGet("k"));
+            logger.Check("sync command exception", syncEx.ToString());
+            logger.Check("GetStatus()", conn.GetStatus());
+        }
+
+        options.AbortOnConnectFail = true;
+        var connectEx = await Assert.ThrowsAnyAsync<Exception>(() => ConnectionMultiplexer.ConnectAsync(options, connectLog));
+        logger.Check("connect exception", connectEx.ToString());
+        logger.Check("connect log", connectLog.ToString());
+        Assert.True(logger.Leaks.Count == 0, string.Join(Environment.NewLine, logger.Leaks));
+    }
+
     private sealed class ByReference : IEqualityComparer<object> // System.Collections.Generic's is net5+
     {
         public static readonly ByReference Instance = new();
@@ -90,10 +180,20 @@ public class LoggerValueTests(ITestOutputHelper output) : TestBase(output)
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             if (eventId.Name == nameof(LoggerExtensions.LogInformationResurrecting)) SawResurrecting = true;
+            Check(eventId.Name + " (message)", formatter(state, exception));
+            Check(eventId.Name + " (exception)", exception?.ToString());
             if (state is not IEnumerable<KeyValuePair<string, object?>> values) return;
             foreach (var pair in values)
             {
                 Walk(eventId.Name + "." + pair.Key, pair.Value, 0, new HashSet<object>(ByReference.Instance));
+            }
+        }
+
+        public void Check(string path, string? text)
+        {
+            if (text is not null && text.Contains(secret))
+            {
+                lock (Leaks) Leaks.Add(path);
             }
         }
 

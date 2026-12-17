@@ -1482,7 +1482,9 @@ namespace StackExchange.Redis
             sentinelPassword = null;
         }
 
+#pragma warning disable SER390 // returned as object, but no text is produced
         object ICloneable.Clone() => Clone();
+#pragma warning restore SER390
 
         private ConfigurationOptions DoParse(string configuration, bool ignoreUnknown)
         {

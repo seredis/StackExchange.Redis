@@ -310,5 +310,16 @@ internal static class Diagnostics
         isEnabledByDefault: true,
         helpLinkUri: HelpLink("SER350"));
 
+    /// <summary>Our own code turned a configuration into text that includes the password.</summary>
+    /// <remarks>Repo-internal: never reported outside the StackExchange.Redis assembly, so it has no help page.</remarks>
+    public static readonly DiagnosticDescriptor ConfigurationTextIncludesPassword = new(
+        id: "SER390",
+        title: "Configuration text includes the password",
+        messageFormat: "This text includes the password; use ToString(includePassword: false), or ToString(includePassword: true) if that is really intended",
+        category: BuildCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "ConfigurationOptions.ToString() and IConnectionMultiplexer.Configuration include the password, so must not reach logs, exceptions or status reports. Only applies to the StackExchange.Redis library itself.");
+
     private static string HelpLink(string id) => string.Format(HelpLinkFormat, id);
 }
