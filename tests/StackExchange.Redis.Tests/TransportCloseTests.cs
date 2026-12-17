@@ -101,6 +101,39 @@ public class TransportCloseTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// A read that fails is a connection failure to the caller, whatever the stream threw - as in v3. A cancellation in
+    /// particular is not the caller's own.
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(OperationCanceledException), ConnectionFailureType.SocketClosed)]
+    [InlineData(typeof(EndOfStreamException), ConnectionFailureType.SocketClosed)]
+    [InlineData(typeof(IOException), ConnectionFailureType.SocketFailure)]
+    [InlineData(typeof(InvalidOperationException), ConnectionFailureType.InternalFailure)]
+    public async Task AFailedReadIsAConnectionFailure(Type faultType, ConnectionFailureType expected)
+    {
+        using var server = new InProcessTestServer(output);
+        var tunnel = new StreamTransportTunnel(server.Tunnel);
+        var config = server.GetClientConfig(withPubSub: false, defaultOnly: true);
+        config.Tunnel = tunnel;
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        var failed = new TaskCompletionSource<ConnectionFailedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        conn.ConnectionFailed += (_, e) => failed.TrySetResult(e);
+
+        var first = tunnel.Interactive!;
+        first.DropWrites();
+        var pending = conn.GetDatabase().StringGetAsync("key");
+        await first.Dropped.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var fault = (Exception)Activator.CreateInstance(faultType)!;
+        first.FailRead(fault);
+        var ex = await Assert.ThrowsAsync<RedisConnectionException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Same(fault, ex.GetBaseException());
+        Assert.Equal(expected, ex.FailureType);
+        Assert.Equal(expected, (await failed.Task.WaitAsync(TimeSpan.FromSeconds(5))).FailureType);
+    }
+
+    /// <summary>
     /// A batch or transaction whose write fails part-way: what was already written may have run, nothing after the
     /// failure can have, and every command is told, rather than left waiting for a reply that cannot come (#3282).
     /// </summary>
@@ -211,6 +244,15 @@ public class TransportCloseTests(ITestOutputHelper output)
 
         public void CloseAsIfByPeer() => _peerClosed.Cancel();
 
+        private Exception? _readFault;
+
+        /// <summary>Close with a fault, as a transport does when reading its stream fails.</summary>
+        public void FailRead(Exception fault)
+        {
+            Volatile.Write(ref _readFault, fault);
+            _peerClosed.Cancel();
+        }
+
         public override Memory<byte> GetMemory(int sizeHint = 0)
         {
             if (Volatile.Read(ref _failNextWrite) is { } fault && Interlocked.Decrement(ref _writesBeforeFailing) < 0)
@@ -274,7 +316,8 @@ public class TransportCloseTests(ITestOutputHelper output)
             }
             catch (OperationCanceledException) when (_peerClosed.IsCancellationRequested)
             {
-                // a clean close, as when the server ends the connection
+                // a clean close, as when the server ends the connection - unless the test asked for a fault
+                fault = Volatile.Read(ref _readFault);
             }
             catch (Exception ex)
             {

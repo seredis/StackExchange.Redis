@@ -135,6 +135,27 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         /// <remarks>
+        /// Whatever a stream throws when it goes away, a caller sees the type v3 gave them. A cancelled read is how some
+        /// streams report having been closed; unwrapped, it looks as if the caller's own command had been cancelled.
+        /// </remarks>
+        protected override Exception CreateReadFault(Exception fault)
+        {
+            if (fault is RedisConnectionException) return fault; // ours already: a reply over the limit, for example
+
+            var type = fault switch
+            {
+                OperationCanceledException or ObjectDisposedException or EndOfStreamException => ConnectionFailureType.SocketClosed,
+                SocketException or IOException => ConnectionFailureType.SocketFailure,
+                _ => ConnectionFailureType.InternalFailure,
+            };
+            var message = Server?.EndPoint is { } endpoint
+                ? $"A read from {Format.ToString(endpoint)} failed: {fault.Message}"
+                : $"A read failed: {fault.Message}";
+            return new RedisConnectionException(type, CommandFlags.None, message, fault, CommandStatus.Unknown);
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
         /// <see cref="ConfigurationOptions.MaxReplySize"/>'s failure, under the shipped type and
         /// <see cref="ConnectionFailureType.ProtocolFailure"/>, so a caller catching <see cref="RedisConnectionException"/>
         /// still does and <c>ConnectionFailed</c> reports a protocol failure. The message names the limit and the endpoint,
