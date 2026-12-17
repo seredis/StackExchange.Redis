@@ -19,7 +19,8 @@ namespace RESPite.Transports;
 /// eliminated a measured 3x send amplification).
 ///
 /// The transport IS the outbound <see cref="IBufferWriter{T}"/> — there is no separate output object.
-/// Staging is callable from any thread (single logical writer at a time); bytes are owned by the
+/// Staging and flushing are callable from any thread, but never from two at once (single logical writer at a time),
+/// so neither needs a lock of its own; inbound delivery can overlap with either. Bytes are owned by the
 /// transport once <see cref="Advance"/> returns; <see cref="Flush"/> hands the staged bytes to the
 /// wire. Passing the transport AS <see cref="IBufferWriter{T}"/> deliberately grants stage-only
 /// access: the holder composes, the owner flushes at its batch boundary.
@@ -74,6 +75,12 @@ public abstract class DuplexTransport : IBufferWriter<byte>, IAsyncDisposable
     /// bursts and each caller then sent a tiny run of its own; a sequential caller is exactly the case it pays for.
     /// </remarks>
     internal virtual bool FlushAlone() => Flush();
+
+    /// <summary>
+    /// Whether this transport does its own locking, so that it can be flushed while another thread is staging or
+    /// flushing. False, the default, has the caller flush under its write lock.
+    /// </summary>
+    internal virtual bool SynchronizesWrites => false;
 
     /// <summary>Begin inbound delivery. Exactly one receiver, set once, before any data is expected;
     /// delivery runs on the transport's schedule and threads.</summary>

@@ -57,6 +57,9 @@ internal abstract class BufferedStreamWriter(Stream target, CancellationToken ca
 
     public virtual bool IsSync => false;
 
+    /// <summary>Whether this can be flushed while another thread is writing or flushing.</summary>
+    public virtual bool SynchronizesWrites => false;
+
     public static BufferedStreamWriter Create(WriteMode mode, Stream target, MemoryPool<byte>? bufferPool, CancellationToken cancellationToken)
         => mode switch
         {
@@ -134,6 +137,9 @@ internal sealed class OutputCompletedException(string message, Exception? innerE
 
 internal abstract class CycleBufferStreamWriter : BufferedStreamWriter, ICycleBufferCallback
 {
+    /// <inheritdoc/>
+    public sealed override bool SynchronizesWrites => true; // every operation takes the lock
+
     protected CycleBufferStreamWriter(MemoryPool<byte>? pool, Stream target, CancellationToken cancellationToken, StateFlags flags = StateFlags.None)
         : base(target, cancellationToken)
     {

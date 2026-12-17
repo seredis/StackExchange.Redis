@@ -114,8 +114,6 @@ Closed since the last update:
   more than the client received = the read half; both agree with the server on `cmd=set` = server-side (an
   induced `CLIENT PAUSE WRITE` reproduces the exact CI shape and reads that way). Read the next CI failure's
   log before anything else.
-- **`ConnectionAttemptUnitTests.AbandonedAttemptIsNotReportedAsAFailureToConnect`** (RESP2, net10.0) — once,
-  Ubuntu, 2026-12-13, PR #3462 (notes only): `Condition not met before timeout` after 19s. First sighting.
 - **`QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`** — 2026-10-08 (net8.0, full
   suite) and again 2026-11-13 (Windows push run of 0d18c571, RESP2, `Assert.True` failure). It asserts the
   per-command tasks are settled when `ExecuteAsync` returns, which the retrying transaction executor
@@ -200,6 +198,10 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-17: a custom `DuplexTransport` is flushed under the write lock again, as in v3.** v4 flushed after releasing
+  it, so a transport with no lock of its own could send a request twice, and every later caller got somebody else's
+  reply. The lock's holder now flushes before letting go; our stream transport has its own lock and is still flushed
+  outside ours (`DuplexTransport.SynchronizesWrites`). A `Flush` that throws is now a failed write.
 - **2026-12-17: a close no longer frees the receive buffer while a reply is being read from it.** `Close` can run on
   any thread and released `_inbound` itself, so a reply being parsed could be read out of memory already back in the
   pool. Whichever finishes last now releases it (`RespConnection._receiveState`). Found by tightening
