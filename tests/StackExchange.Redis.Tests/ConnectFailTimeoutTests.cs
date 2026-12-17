@@ -42,7 +42,7 @@ public class ConnectFailTimeoutTests(ITestOutputHelper output) : TestBase(output
             server.SimulateConnectionFailure(SimulatedFailureType.All);
             Log("simulated failure");
             // ...and it has to still be disconnected when the ping is issued, so connecting stays forbidden until
-            // after it; otherwise the reconnect can win. AllowConnect, because this core doesn't read IgnoreConnect.
+            // after it; otherwise the reconnect can win.
             Log("pinging - expect failure");
             Assert.Throws<RedisConnectionException>(() => server.Ping());
             Log("pinged");

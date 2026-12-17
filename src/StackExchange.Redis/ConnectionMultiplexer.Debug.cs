@@ -40,19 +40,8 @@ public partial class ConnectionMultiplexer
         set => AllowConnect = value;
     }
 
-    bool IInternalConnectionMultiplexer.IgnoreConnect
-    {
-        get => IgnoreConnect;
-        set => IgnoreConnect = value;
-    }
-
     /// <summary>
     /// For debugging: when not enabled, servers cannot connect.
     /// </summary>
     internal volatile bool AllowConnect = true;
-
-    /// <summary>
-    /// For debugging: when not enabled, end-connect is silently ignored (to simulate a long-running connect).
-    /// </summary>
-    internal volatile bool IgnoreConnect;
 }

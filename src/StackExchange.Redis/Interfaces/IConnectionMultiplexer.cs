@@ -16,8 +16,6 @@ internal interface IInternalConnectionMultiplexer : IConnectionMultiplexer
 {
     bool AllowConnect { get; set; }
 
-    bool IgnoreConnect { get; set; }
-
     ReadOnlySpan<ServerEndPoint> GetServerSnapshot();
     ServerEndPoint GetServerEndPoint(EndPoint endpoint);
 
