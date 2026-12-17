@@ -67,11 +67,6 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **Test-coverage debts:** three regression pins (born from production incidents) that died with the old core
-  and were not re-pinned end-to-end. (`RequestBufferPool` accounting over live traffic was one;
-  #3416 pinned it with `RequestBufferPoolTests`. Per-subcommand retry categories were another, re-pinned
-  2026-12-05, as was "ordinary closure never raises `InternalError`".) Don't
-  assume the behaviour is fine: re-pinning #2919, the closure contract and others each found a live bug. The list with detail: `notes/v3-v4-behaviour-audit.md`.
 - **Two-core leftovers:**
   - `Subscription._subscribed` / `IsSubscribed` / `AnySubscribed` now mean only "something subscribed
     this"; collapsing them changes the never-sent case — look, don't delete.
@@ -97,22 +92,6 @@ Closed since the last update:
   (2026-12-04), which does not touch topology: the old address `127.0.0.1:6380` was still listed beside the
   announced hostname. 5 of 5 clean locally. Looks like the test reading the node list before the move has
   settled; the test came with #3359.
-- **`ExceptionFactoryTests.NoConnectionException`** (abortOnConnect: False, connCount: 12, RESP2) — once,
-  Ubuntu push run of 079192e0 (2026-12-04), a commit that does not touch that path; green on every run
-  either side. Same class as the `ServerTakesPrecendenceOverSnapshot` overwrite fixed in #3360, so check
-  for a sibling race first if it recurs.
-- **`RespHashImportProbeTests.AConnectionLocalPreambleIsTheScriptSeamWithADifferentScope`** — once,
-  Windows, PR #3427 (2026-12-04), a ledger-only change; green on re-run.
-- **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu), 2026-10-12
-  (Windows net10.0), and again 2026-12-04 (Ubuntu, PR #3424, a docs-only change: `ChurnDoesNotDisableTheCache`
-  benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), and 2026-12-05 (Ubuntu, PR #3431, also
-  docs-only: the same case, 16 sent, 10 KiB inbound). Not reproducible: 400 looped runs of the case on Windows
-  and 2000 on Linux (4 CPUs, as CI) were clean. **The test now diagnoses itself**: a watchdog logs, after 2.5s
-  without progress, the client's byte counters and transport state beside the server's `CLIENT LIST` line for
-  the connection. Client staged more than the server's `tot-net-in` = the write half; server's `tot-net-out`
-  more than the client received = the read half; both agree with the server on `cmd=set` = server-side (an
-  induced `CLIENT PAUSE WRITE` reproduces the exact CI shape and reads that way). Read the next CI failure's
-  log before anything else.
 - **`QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`** — 2026-10-08 (net8.0, full
   suite) and again 2026-11-13 (Windows push run of 0d18c571, RESP2, `Assert.True` failure). It asserts the
   per-command tasks are settled when `ExecuteAsync` returns, which the retrying transaction executor
@@ -197,6 +176,13 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-17: retries work after a lost connection again, and the test-coverage debts are all paid.** Every command on
+  a lost connection was given one shared exception, without its own flags or sent status, so `WithRetry` would not retry
+  even a `GET`. Each now gets its own (`ExceptionFactory.PerCommand`, v3's `PerMessage`). Found from the last of the
+  regression pins lost with the old core; most of the nine turned out to be covering a live bug
+  (`notes/v3-v4-behaviour-audit.md`).
+- **2026-12-17: connect-timeout messages name the host plainly**, not as `Unspecified/host`: the occasional
+  `NoConnectionException` failure. `TransportCloseTests.AConnectTimeoutNamesTheHostPlainly`.
 - **2026-12-17: the "nothing inbound" stall was an empty page at the front of the send buffer.** `CycleBuffer` sizes a
   page from the previous one, so a small page could be emptied, be too small for the next write, and be trimmed to
   nothing with a bigger one added after it. It was then offered as "no data": the writer went idle with requests still
