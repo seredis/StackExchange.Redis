@@ -318,6 +318,7 @@ public partial struct CycleBuffer
     {
         if (minBytes == 0) minBytes = 1; // success always means "at least something"
         DebugAssertValid();
+        if (!ReferenceEquals(startSegment, endSegment) && startSegment!.Length == 0) DiscardEmptyPages();
         if (ReferenceEquals(startSegment, endSegment))
         {
             // single page
@@ -345,6 +346,24 @@ public partial struct CycleBuffer
         // multi-page; hand out the first page (which is, by definition: full)
         memory = startSegment!.Memory;
         return memory.Length >= minBytes;
+    }
+
+    /// <summary>Step over leading pages that hold nothing, so that the first page is one with something to offer.</summary>
+    /// <remarks>
+    /// A page that has been emptied, and is too small for the next write, is trimmed to nothing when a bigger one is
+    /// added after it. Offered as the first page, it says that there is no data - so a writer goes idle with requests
+    /// still to send, and since the page never goes away, it never sends anything again.
+    /// </remarks>
+    private void DiscardEmptyPages()
+    {
+        while (!ReferenceEquals(startSegment, endSegment) && startSegment!.Length == 0)
+        {
+            var empty = startSegment;
+            startSegment = empty.ResetAndGetNext(); // not past endSegment, per the check above
+            endSegment!.AppendOrRecycle(empty, maxDepth: 2);
+        }
+
+        DebugAssertValid();
     }
 
     /// <summary>

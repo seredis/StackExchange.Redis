@@ -199,4 +199,50 @@ public class CycleBufferTests()
         var segment = typeof(CycleBuffer).GetField("startSegment", Any)!.GetValue(buffer)!;
         return (int)segment.GetType().GetProperty("StartTrimCount", Any)!.GetValue(segment)!;
     }
+
+    /// <summary>
+    /// The way a connection's writer uses this: take the first chunk, send it while more is added, then discard it. If it
+    /// is told there is nothing to send while there is, those requests are never sent, and their callers time out.
+    /// </summary>
+    [Fact]
+    public void CommittedDataIsAlwaysOffered()
+    {
+        for (int seed = 0; seed < 2000; seed++)
+        {
+            var rand = new Random(seed);
+            var buffer = CycleBuffer.Create();
+            long committed = 0;
+            byte next = 0, expected = 0;
+            for (int i = 0; i < 200; i++)
+            {
+                Write();
+                while (buffer.TryGetFirstCommittedMemory(CycleBuffer.GetAnything, out var chunk))
+                {
+                    Assert.False(chunk.IsEmpty);
+                    while (rand.Next(3) == 0) Write(); // while that chunk is being sent
+                    foreach (var value in chunk.Span) Assert.Equal(expected++, value);
+                    buffer.DiscardCommitted(chunk.Length);
+                    committed -= chunk.Length;
+                }
+
+                Assert.True(committed == 0, $"seed {seed}: nothing offered, with {committed} bytes committed");
+            }
+
+            buffer.Release();
+
+            void Write()
+            {
+                var length = rand.Next(3) == 0 ? rand.Next(1, 100) : rand.Next(1000, 3000);
+                committed += length;
+                while (length > 0)
+                {
+                    var span = buffer.GetUncommittedSpan(length);
+                    var take = Math.Min(span.Length, length);
+                    for (int i = 0; i < take; i++) span[i] = next++;
+                    buffer.Commit(take);
+                    length -= take;
+                }
+            }
+        }
+    }
 }
