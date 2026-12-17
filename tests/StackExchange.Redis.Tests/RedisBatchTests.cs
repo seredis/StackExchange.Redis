@@ -169,7 +169,7 @@ public class RedisBatchTests
 
         var executing = tran.ExecuteAsync();
         transport.Reply("+OK\r\n:1\r\n");                  // the condition HELD
-        await WaitFor(() => transport.Written.Contains("MULTI"));
+        await WaitFor(() => transport.Written.Contains("EXEC")); // all of it, or a reply can come before its request
         transport.Reply("+OK\r\n+QUEUED\r\n*-1\r\n");      // ...and EXEC aborted anyway
 
         Assert.False(await executing);

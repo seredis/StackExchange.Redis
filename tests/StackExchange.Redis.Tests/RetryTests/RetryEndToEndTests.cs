@@ -985,6 +985,65 @@ public class RetryEndToEndTests(ITestOutputHelper log) : TestBase(log)
     // An in-proc server that fails the first LoadingOps GET operations with a transient LOADING error
     // (decrementing the counter each time), then serves normally. Every GET bumps GetOpsReceived so the
     // test can confirm how many attempts actually reached the server.
+    // A connection that dies takes every command on it down with one description of the connection; each command's own
+    // category has to survive that, or nothing at all can be retried after a connection failure - not even a GET.
+    [Fact]
+    public async Task WithRetry_RidesOutALostConnection()
+    {
+        using var server = new DroppingServer(Output);
+        await using var conn = await server.ConnectAsync(log: Writer);
+        var db = conn.GetDatabase();
+        RedisKey key = "retry:dropped";
+        Assert.True(await db.StringSetAsync(key, "hello"));
+
+        server.DropOps = 2;
+        RetryPolicy policy = new RetryPolicy.Builder { MaxAttempts = 3, RetryDelay = TimeSpan.Zero, JitterMax = TimeSpan.Zero };
+        Assert.Equal("hello", await db.WithRetry(policy).StringGetAsync(key));
+        Assert.Equal(3, server.OpsReceived);
+    }
+
+    // ...and the same description must not make everything retryable: an increment may have been applied
+    [Fact]
+    public async Task WithRetry_LostConnection_IsStillGatedByCategory()
+    {
+        using var server = new DroppingServer(Output);
+        await using var conn = await server.ConnectAsync(log: Writer);
+        var db = conn.GetDatabase();
+
+        server.DropOps = 1;
+        RetryPolicy policy = new RetryPolicy.Builder { MaxAttempts = 3, RetryDelay = TimeSpan.Zero, JitterMax = TimeSpan.Zero };
+        var ex = await Assert.ThrowsAsync<RedisConnectionException>(async () => await db.WithRetry(policy).StringIncrementAsync("retry:dropped:incr"));
+        Assert.Equal(CommandStatus.Sent, ex.CommandStatus);
+        Assert.Equal(1, server.OpsReceived);
+    }
+
+    private sealed class DroppingServer(ITestOutputHelper? log) : InProcessTestServer(log)
+    {
+        public int OpsReceived { get; private set; }
+
+        public int DropOps { get; set; }
+
+        protected override TypedRedisValue Get(RedisClient client, in RedisRequest request)
+        {
+            Receive(client);
+            return base.Get(client, in request);
+        }
+
+        protected override TypedRedisValue Incr(RedisClient client, in RedisRequest request)
+        {
+            Receive(client);
+            return base.Incr(client, in request);
+        }
+
+        private void Receive(RedisClient client)
+        {
+            OpsReceived++;
+            if (DropOps <= 0) return;
+            DropOps--;
+            client.Kill(); // no reply: the connection goes instead
+        }
+    }
+
     private sealed class LoadingServer(ITestOutputHelper? log, EndPoint? endpoint = null) : InProcessTestServer(log, endpoint)
     {
         // the server core processes operations under a lock (single-threaded, like Redis), so plain fields

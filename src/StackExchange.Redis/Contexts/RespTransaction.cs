@@ -786,6 +786,10 @@ namespace StackExchange.Redis
         protected override void OnSent() => Profile?.SetRequestSent();
 
         /// <inheritdoc/>
+        protected override Exception DescribeFault(Exception fault)
+            => ExceptionFactory.PerCommand(fault, _flags, (CommandStatus)Diagnostics.Status);
+
+        /// <inheritdoc/>
         protected override void OnFinished(Exception? fault) => Profile?.SetCompleted();
 
         internal void Attach(

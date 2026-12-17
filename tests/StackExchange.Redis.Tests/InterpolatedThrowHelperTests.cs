@@ -39,9 +39,20 @@ public class InterpolatedThrowHelperTests
     /// <remarks>
     /// <c>ArrayPool&lt;byte&gt;.Shared</c> keeps a per-thread slot per bucket, so on one thread the array
     /// most recently returned is the next one handed out. Priming the slot therefore makes the builder's
-    /// rent take a known instance, and asking for it again afterwards says whether it was given back.
+    /// rent take a known instance, and asking for it again afterwards says whether it was given back. On .NET
+    /// Framework there is no such slot, so another test can take the array in between: hence more than one attempt.
+    /// An array that is not given back never comes out again, however often this asks.
     /// </remarks>
     private static bool BufferWasReturned<T>(Action build) where T : Exception
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            if (BufferWasReturnedOnce<T>(build)) return true;
+        }
+        return false;
+    }
+
+    private static bool BufferWasReturnedOnce<T>(Action build) where T : Exception
     {
         var primed = ArrayPool<byte>.Shared.Rent(BigEnough);
         ArrayPool<byte>.Shared.Return(primed);

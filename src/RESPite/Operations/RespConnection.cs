@@ -1682,7 +1682,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
 
                 // a reply with nothing pending is a protocol break; there is no correct recovery, and
                 // pretending otherwise would mis-address every reply after it
-                Close(new InvalidOperationException("A reply arrived with no operation pending."));
+                Close(CreateReadFault(new InvalidOperationException("A reply arrived with no operation pending.")));
                 return;
             }
 

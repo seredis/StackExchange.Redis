@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipelines;
@@ -725,8 +726,10 @@ public class ConfigTests(ITestOutputHelper output, SharedConnectionFixture fixtu
         var options = Parse(TestConfig.Current.PrimaryServerAndPort);
         options.SharedSubscriptionConnection = sharedSubscriptionConnection;
         int count = 0;
+        var sockets = new ConcurrentQueue<(ConnectionType Type, Socket Socket, bool ConnectedAtCallback)>();
         options.BeforeSocketConnect = (endpoint, connType, socket) =>
         {
+            sockets.Enqueue((connType, socket, socket.Connected));
             Interlocked.Increment(ref count);
             Log($"Endpoint: {endpoint}, ConnType: {connType}, Socket: {socket}");
             socket.DontFragment = true;
@@ -742,8 +745,18 @@ public class ConfigTests(ITestOutputHelper output, SharedConnectionFixture fixtu
         await UntilConditionAsync(TimeSpan.FromSeconds(10), () => Volatile.Read(ref count) >= expected);
         Assert.Equal(expected, Volatile.Read(ref count));
 
-        // the callback ran once per socket the client opened, which is what this pins; the sockets themselves
-        // belong to the connection layer, which does not hand them out for inspection
+        // ...before connecting, with the socket that was then used, and what it set has stuck
+        await conn.GetDatabase().PingAsync();
+        await UntilConditionAsync(TimeSpan.FromSeconds(10), () => sockets.All(x => x.Socket.Connected));
+        foreach (var (type, socket, connectedAtCallback) in sockets)
+        {
+            Assert.False(connectedAtCallback);
+            Assert.True(socket.Connected);
+            Assert.True(socket.DontFragment);
+            Assert.Equal(type == ConnectionType.Interactive ? 12 : 123, socket.Ttl);
+        }
+        Assert.Contains(sockets, x => x.Type == ConnectionType.Interactive);
+        if (expected == 2) Assert.Contains(sockets, x => x.Type == ConnectionType.Subscription);
     }
 
     /// <summary>

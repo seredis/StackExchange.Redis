@@ -134,6 +134,39 @@ public class TransportCloseTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// One lost connection fails many commands, and each is told about itself: its own flags and sent status, which are
+    /// what retries are decided on, and its own exception, so that one caller's additions are not seen by another.
+    /// </summary>
+    [Fact]
+    public async Task EachCommandGetsItsOwnExceptionWhenTheConnectionIsLost()
+    {
+        using var server = new InProcessTestServer(output);
+        var tunnel = new StreamTransportTunnel(server.Tunnel);
+        var config = server.GetClientConfig(withPubSub: false, defaultOnly: true);
+        config.Tunnel = tunnel;
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        var db = conn.GetDatabase();
+        tunnel.Interactive!.DropWrites();
+        var get = db.StringGetAsync("key");
+        var incr = db.StringIncrementAsync("key");
+        await tunnel.Interactive.Dropped.WaitAsync(TimeSpan.FromSeconds(5));
+        tunnel.Interactive.CloseAsIfByPeer();
+
+        var read = await Assert.ThrowsAsync<RedisConnectionException>(() => get.WaitAsync(TimeSpan.FromSeconds(5)));
+        var write = await Assert.ThrowsAsync<RedisConnectionException>(() => incr.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.NotSame(read, write);
+        Assert.Equal(read.Message, write.Message);
+        Assert.Equal(CommandFlags.CommandRetryReadOnly, read.Flags & CommandFlagsInternal.MaskRetryCategory);
+        Assert.Equal(CommandFlags.CommandRetryWriteAccumulating, write.Flags & CommandFlagsInternal.MaskRetryCategory);
+        Assert.Equal(CommandStatus.Sent, read.CommandStatus);
+        Assert.Equal(CommandStatus.Sent, read.Data["request-sent-status"]);
+
+        read.Data["mine"] = "only mine";
+        Assert.False(write.Data.Contains("mine"));
+    }
+
+    /// <summary>
     /// A batch or transaction whose write fails part-way: what was already written may have run, nothing after the
     /// failure can have, and every command is told, rather than left waiting for a reply that cannot come (#3282).
     /// </summary>
