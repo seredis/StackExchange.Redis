@@ -194,6 +194,8 @@ Newest first; closed entries are deleted (this file's git history holds them).
   to send, for the rest of that connection's life. Found from the watchdog in `RespCacheChurnTests` (12,609 bytes
   committed, writer idle, and exactly that many missing at the server). Also in 3.x since 3.0.7.
   `CycleBufferTests.CommittedDataIsAlwaysOffered`.
+- **2026-12-17: a failed read reaches callers as `RedisConnectionException`, as in v3.** They were given whatever the
+  stream threw: an `IOException`, or a cancellation that looked like their own. `AFailedReadIsAConnectionFailure`.
 - **2026-12-17: a custom `DuplexTransport` is flushed under the write lock again, as in v3.** v4 flushed after releasing
   it, so a transport with no lock of its own could send a request twice, and every later caller got somebody else's
   reply. The lock's holder now flushes before letting go; our stream transport has its own lock and is still flushed
