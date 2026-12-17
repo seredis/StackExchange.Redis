@@ -67,9 +67,8 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **Test-coverage debts:** four regression pins (born from production incidents) that died with the old core
-  and were not re-pinned end-to-end — cluster
-  tie-breaker probe suppression, and three more. (`RequestBufferPool` accounting over live traffic was one;
+- **Test-coverage debts:** three regression pins (born from production incidents) that died with the old core
+  and were not re-pinned end-to-end. (`RequestBufferPool` accounting over live traffic was one;
   #3416 pinned it with `RequestBufferPoolTests`. Per-subcommand retry categories were another, re-pinned
   2026-12-05, as was "ordinary closure never raises `InternalError`".) Don't
   assume the behaviour is fine: re-pinning #2919, the closure contract and others each found a live bug. The list with detail: `notes/v3-v4-behaviour-audit.md`.
@@ -104,6 +103,16 @@ Closed since the last update:
   for a sibling race first if it recurs.
 - **`RespHashImportProbeTests.AConnectionLocalPreambleIsTheScriptSeamWithADifferentScope`** — once,
   Windows, PR #3427 (2026-12-04), a ledger-only change; green on re-run.
+- **"Nothing inbound" timeouts in `RespCacheChurnTests`** — 2026-10-09, 2026-10-10 (Ubuntu), 2026-10-12
+  (Windows net10.0), and again 2026-12-04 (Ubuntu, PR #3424, a docs-only change: `ChurnDoesNotDisableTheCache`
+  benchmark/16 callers, a SET timing out with 16 sent and 1 KiB inbound), and 2026-12-05 (Ubuntu, PR #3431, also
+  docs-only: the same case, 16 sent, 10 KiB inbound). Not reproducible: 400 looped runs of the case on Windows
+  and 2000 on Linux (4 CPUs, as CI) were clean. **The test now diagnoses itself**: a watchdog logs, after 2.5s
+  without progress, the client's byte counters and transport state beside the server's `CLIENT LIST` line for
+  the connection. Client staged more than the server's `tot-net-in` = the write half; server's `tot-net-out`
+  more than the client received = the read half; both agree with the server on `cmd=set` = server-side (an
+  induced `CLIENT PAUSE WRITE` reproduces the exact CI shape and reads that way). Read the next CI failure's
+  log before anything else.
 - **`QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`** — 2026-10-08 (net8.0, full
   suite) and again 2026-11-13 (Windows push run of 0d18c571, RESP2, `Assert.True` failure). It asserts the
   per-command tasks are settled when `ExecuteAsync` returns, which the retrying transaction executor
@@ -194,6 +203,9 @@ Newest first; closed entries are deleted (this file's git history holds them).
   to send, for the rest of that connection's life. Found from the watchdog in `RespCacheChurnTests` (12,609 bytes
   committed, writer idle, and exactly that many missing at the server). Also in 3.x since 3.0.7.
   `CycleBufferTests.CommittedDataIsAlwaysOffered`.
+- **2026-12-17: a same-endpoint `MOVED` no longer dials twice.** If a command had already reconnected while the drop was
+  being recorded, the forced dial replaced that connection without closing it. Found from `MovedUnitTests` failing
+  when run alone on net481. `MovedToSameEndpoint_DoesNotDialAgainIfAlreadyReconnected`.
 - **2026-12-17: a failed read reaches callers as `RedisConnectionException`, as in v3.** They were given whatever the
   stream threw: an `IOException`, or a cancellation that looked like their own. `AFailedReadIsAConnectionFailure`.
 - **2026-12-17: a custom `DuplexTransport` is flushed under the write lock again, as in v3.** v4 flushed after releasing

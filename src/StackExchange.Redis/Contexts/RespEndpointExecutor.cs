@@ -1662,7 +1662,12 @@ namespace StackExchange.Redis
 
             if (reconnectImmediately)
             {
-                lock (_sync) EnsureConnecting(force: true);
+                lock (_sync)
+                {
+                    // unless a command got there first, while this was being recorded: a second dial would replace that
+                    // connection without closing it
+                    if (!_disposed && _connection is not { IsClosed: false }) EnsureConnecting(force: true);
+                }
             }
             else
             {
