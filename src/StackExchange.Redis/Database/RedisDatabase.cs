@@ -49,7 +49,7 @@ namespace StackExchange.Redis
     /// costs nothing, because there is nothing behind it to be stuck with.
     /// </para>
     /// </remarks>
-    internal partial class RedisDatabase(RespDatabaseContext inner, IConnectionMultiplexer multiplexer, object? asyncState)
+    internal partial class RedisDatabase(RespDatabaseContext inner, IConnectionMultiplexer multiplexer, object? asyncState, CancellationToken cancellationToken = default)
         : IDatabase, IInternalDatabaseAsync
     {
         /// <inheritdoc/>
@@ -61,6 +61,14 @@ namespace StackExchange.Redis
 
         /// <summary>The async state carried by tasks this database produces.</summary>
         public object? AsyncState => asyncState;
+
+        /// <summary>The token every asynchronous command on this database is sent with; see <c>WithCancellation</c>.</summary>
+        /// <remarks>
+        /// Here and not on <see cref="Context"/>: a context is built once and reused, so a token on it would outlive
+        /// the request it belongs to. It follows that nothing reached through <see cref="Context"/> - the command
+        /// groups included - sees this token; those take one per call. The synchronous members don't use it either.
+        /// </remarks>
+        public CancellationToken Token => cancellationToken;
 
         /// <inheritdoc/>
         public int Database => _inner.Database;
@@ -195,6 +203,8 @@ namespace StackExchange.Redis
         /// </remarks>
         public IBatch CreateBatch(object? asyncState = null)
         {
+            ThrowIfCancellable();
+
             // the runtime check rather than a virtual, exactly as RedisDatabase does it - and for a reason
             // worth keeping: IDatabaseAsync.CreateTransaction is an EXPLICIT implementation on this type,
             // so a derived class that merely declares its own public CreateTransaction is never reached
@@ -219,8 +229,24 @@ namespace StackExchange.Redis
         /// </remarks>
         private bool CanWriteRuns => _inner.Raw.Executor is { CanWriteRuns: true };
 
+        /// <summary>Batches and transactions are sent as a unit, so a per-command token can't be honoured inside one.</summary>
+        private void ThrowIfCancellable()
+        {
+            if (Token.CanBeCanceled)
+            {
+                throw new NotSupportedException(
+                    "A batch or transaction cannot be created from a database that uses WithCancellation: its commands are sent as a unit and cannot be cancelled individually. Create it from the original database.");
+            }
+        }
+
         /// <inheritdoc cref="CreateBatch"/>
         public ITransaction CreateTransaction(object? asyncState = null)
+        {
+            ThrowIfCancellable();
+            return CreateTransactionCore(asyncState);
+        }
+
+        private ITransaction CreateTransactionCore(object? asyncState)
         {
             if (this is IBatch) throw new NotSupportedException("Nested transactions are not supported");
 
@@ -282,7 +308,7 @@ namespace StackExchange.Redis
         /// <inheritdoc/>
         /// <remarks>Off the fallback; see the synchronous twin.</remarks>
         public Task<System.Net.EndPoint?> IdentifyEndpointAsync(RedisKey key = default, CommandFlags flags = CommandFlags.None)
-            => Router.IdentifyEndpointAsync(_inner.Raw.PrefixKey(in key), flags).AsTask(AsyncState, flags);
+            => Router.IdentifyEndpointAsync(_inner.Raw.PrefixKey(in key), flags, Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         /// <remarks><inheritdoc cref="PingAsync" path="/remarks"/></remarks>
@@ -307,7 +333,7 @@ namespace StackExchange.Redis
         /// </para>
         /// </remarks>
         public Task<TimeSpan> PingAsync(CommandFlags flags = CommandFlags.None)
-            => _inner.PingMeasureAsync(flags).AsTask(AsyncState, flags);
+            => _inner.PingMeasureAsync(flags, Token).AsTask(AsyncState, flags);
 
         // the Wait family operates on caller-supplied Tasks, not server calls
         #pragma warning disable SER308 // Blocking on a task through the library's Wait helpers

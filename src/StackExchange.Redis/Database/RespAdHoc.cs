@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using StackExchange.Redis.Protocol;
 
@@ -44,14 +45,16 @@ namespace StackExchange.Redis
         /// <param name="command">The command name.</param>
         /// <param name="args">Its arguments, or null.</param>
         /// <param name="flags">Command flags.</param>
+        /// <param name="cancellationToken">Cancels the wait for the reply.</param>
         internal static ValueTask<RedisResult> ExecuteAsync(
             RespContext context,
             string command,
             ICollection<object>? args,
-            CommandFlags flags)
+            CommandFlags flags,
+            CancellationToken cancellationToken = default)
         {
             var frame = Render(context, command, args);
-            return context.SendAsync(ref frame, flags, RedisResultHandler.Instance, default);
+            return context.SendAsync(ref frame, flags, RedisResultHandler.Instance, cancellationToken);
         }
 
         /// <summary>Render an ad-hoc command whose arguments arrived boxed, without sending it.</summary>

@@ -869,3 +869,5 @@ StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Holder() -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Store(ref StackExchange.Redis.Protocol.RespRequestBuilder builder) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Take(out StackExchange.Redis.Protocol.RespRequestBuilder builder) -> void
 static StackExchange.Redis.ConnectionMultiplexer.SetFeatureFlag(string! flag, long value) -> void
+StackExchange.Redis.DatabaseCancellationExtensions
+static StackExchange.Redis.DatabaseCancellationExtensions.WithCancellation(this StackExchange.Redis.IDatabaseAsync! database, System.Threading.CancellationToken cancellationToken) -> StackExchange.Redis.IDatabaseAsync!

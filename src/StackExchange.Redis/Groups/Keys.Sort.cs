@@ -108,6 +108,7 @@ public static partial class Keys
     /// <param name="by"><inheritdoc cref="SortAsync" path="/param[@name='by']"/></param>
     /// <param name="get"><inheritdoc cref="SortAsync" path="/param[@name='get']"/></param>
     /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the wait for the reply.</param>
     internal static ValueTask<RedisValue[]> SortArray(
         this RedisKeys keys,
         RedisKey key,
@@ -117,8 +118,9 @@ public static partial class Keys
         SortType sortType,
         RedisValue by,
         ReadOnlySpan<RedisValue> get,
-        CommandFlags flags)
-        => SortCore<RedisValue[]>(keys, default, key, skip, take, order, sortType, by, get, flags, CancellationToken.None);
+        CommandFlags flags,
+        CancellationToken cancellationToken = default)
+        => SortCore<RedisValue[]>(keys, default, key, skip, take, order, sortType, by, get, flags, cancellationToken);
 
     /// <summary>The one renderer; the destination is what makes it a write.</summary>
     private static ValueTask<TResult> SortCore<TResult>(

@@ -33,6 +33,6 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long> PublishAsync(RedisChannel channel, RedisValue message, CommandFlags flags = CommandFlags.None)
-            => _inner.PubSub.PublishAsync(channel, message, flags).AsTask(AsyncState, flags);
+            => _inner.PubSub.PublishAsync(channel, message, flags, cancellationToken: Token).AsTask(AsyncState, flags);
     }
 }

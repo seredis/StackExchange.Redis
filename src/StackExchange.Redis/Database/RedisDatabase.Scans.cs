@@ -62,25 +62,25 @@ internal partial class RedisDatabase
     /// <inheritdoc/>
     public virtual IEnumerable<HashEntry> HashScan(RedisKey key, RedisValue pattern = default, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None)
             => Scannable(RedisCommand.HSCAN, key, flags)
-                ? _inner.Hashes.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags)
+                ? _inner.Hashes.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags, cancellationToken: Token)
                 : Emulate(() => HashGetAllAsync(key, flags), cursor, pageOffset, RedisCommand.HSCAN, RedisCommand.HGETALL, !pattern.IsNull);
 
     /// <inheritdoc/>
     public virtual IAsyncEnumerable<HashEntry> HashScanAsync(RedisKey key, RedisValue pattern = default, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None)
             => Scannable(RedisCommand.HSCAN, key, flags)
-                ? _inner.Hashes.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags)
+                ? _inner.Hashes.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags, cancellationToken: Token)
                 : EmulateAsync(() => HashGetAllAsync(key, flags), cursor, pageOffset, RedisCommand.HSCAN, RedisCommand.HGETALL, !pattern.IsNull);
 
     /// <inheritdoc/>
     public virtual IEnumerable<RedisValue> HashScanNoValues(RedisKey key, RedisValue pattern = default, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None)
             => Scannable(RedisCommand.HSCAN, key, flags)
-                ? _inner.Hashes.ScanNoValuesCore(key, pattern, pageSize, cursor, pageOffset, flags)
+                ? _inner.Hashes.ScanNoValuesCore(key, pattern, pageSize, cursor, pageOffset, flags, cancellationToken: Token)
                 : Emulate(() => HashKeysAsync(key, flags), cursor, pageOffset, RedisCommand.HSCAN, RedisCommand.HKEYS, !pattern.IsNull);
 
     /// <inheritdoc/>
     public virtual IAsyncEnumerable<RedisValue> HashScanNoValuesAsync(RedisKey key, RedisValue pattern = default, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None)
             => Scannable(RedisCommand.HSCAN, key, flags)
-                ? _inner.Hashes.ScanNoValuesCore(key, pattern, pageSize, cursor, pageOffset, flags)
+                ? _inner.Hashes.ScanNoValuesCore(key, pattern, pageSize, cursor, pageOffset, flags, cancellationToken: Token)
                 : EmulateAsync(() => HashKeysAsync(key, flags), cursor, pageOffset, RedisCommand.HSCAN, RedisCommand.HKEYS, !pattern.IsNull);
 
     // ---- SSCAN --------------------------------------------------------------------------------------
@@ -92,13 +92,13 @@ internal partial class RedisDatabase
     /// <inheritdoc/>
     public virtual IEnumerable<RedisValue> SetScan(RedisKey key, RedisValue pattern = default, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None)
             => Scannable(RedisCommand.SSCAN, key, flags)
-                ? _inner.Sets.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags)
+                ? _inner.Sets.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags, cancellationToken: Token)
                 : Emulate(() => SetMembersAsync(key, flags), cursor, pageOffset, RedisCommand.SSCAN, RedisCommand.SMEMBERS, !pattern.IsNull);
 
     /// <inheritdoc/>
     public virtual IAsyncEnumerable<RedisValue> SetScanAsync(RedisKey key, RedisValue pattern = default, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None)
             => Scannable(RedisCommand.SSCAN, key, flags)
-                ? _inner.Sets.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags)
+                ? _inner.Sets.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags, cancellationToken: Token)
                 : EmulateAsync(() => SetMembersAsync(key, flags), cursor, pageOffset, RedisCommand.SSCAN, RedisCommand.SMEMBERS, !pattern.IsNull);
 
     // ---- ZSCAN --------------------------------------------------------------------------------------
@@ -110,13 +110,13 @@ internal partial class RedisDatabase
     /// <inheritdoc/>
     public virtual IEnumerable<SortedSetEntry> SortedSetScan(RedisKey key, RedisValue pattern = default, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None)
             => Scannable(RedisCommand.ZSCAN, key, flags)
-                ? _inner.SortedSets.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags)
+                ? _inner.SortedSets.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags, cancellationToken: Token)
                 : Emulate(() => SortedSetRangeByRankWithScoresAsync(key, flags: flags), cursor, pageOffset, RedisCommand.ZSCAN, RedisCommand.ZRANGE, !pattern.IsNull);
 
     /// <inheritdoc/>
     public virtual IAsyncEnumerable<SortedSetEntry> SortedSetScanAsync(RedisKey key, RedisValue pattern = default, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None)
             => Scannable(RedisCommand.ZSCAN, key, flags)
-                ? _inner.SortedSets.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags)
+                ? _inner.SortedSets.ScanCore(key, pattern, pageSize, cursor, pageOffset, flags, cancellationToken: Token)
                 : EmulateAsync(() => SortedSetRangeByRankWithScoresAsync(key, flags: flags), cursor, pageOffset, RedisCommand.ZSCAN, RedisCommand.ZRANGE, !pattern.IsNull);
 
     // ---- VectorSetRangeEnumerate --------------------------------------------------------------------
@@ -130,11 +130,11 @@ internal partial class RedisDatabase
 
     /// <inheritdoc/>
     public virtual IEnumerable<RedisValue> VectorSetRangeEnumerate(RedisKey key, RedisValue start = default, RedisValue end = default, long count = 100, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
-        => CanScan ? _inner.VectorSets.RangeEnumerateCore(key, start, end, count, exclude, flags) : throw NoScanning();
+        => CanScan ? _inner.VectorSets.RangeEnumerateCore(key, start, end, count, exclude, flags, cancellationToken: Token) : throw NoScanning();
 
     /// <inheritdoc/>
     public virtual IAsyncEnumerable<RedisValue> VectorSetRangeEnumerateAsync(RedisKey key, RedisValue start = default, RedisValue end = default, long count = 100, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
-        => CanScan ? _inner.VectorSets.RangeEnumerateCore(key, start, end, count, exclude, flags) : throw NoScanning();
+        => CanScan ? _inner.VectorSets.RangeEnumerateCore(key, start, end, count, exclude, flags, cancellationToken: Token) : throw NoScanning();
 
     // ---- the pre-SCAN emulation ----------------------------------------------------------------------
 

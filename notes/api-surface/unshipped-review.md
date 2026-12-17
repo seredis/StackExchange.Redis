@@ -26,7 +26,7 @@ as async. Where a name has both forms, the synchronous one is marked `(sync)`.
 
 | package | API lines | command groups | group signatures | new types | shipped types touched | shipped-surface lines | experimental lines | removed |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
-| StackExchange.Redis | 872 | 17 | 286 | 96 | 14 | 27 | SER011: 13, SER101: 1, SER103: 18 | 1 |
+| StackExchange.Redis | 872 | 17 | 286 | 97 | 13 | 26 | SER011: 13, SER101: 1, SER103: 18 | 1 |
 | RESPite | 54 | 0 | 0 | 7 | 1 | 2 | SER102: 50 | 0 |
 
 ## Exceptions to the conventions
@@ -465,9 +465,6 @@ change existing callers can see.
     ClientCache: CacheOptions? { get; set }
 + StackExchange.Redis.CommandFlags
     = CacheNoLocalServe=8388608, CacheNoLocalStore=16777216, CacheOptIn=2097152, CacheOptOut=1048576
-+ StackExchange.Redis.Configuration.Tunnel
-    BeforeAuthenticate(endpoint, EndPoint connectTo, connectionType, Socket? socket, cancellationToken) → Stream?
-    GetSocketConnectEndpoint(endpoint, EndPoint connectTo, cancellationToken) → EndPoint?
 + StackExchange.Redis.ConfigurationOptions
     ClientCache: CacheOptions? { get; set }
 + StackExchange.Redis.ConnectionMultiplexer
@@ -499,10 +496,11 @@ GetServerContext   (endpoint, object? asyncState = null) → RespServerContext
 `IDatabaseAsync`:
 
 ```
-AsTask    (ValueTask pending) → Task  ⚑ awaitable, no Async, Task, no token
-          (ValueTask pending, CommandFlags flags) → Task  ⚑ awaitable, no Async, Task, no token
-AsTask<T> (ValueTask<T> pending) → Task<T>  ⚑ awaitable, no Async, Task, no token
-          (ValueTask<T> pending, CommandFlags flags) → Task<T>  ⚑ awaitable, no Async, Task, no token
+AsTask           (ValueTask pending) → Task  ⚑ awaitable, no Async, Task, no token
+                 (ValueTask pending, CommandFlags flags) → Task  ⚑ awaitable, no Async, Task, no token
+AsTask<T>        (ValueTask<T> pending) → Task<T>  ⚑ awaitable, no Async, Task, no token
+                 (ValueTask<T> pending, CommandFlags flags) → Task<T>  ⚑ awaitable, no Async, Task, no token
+WithCancellation (cancellationToken) → IDatabaseAsync
 ```
 
 `ROS<byte>`:
@@ -536,6 +534,7 @@ Arrays
 Bitmaps
 CommandFlagsExtensions
 Config
+DatabaseCancellationExtensions
 DatabaseTaskExtensions
 Diagnostics
 GeoCenter

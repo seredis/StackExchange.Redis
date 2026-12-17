@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using StackExchange.Redis.Protocol;
 
@@ -27,7 +28,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RespResult> ExecuteRespAsync(string command, ReadOnlyMemory<RedisKeyOrValue> args, CommandFlags flags = CommandFlags.None)
-            => _inner.Raw.ExecuteAsync(command, args, flags).AsTask(AsyncState, flags);
+            => _inner.Raw.ExecuteAsync(command, args, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public RedisResult Execute(string command, params object[] args)
@@ -35,7 +36,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public RedisResult Execute(string command, ICollection<object> args, CommandFlags flags = CommandFlags.None)
-            => Wait(ExecuteCore(Blocking, command, args, flags));
+            => Wait(ExecuteCore(Blocking, command, args, flags, default));
 
         /// <inheritdoc/>
         public Task<RedisResult> ExecuteAsync(string command, params object[] args)
@@ -43,10 +44,10 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisResult> ExecuteAsync(string command, ICollection<object>? args, CommandFlags flags = CommandFlags.None)
-            => ExecuteCore(_inner, command, args, flags).AsTask(AsyncState, flags);
+            => ExecuteCore(_inner, command, args, flags, Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc cref="RespAdHoc.ExecuteAsync"/>
-        private ValueTask<RedisResult> ExecuteCore(RespDatabaseContext context, string command, ICollection<object>? args, CommandFlags flags)
-            => RespAdHoc.ExecuteAsync(context.Raw, command, args, flags);
+        private ValueTask<RedisResult> ExecuteCore(RespDatabaseContext context, string command, ICollection<object>? args, CommandFlags flags, CancellationToken cancellationToken)
+            => RespAdHoc.ExecuteAsync(context.Raw, command, args, flags, cancellationToken);
     }
 }

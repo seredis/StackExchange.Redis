@@ -28,6 +28,12 @@ internal interface IInternalDatabaseAsync : IDatabaseAsync
     /// travels rather than being dropped silently.
     /// </summary>
     object? AsyncState { get; }
+
+    /// <summary>
+    /// The token that this database sends its asynchronous commands with (see <c>WithCancellation</c>); like
+    /// <see cref="AsyncState"/>, anything that rebuilds a database has to carry it over.
+    /// </summary>
+    CancellationToken Token { get; }
 }
 
 internal static class InternalDatabaseExtension
@@ -63,6 +69,9 @@ internal static class InternalDatabaseExtension
 
     internal static object? GetAsyncState(this IDatabaseAsync database)
         => database is IInternalDatabaseAsync ida ? ida.AsyncState : null;
+
+    internal static CancellationToken GetCancellationToken(this IDatabaseAsync database)
+        => database is IInternalDatabaseAsync ida ? ida.Token : CancellationToken.None;
 
     internal static CancellationToken GetNextFailover(this IDatabaseAsync database)
     {

@@ -77,7 +77,7 @@ namespace StackExchange.Redis.KeyspaceIsolation
             var context = new RespDatabaseContext(raw
                 .AppendKeyPrefix(keyPrefix)
                 .AppendChannelPrefix(new RedisChannel((byte[]?)keyPrefix, RedisChannel.PatternMode.Literal)));
-            return new RedisDatabase(context, database.Multiplexer, database.GetAsyncState());
+            return new RedisDatabase(context, database.Multiplexer, database.GetAsyncState(), database.GetCancellationToken());
         }
     }
 }

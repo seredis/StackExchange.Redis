@@ -22,7 +22,7 @@ What actually changed
 
 **Replies can be borrowed instead of allocated.** Where the old API returns `RedisValue[]` or `HashEntry[]` - a fresh array per call, plus one per element for nested shapes - the new one can return a `ReadOnlyLease<T>`, which is a window over the buffer the reply arrived in. You dispose it and the buffer goes back to the pool. Measured on a thousand-entry `XRANGE`: about **2,100x less memory** for roughly 5% more time. Where you want the array, the array is still there.
 
-**Cancellation reaches the call.** Every method takes a `CancellationToken`.
+**Cancellation reaches the call.** Every method takes a `CancellationToken`. Code that stays on the old API can use [`db.WithCancellation(token)`](AsyncTimeouts) instead.
 
 **Your own commands are extension methods.** The reason for all of the above: adding a command no longer means adding a member to `IDatabase`, which is a binary break for anyone implementing it. A group is a receiver, and anything - including your library - can extend it. See [Extending the client](Extending).
 

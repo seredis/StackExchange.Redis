@@ -84,14 +84,34 @@ To use a timeout instead, you can use the `CancellationTokenSource` approach sho
 
 ## The original `IDatabase` API
 
-The methods on `IDatabase` / `IDatabaseAsync` (`StringGetAsync` etc) do not take a `CancellationToken`. For those, use
-the inbuilt framework support for cancellation and timeouts, i.e. the
+The methods on `IDatabase` / `IDatabaseAsync` (`StringGetAsync` etc) do not take a `CancellationToken`. If you are
+writing new code, prefer the grouped API above. For code that stays on the original API, `WithCancellation` gives you a
+view of the database that sends every asynchronous command with the token you supply:
+
+```csharp
+CancellationToken token = ...; // for example, from HttpContext.RequestAborted
+var cancellable = database.WithCancellation(token);
+await cancellable.StringSetAsync("key", "value");
+var value = await cancellable.StringGetAsync("key");
+```
+
+This is the same cancellation as the grouped API: a command that has not been written yet is dropped. Some things to note:
+
+- Use the result for one call or one request, as you would the token itself; do not store it.
+- Calling `WithCancellation` again *replaces* the token, and `WithCancellation(default)` removes it. To honour two tokens,
+  create a linked `CancellationTokenSource` as shown above.
+- It applies to the asynchronous commands of the original API only. The grouped API, including when reached through the
+  returned database (`cancellable.Strings`), takes its own token on each method.
+- Batches and transactions are sent as a unit, so they cannot be used with it: calling it on one throws, as does calling
+  `CreateTransaction` or `CreateBatch` on the result.
+- It throws `NotSupportedException` for an `IDatabaseAsync` that is not from this library, such as a mock.
+
+You can also use the inbuilt framework support, i.e. the
 [WaitAsync](https://learn.microsoft.com/dotnet/api/system.threading.tasks.task.waitasync) family of methods, which accept
 a `TimeSpan`, a `CancellationToken`, or both:
 
 ```csharp
 var timeout = TimeSpan.FromSeconds(5);
-CancellationToken token = ...; // for example, from HttpContext.RequestAborted
 await database.StringSetAsync("key", "value").WaitAsync(timeout);
 var value = await database.StringGetAsync("key").WaitAsync(timeout, token);
 ```

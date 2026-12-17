@@ -60,7 +60,7 @@ public static class DatabaseExtensions
         database.RejectFlags(DatabaseFeatureFlags.Batch | DatabaseFeatureFlags.Transaction);
 
         var context = new RespDatabaseContext(raw).WithRetry(retryPolicy);
-        return new RedisDatabase(context, database.Multiplexer, database.GetAsyncState());
+        return new RedisDatabase(context, database.Multiplexer, database.GetAsyncState(), database.GetCancellationToken());
     }
 
     /// <summary>

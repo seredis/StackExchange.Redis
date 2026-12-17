@@ -303,7 +303,7 @@ public static partial class Lists
             && context.TryGetFeatures(RedisCommand.LMOVE, in sourceKey, flags, out var features)
             && features.ListMove)
         {
-            return MoveAsync(lists, sourceKey, destinationKey, ListSide.Right, ListSide.Left, flags);
+            return MoveAsync(lists, sourceKey, destinationKey, ListSide.Right, ListSide.Left, flags, cancellationToken);
         }
 
         // the version is asked about the SOURCE key, which is the one the command routes on; in a

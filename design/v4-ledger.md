@@ -205,6 +205,12 @@ Closed since the last update:
 
 Newest first; closed entries are deleted (this file's git history holds them).
 
+- **2026-12-17: `IDatabaseAsync.WithCancellation(token)`.** Cancellation for code that stays on the original API. The
+  token is a field on the pass-through `RedisDatabase` (not on `RespContext`, which is long-lived and shared), and every
+  async member passes it on. Decided: the last token wins; the return type is the interface, not a public struct (the
+  reasons are beside the method); the groups keep their own token. Batches and transactions throw.
+  `DatabaseCancellationTests` invokes every `IDatabaseAsync` command by reflection, so a new member that forgets the
+  token fails. It also found that `Hashes.ScanNoValuesAsync` dropped the token on its page requests; fixed.
 - **2026-12-16: transport-owning tunnels follow a `MOVING` too (#3455 from `main`).** `Tunnel` gains
   `ConnectTransportAsync(endpoint, connectTo, ...)`, which the library now calls (its default calls the old
   overload), and `DuplexTransport` gains a virtual `RemoteEndPoint` (default null). `RespTransportFactory` passes

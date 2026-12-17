@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace StackExchange.Redis
@@ -35,7 +36,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisValue> StringGetAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool StringSet(RedisKey key, RedisValue value, Expiration expiry = default, ValueCondition when = default, CommandFlags flags = CommandFlags.None)
@@ -43,7 +44,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> StringSetAsync(RedisKey key, RedisValue value, Expiration expiry = default, ValueCondition when = default, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.SetAsync(key, value, expiry, when, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.SetAsync(key, value, expiry, when, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool StringSet(RedisKey key, RedisValue value, TimeSpan? expiry = null, bool keepTtl = false, When when = When.Always, CommandFlags flags = CommandFlags.None)
@@ -104,7 +105,7 @@ namespace StackExchange.Redis
         public Task<bool> StringSetAsync(KeyValuePair<RedisKey, RedisValue>[] values, When when = When.Always, Expiration expiry = default, CommandFlags flags = CommandFlags.None)
             => Required(values, nameof(values)).Length == 0
                 ? new ValueTask<bool>(false).AsTask(AsyncState, flags)
-                : _inner.Strings.SetAsync(values, expiry, when, flags).AsTask(AsyncState, flags);
+                : _inner.Strings.SetAsync(values, expiry, when, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public RedisValue StringSetAndGet(RedisKey key, RedisValue value, TimeSpan? expiry, When when, CommandFlags flags)
@@ -120,7 +121,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisValue> StringSetAndGetAsync(RedisKey key, RedisValue value, TimeSpan? expiry = null, bool keepTtl = false, When when = When.Always, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.SetAndGetAsync(key, value, Expiration.CreateOrKeepTtl(expiry, keepTtl), when, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.SetAndGetAsync(key, value, Expiration.CreateOrKeepTtl(expiry, keepTtl), when, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         /// <remarks>
@@ -133,7 +134,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc cref="StringGetSet"/>
         public Task<RedisValue> StringGetSetAsync(RedisKey key, RedisValue value, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetSet(key, value, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetSet(key, value, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         /// <remarks>
@@ -145,7 +146,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc cref="StringGet(RedisKey[], CommandFlags)"/>
         public Task<RedisValue[]> StringGetAsync(RedisKey[] keys, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetArray(Required(keys, nameof(keys)), flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetArray(Required(keys, nameof(keys)), flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public Lease<byte>? StringGetLease(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -153,7 +154,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<Lease<byte>?> StringGetLeaseAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetWritableLease(key, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetWritableLease(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public RedisValue StringGetRange(RedisKey key, long start, long end, CommandFlags flags = CommandFlags.None)
@@ -161,7 +162,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisValue> StringGetRangeAsync(RedisKey key, long start, long end, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetRangeAsync(key, start, end, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetRangeAsync(key, start, end, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public RedisValue StringGetDelete(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -169,7 +170,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisValue> StringGetDeleteAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetDeleteAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetDeleteAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         // GETEX: two overloads and a separate PERSIST concept on the old surface, one Expiration on the
         // new one. CreateOrPersist with !expiry.HasValue is the same mapping RedisDatabase uses - a null
@@ -181,7 +182,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisValue> StringGetSetExpiryAsync(RedisKey key, TimeSpan? expiry, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetSetExpiryAsync(key, Expiration.CreateOrPersist(expiry, !expiry.HasValue), flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetSetExpiryAsync(key, Expiration.CreateOrPersist(expiry, !expiry.HasValue), flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public RedisValue StringGetSetExpiry(RedisKey key, DateTime expiry, CommandFlags flags = CommandFlags.None)
@@ -189,7 +190,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisValue> StringGetSetExpiryAsync(RedisKey key, DateTime expiry, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetSetExpiryAsync(key, new Expiration(expiry), flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetSetExpiryAsync(key, new Expiration(expiry), flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long StringAppend(RedisKey key, RedisValue value, CommandFlags flags = CommandFlags.None)
@@ -197,7 +198,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long> StringAppendAsync(RedisKey key, RedisValue value, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.AppendAsync(key, value, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.AppendAsync(key, value, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long StringLength(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -205,7 +206,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long> StringLengthAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.LengthAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.LengthAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         // SETRANGE replies with an integer; the old signature says RedisValue, so the conversion happens
         // here rather than the group pretending not to know what it read
@@ -216,7 +217,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public async Task<RedisValue> StringSetRangeAsync(RedisKey key, long offset, RedisValue value, CommandFlags flags = CommandFlags.None)
-            => await _inner.Strings.SetRangeAsync(key, offset, value, flags).ConfigureAwait(false);
+            => await _inner.Strings.SetRangeAsync(key, offset, value, flags, cancellationToken: Token).ConfigureAwait(false);
 
         /// <inheritdoc/>
         public bool StringDelete(RedisKey key, ValueCondition when, CommandFlags flags = CommandFlags.None)
@@ -224,7 +225,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> StringDeleteAsync(RedisKey key, ValueCondition when, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.DeleteAsync(key, when, flags, default, nameof(StringDeleteAsync)).AsTask(AsyncState, flags);
+            => _inner.Strings.DeleteAsync(key, when, flags, Token, nameof(StringDeleteAsync)).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public ValueCondition? StringDigest(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -232,7 +233,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<ValueCondition?> StringDigestAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.DigestAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.DigestAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long StringIncrement(RedisKey key, long value = 1, CommandFlags flags = CommandFlags.None)
@@ -240,7 +241,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long> StringIncrementAsync(RedisKey key, long value = 1, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.IncrementAsync(key, value, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.IncrementAsync(key, value, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public double StringIncrement(RedisKey key, double value, CommandFlags flags = CommandFlags.None)
@@ -248,7 +249,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<double> StringIncrementAsync(RedisKey key, double value, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.IncrementAsync(key, value, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.IncrementAsync(key, value, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         // Decrement is a negation, here as it already was in RedisDatabase - the group has no DECRBY,
         // because DECRBY n and INCRBY -n are the same request with the same reply
@@ -275,7 +276,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<StringIncrementResult<long>> StringIncrementAsync(RedisKey key, long value, Expiration expiry, long? lowerBound = null, long? upperBound = null, IncrementOptions options = IncrementOptions.None, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.IncrementAsync(key, value, expiry, lowerBound, upperBound, options, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.IncrementAsync(key, value, expiry, lowerBound, upperBound, options, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public StringIncrementResult<double> StringIncrement(RedisKey key, double value, Expiration expiry, double? lowerBound = null, double? upperBound = null, IncrementOptions options = IncrementOptions.None, CommandFlags flags = CommandFlags.None)
@@ -283,7 +284,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<StringIncrementResult<double>> StringIncrementAsync(RedisKey key, double value, Expiration expiry, double? lowerBound = null, double? upperBound = null, IncrementOptions options = IncrementOptions.None, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.IncrementAsync(key, value, expiry, lowerBound, upperBound, options, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.IncrementAsync(key, value, expiry, lowerBound, upperBound, options, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public string? StringLongestCommonSubsequence(RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
@@ -291,7 +292,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<string?> StringLongestCommonSubsequenceAsync(RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.LongestCommonSubsequenceAsync(first, second, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.LongestCommonSubsequenceAsync(first, second, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long StringLongestCommonSubsequenceLength(RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
@@ -299,7 +300,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long> StringLongestCommonSubsequenceLengthAsync(RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.LongestCommonSubsequenceLengthAsync(first, second, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.LongestCommonSubsequenceLengthAsync(first, second, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public LCSMatchResult StringLongestCommonSubsequenceWithMatches(RedisKey first, RedisKey second, long minLength = 0, CommandFlags flags = CommandFlags.None)
@@ -307,7 +308,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<LCSMatchResult> StringLongestCommonSubsequenceWithMatchesAsync(RedisKey first, RedisKey second, long minLength = 0, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.LongestCommonSubsequenceWithMatchesAsync(first, second, minLength, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.LongestCommonSubsequenceWithMatchesAsync(first, second, minLength, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <summary>
         /// The old surface throws on a null array where a span would quietly be empty; keep throwing,
@@ -319,11 +320,11 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public RedisValueWithExpiry StringGetWithExpiry(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => Wait(GetWithExpiry(Blocking, key, flags));
+            => Wait(GetWithExpiry(Blocking, key, flags, default));
 
         /// <inheritdoc/>
         public Task<RedisValueWithExpiry> StringGetWithExpiryAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => GetWithExpiry(_inner, key, flags).AsTask(AsyncState, flags);
+            => GetWithExpiry(_inner, key, flags, Token).AsTask(AsyncState, flags);
 
         /// <summary>One result assembled from two replies: the value, and how long it has left.</summary>
         /// <remarks>
@@ -364,7 +365,7 @@ namespace StackExchange.Redis
         /// The guard existed and was inside the state machine, so the exception went into a task the
         /// caller had already thrown away, and the operation hung instead of being refused.
         /// </remarks>
-        private ValueTask<RedisValueWithExpiry> GetWithExpiry(RespDatabaseContext context, RedisKey key, CommandFlags flags)
+        private ValueTask<RedisValueWithExpiry> GetWithExpiry(RespDatabaseContext context, RedisKey key, CommandFlags flags, CancellationToken cancellationToken)
         {
             if (this is IBatch)
             {
@@ -372,15 +373,15 @@ namespace StackExchange.Redis
                     "This operation is not possible inside a transaction or batch; please issue separate GetString and KeyTimeToLive requests");
             }
 
-            return GetWithExpiryCore(context, key, flags);
+            return GetWithExpiryCore(context, key, flags, cancellationToken);
         }
 
-        private async ValueTask<RedisValueWithExpiry> GetWithExpiryCore(RespDatabaseContext context, RedisKey key, CommandFlags flags)
+        private async ValueTask<RedisValueWithExpiry> GetWithExpiryCore(RespDatabaseContext context, RedisKey key, CommandFlags flags, CancellationToken cancellationToken)
         {
             // from a blocking context these are two round trips rather than one pipelined pair: each send
             // completes before the next is issued, which is the price of not depending on the pool
-            var pendingExpiry = context.Keys.TimeToLiveAsync(key, flags);
-            var pendingValue = context.Strings.GetAsync(key, flags);
+            var pendingExpiry = context.Keys.TimeToLiveAsync(key, flags, cancellationToken: cancellationToken);
+            var pendingValue = context.Strings.GetAsync(key, flags, cancellationToken: cancellationToken);
 
             TimeSpan? expiry = null;
             Exception? expiryFault = null;
@@ -418,29 +419,29 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public bool LockTake(RedisKey key, RedisValue value, TimeSpan expiry, CommandFlags flags = CommandFlags.None)
-            => Wait(TakeLock(Blocking, key, value, expiry, flags));
+            => Wait(TakeLock(Blocking, key, value, expiry, flags, default));
 
         /// <inheritdoc/>
         public Task<bool> LockTakeAsync(RedisKey key, RedisValue value, TimeSpan expiry, CommandFlags flags = CommandFlags.None)
-            => TakeLock(_inner, key, value, expiry, flags).AsTask(AsyncState, flags);
+            => TakeLock(_inner, key, value, expiry, flags, Token).AsTask(AsyncState, flags);
 
-        private ValueTask<bool> TakeLock(RespDatabaseContext context, RedisKey key, RedisValue value, TimeSpan expiry, CommandFlags flags)
+        private ValueTask<bool> TakeLock(RespDatabaseContext context, RedisKey key, RedisValue value, TimeSpan expiry, CommandFlags flags, CancellationToken cancellationToken)
         {
             // a null token would make the lock unreleasable: SET would delete the key instead of taking it
             if (value.IsNull) throw new ArgumentNullException(nameof(value));
-            return context.Strings.SetAsync(key, value, new Expiration(expiry), ValueCondition.NotExists, flags);
+            return context.Strings.SetAsync(key, value, new Expiration(expiry), ValueCondition.NotExists, flags, cancellationToken: cancellationToken);
         }
 
         /// <inheritdoc/>
         public bool LockRelease(RedisKey key, RedisValue value, CommandFlags flags = CommandFlags.None)
-            => Wait(ReleaseLock(Blocking, key, value, flags));
+            => Wait(ReleaseLock(Blocking, key, value, flags, default));
 
         /// <inheritdoc/>
         public Task<bool> LockReleaseAsync(RedisKey key, RedisValue value, CommandFlags flags = CommandFlags.None)
-            => ReleaseLock(_inner, key, value, flags).AsTask(AsyncState, flags);
+            => ReleaseLock(_inner, key, value, flags, Token).AsTask(AsyncState, flags);
 
         [SuppressMessage("Usage", "SER301:Transaction can be replaced by a single atomic operation", Justification = "Deliberate fallback for servers without DELEX; the atomic form is preferred above.")]
-        private ValueTask<bool> ReleaseLock(RespDatabaseContext context, RedisKey key, RedisValue value, CommandFlags flags)
+        private ValueTask<bool> ReleaseLock(RespDatabaseContext context, RedisKey key, RedisValue value, CommandFlags flags, CancellationToken cancellationToken)
         {
             if (value.IsNull) throw new ArgumentNullException(nameof(value));
 
@@ -449,8 +450,11 @@ namespace StackExchange.Redis
             if (context.Raw.TryGetFeatures(RedisCommand.DELEX, in key, flags, out var features)
                 && features.DeleteWithValueCheck)
             {
-                return context.Strings.DeleteAsync(key, ValueCondition.Equal(value), flags);
+                return context.Strings.DeleteAsync(key, ValueCondition.Equal(value), flags, cancellationToken: cancellationToken);
             }
+
+            // a transaction can't be cancelled once it has started, so this is the last point to honour the token
+            if (cancellationToken.IsCancellationRequested) return new ValueTask<bool>(Task.FromCanceled<bool>(cancellationToken));
 
             if (TryCreateTransaction() is { } tran)
             {
@@ -461,27 +465,30 @@ namespace StackExchange.Redis
 
             // without transactions (twemproxy etc) the "value" part cannot be enforced at all; deleting
             // unconditionally is what the shipped surface does, and it is a deliberate weakening
-            return context.Keys.DeleteAsync(key, flags);
+            return context.Keys.DeleteAsync(key, flags, cancellationToken: cancellationToken);
         }
 
         /// <inheritdoc/>
         public bool LockExtend(RedisKey key, RedisValue value, TimeSpan expiry, CommandFlags flags = CommandFlags.None)
-            => Wait(ExtendLock(Blocking, key, value, expiry, flags));
+            => Wait(ExtendLock(Blocking, key, value, expiry, flags, default));
 
         /// <inheritdoc/>
         public Task<bool> LockExtendAsync(RedisKey key, RedisValue value, TimeSpan expiry, CommandFlags flags = CommandFlags.None)
-            => ExtendLock(_inner, key, value, expiry, flags).AsTask(AsyncState, flags);
+            => ExtendLock(_inner, key, value, expiry, flags, Token).AsTask(AsyncState, flags);
 
         [SuppressMessage("Usage", "SER301:Transaction can be replaced by a single atomic operation", Justification = "Deliberate fallback for servers without SET IFEQ; the atomic form is preferred above.")]
-        private ValueTask<bool> ExtendLock(RespDatabaseContext context, RedisKey key, RedisValue value, TimeSpan expiry, CommandFlags flags)
+        private ValueTask<bool> ExtendLock(RespDatabaseContext context, RedisKey key, RedisValue value, TimeSpan expiry, CommandFlags flags, CancellationToken cancellationToken)
         {
             if (value.IsNull) throw new ArgumentNullException(nameof(value));
 
             if (context.Raw.TryGetFeatures(RedisCommand.SET, in key, flags, out var features)
                 && features.SetWithValueCheck)
             {
-                return context.Strings.SetAsync(key, value, new Expiration(expiry), ValueCondition.Equal(value), flags);
+                return context.Strings.SetAsync(key, value, new Expiration(expiry), ValueCondition.Equal(value), flags, cancellationToken: cancellationToken);
             }
+
+            // a transaction can't be cancelled once it has started, so this is the last point to honour the token
+            if (cancellationToken.IsCancellationRequested) return new ValueTask<bool>(Task.FromCanceled<bool>(cancellationToken));
 
             if (TryCreateTransaction() is { } tran)
             {
@@ -490,7 +497,7 @@ namespace StackExchange.Redis
                 return new ValueTask<bool>(tran.ExecuteAsync(flags));
             }
 
-            return context.Keys.ExpireAsync(key, new Expiration(expiry), flags: flags);
+            return context.Keys.ExpireAsync(key, new Expiration(expiry), flags: flags, cancellationToken: cancellationToken);
         }
 
         /// <summary>A transaction, or null where the server has no <c>MULTI</c>/<c>EXEC</c> to build one from.</summary>
@@ -502,7 +509,7 @@ namespace StackExchange.Redis
         {
             var map = _inner.Raw.CommandMap;
             return map.IsAvailable(RedisCommand.MULTI) && map.IsAvailable(RedisCommand.EXEC)
-                ? CreateTransaction(AsyncState)
+                ? CreateTransactionCore(AsyncState)
                 : null;
         }
 
@@ -512,6 +519,6 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisValue> LockQueryAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Strings.GetAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Strings.GetAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
     }
 }

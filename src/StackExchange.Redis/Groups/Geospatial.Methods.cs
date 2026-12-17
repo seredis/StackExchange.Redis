@@ -248,6 +248,7 @@ public static partial class Geospatial
     /// <param name="order">Which direction to sort the results in.</param>
     /// <param name="options">Which extra fields to ask for.</param>
     /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the wait for the reply.</param>
     internal static ValueTask<GeoRadiusResult[]> SearchArray(
         this RedisGeospatial geo,
         RedisKey key,
@@ -259,8 +260,9 @@ public static partial class Geospatial
         bool demandClosest,
         Order? order,
         GeoRadiusOptions options,
-        CommandFlags flags)
-        => SearchCore(geo, default, key, member, longitude, latitude, shape, count, demandClosest, false, order, options, flags, GeoResultHandler.Array(options), CancellationToken.None);
+        CommandFlags flags,
+        CancellationToken cancellationToken = default)
+        => SearchCore(geo, default, key, member, longitude, latitude, shape, count, demandClosest, false, order, options, flags, GeoResultHandler.Array(options), cancellationToken);
 
     /// <summary>
     /// <c>GEOSEARCH</c> where the server has it, <c>GEORADIUS</c>/<c>GEORADIUSBYMEMBER</c> where it
@@ -277,6 +279,7 @@ public static partial class Geospatial
     /// <param name="order">Which direction to sort the results in, or null to leave them unordered.</param>
     /// <param name="options">Which extra fields to ask for.</param>
     /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the wait for the reply.</param>
     /// <remarks>
     /// <para>
     /// Internal, and deliberately not on the group's own surface:
@@ -302,7 +305,8 @@ public static partial class Geospatial
         int count,
         Order? order,
         GeoRadiusOptions options,
-        CommandFlags flags)
+        CommandFlags flags,
+        CancellationToken cancellationToken = default)
     {
         var context = geo.Context;
         var byMember = !member.IsNull;
@@ -328,7 +332,7 @@ public static partial class Geospatial
                 options,
                 flags,
                 GeoResultHandler.Array(options),
-                CancellationToken.None);
+                cancellationToken);
         }
 
         var command = byMember ? RedisCommand.GEORADIUSBYMEMBER : RedisCommand.GEORADIUS;
@@ -372,7 +376,7 @@ public static partial class Geospatial
             ref frame,
             flags.WithRetryCategory(CommandFlags.CommandRetryReadOnly),
             GeoResultHandler.Array(options),
-            default);
+            cancellationToken);
     }
 
     /// <summary>The one renderer for GEOSEARCH and GEOSEARCHSTORE.</summary>

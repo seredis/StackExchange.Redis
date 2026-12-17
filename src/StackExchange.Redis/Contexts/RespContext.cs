@@ -635,6 +635,7 @@ namespace StackExchange.Redis
         /// <param name="command">The command name; resolved through the command map like any other.</param>
         /// <param name="args">The arguments, each already known to be a key or a value.</param>
         /// <param name="flags">The command's flags.</param>
+        /// <param name="cancellationToken">Cancels the wait for the reply.</param>
         /// <remarks>
         /// <para>
         /// The point of <see cref="RedisKeyOrValue"/> here is that it <b>keeps key-ness</b>, which the older
@@ -667,10 +668,11 @@ namespace StackExchange.Redis
         internal ValueTask<RespResult> ExecuteAsync(
             string command,
             ReadOnlyMemory<RedisKeyOrValue> args,
-            CommandFlags flags = CommandFlags.None)
+            CommandFlags flags = CommandFlags.None,
+            CancellationToken cancellationToken = default)
         {
             var frame = Render(command, args.Span);
-            return this.SendAsync(ref frame, flags, RespHandlers.Result, default);
+            return this.SendAsync(ref frame, flags, RespHandlers.Result, cancellationToken);
         }
 
         /// <summary>Render an ad-hoc command, marking each argument as a key or a value.</summary>

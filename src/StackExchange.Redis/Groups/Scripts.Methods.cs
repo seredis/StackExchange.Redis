@@ -485,8 +485,9 @@ public static partial class Scripts
         ReadOnlySpan<RedisKey> keys,
         ReadOnlySpan<RedisValue> args,
         bool readOnly,
-        CommandFlags flags)
-        => Evaluate(scripts, script, keys, args, flags, readOnly, RedisResultHandler.Instance, default);
+        CommandFlags flags,
+        CancellationToken cancellationToken = default)
+        => Evaluate(scripts, script, keys, args, flags, readOnly, RedisResultHandler.Instance, cancellationToken);
 
     /// <inheritdoc cref="EvaluateResult"/>
     internal static ValueTask<RedisResult> EvaluateHashResult(
@@ -522,8 +523,9 @@ public static partial class Scripts
         ReadOnlySpan<RedisValue> args,
         bool isHash,
         bool readOnly,
-        CommandFlags flags)
-        => EvaluateDirect(scripts, scriptOrHash, keys, args, isHash, readOnly, flags, RedisResultHandler.Instance);
+        CommandFlags flags,
+        CancellationToken cancellationToken = default)
+        => EvaluateDirect(scripts, scriptOrHash, keys, args, isHash, readOnly, flags, RedisResultHandler.Instance, cancellationToken);
 
     /// <inheritdoc cref="EvaluateDirectResult"/>
     /// <remarks>
@@ -537,8 +539,9 @@ public static partial class Scripts
         ReadOnlySpan<RedisValue> args,
         bool isHash,
         bool readOnly,
-        CommandFlags flags)
-        => EvaluateDirect(scripts, scriptOrHash, keys, args, isHash, readOnly, flags, RespHandlers.Result);
+        CommandFlags flags,
+        CancellationToken cancellationToken = default)
+        => EvaluateDirect(scripts, scriptOrHash, keys, args, isHash, readOnly, flags, RespHandlers.Result, cancellationToken);
 
     private static ValueTask<TResult> EvaluateDirect<TResult>(
         RedisScripts scripts,
@@ -548,14 +551,15 @@ public static partial class Scripts
         bool isHash,
         bool readOnly,
         CommandFlags flags,
-        IRespHandler<TResult> handler)
+        IRespHandler<TResult> handler,
+        CancellationToken cancellationToken)
     {
         var command = isHash
             ? (readOnly ? RedisCommand.EVALSHA_RO : RedisCommand.EVALSHA)
             : (readOnly ? RedisCommand.EVAL_RO : RedisCommand.EVAL);
 
         var cmd = scripts.Context.Render($"{command}{scriptOrHash}{(RedisValue)keys.Length}{keys}{args}");
-        return scripts.Context.SendAsync(ref cmd, flags, handler);
+        return scripts.Context.SendAsync(ref cmd, flags, handler, cancellationToken);
     }
 
     /// <summary>

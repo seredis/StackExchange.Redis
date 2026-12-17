@@ -1060,7 +1060,7 @@ public static partial class Hashes
             (position, token) =>
             {
                 token.ThrowIfCancellationRequested();
-                return new RedisHashes(context).ScanNoValuesPageAsync(key, position, pattern, pageSize, flags);
+                return new RedisHashes(context).ScanNoValuesPageAsync(key, position, pattern, pageSize, flags, RespScan.ForSend(context, token));
             },
             position =>
             {

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace StackExchange.Redis
@@ -27,16 +28,16 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyDeleteAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => (PrefersUnlink(in key, flags) ? _inner.Keys.UnlinkAsync(key, flags) : _inner.Keys.DeleteAsync(key, flags))
+            => (PrefersUnlink(in key, flags) ? _inner.Keys.UnlinkAsync(key, flags, cancellationToken: Token) : _inner.Keys.DeleteAsync(key, flags, cancellationToken: Token))
                 .AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long KeyDelete(RedisKey[] keys, CommandFlags flags = CommandFlags.None)
-            => Wait(DeleteMany(Blocking, Required(keys, nameof(keys)), flags));
+            => Wait(DeleteMany(Blocking, Required(keys, nameof(keys)), flags, default));
 
         /// <inheritdoc/>
         public Task<long> KeyDeleteAsync(RedisKey[] keys, CommandFlags flags = CommandFlags.None)
-            => DeleteMany(_inner, Required(keys, nameof(keys)), flags).AsTask(AsyncState, flags);
+            => DeleteMany(_inner, Required(keys, nameof(keys)), flags, Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyExists(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -44,7 +45,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyExistsAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.ExistsAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.ExistsAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long KeyExists(RedisKey[] keys, CommandFlags flags = CommandFlags.None)
@@ -52,7 +53,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long> KeyExistsAsync(RedisKey[] keys, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.ExistsAsync(Required(keys, nameof(keys)), flags).AsTask(AsyncState, flags);
+            => _inner.Keys.ExistsAsync(Required(keys, nameof(keys)), flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyPersist(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -60,7 +61,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyPersistAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.PersistAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.PersistAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public TimeSpan? KeyTimeToLive(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -68,7 +69,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<TimeSpan?> KeyTimeToLiveAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.TimeToLiveAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.TimeToLiveAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public DateTime? KeyExpireTime(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -76,7 +77,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<DateTime?> KeyExpireTimeAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.ExpireTimeAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.ExpireTimeAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyTouch(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -84,7 +85,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyTouchAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.TouchAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.TouchAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long KeyTouch(RedisKey[] keys, CommandFlags flags = CommandFlags.None)
@@ -92,7 +93,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long> KeyTouchAsync(RedisKey[] keys, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.TouchAsync(Required(keys, nameof(keys)), flags).AsTask(AsyncState, flags);
+            => _inner.Keys.TouchAsync(Required(keys, nameof(keys)), flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public RedisKey KeyRandom(CommandFlags flags = CommandFlags.None)
@@ -100,7 +101,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisKey> KeyRandomAsync(CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.RandomAsync(flags).AsTask(AsyncState, flags);
+            => _inner.Keys.RandomAsync(flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public RedisType KeyType(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -108,7 +109,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisType> KeyTypeAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.TypeAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.TypeAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyRename(RedisKey key, RedisKey newKey, When when = When.Always, CommandFlags flags = CommandFlags.None)
@@ -116,7 +117,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyRenameAsync(RedisKey key, RedisKey newKey, When when = When.Always, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.RenameAsync(key, newKey, when, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.RenameAsync(key, newKey, when, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyMove(RedisKey key, int database, CommandFlags flags = CommandFlags.None)
@@ -124,7 +125,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyMoveAsync(RedisKey key, int database, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.MoveAsync(key, database, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.MoveAsync(key, database, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyCopy(RedisKey sourceKey, RedisKey destinationKey, int destinationDatabase = -1, bool replace = false, CommandFlags flags = CommandFlags.None)
@@ -132,7 +133,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyCopyAsync(RedisKey sourceKey, RedisKey destinationKey, int destinationDatabase = -1, bool replace = false, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.CopyAsync(sourceKey, destinationKey, DestinationDatabase(destinationDatabase), replace, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.CopyAsync(sourceKey, destinationKey, DestinationDatabase(destinationDatabase), replace, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <summary>The destination database as the context surface wants it: an index, or null for "here".</summary>
         /// <remarks>
@@ -156,15 +157,15 @@ namespace StackExchange.Redis
         /// the reason that method documents the choice.
         /// </remarks>
         public byte[]? KeyDump(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => Wait(KeyDumpAsyncCore(Blocking, key, flags));
+            => Wait(KeyDumpAsyncCore(Blocking, key, flags, default));
 
         /// <inheritdoc cref="KeyDump"/>
         public Task<byte[]?> KeyDumpAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => KeyDumpAsyncCore(_inner, key, flags).AsTask(AsyncState, flags);
+            => KeyDumpAsyncCore(_inner, key, flags, Token).AsTask(AsyncState, flags);
 
-        private async ValueTask<byte[]?> KeyDumpAsyncCore(RespDatabaseContext context, RedisKey key, CommandFlags flags)
+        private async ValueTask<byte[]?> KeyDumpAsyncCore(RespDatabaseContext context, RedisKey key, CommandFlags flags, CancellationToken cancellationToken)
         {
-            using var lease = await context.Keys.DumpAsync(key, flags).ForAwait();
+            using var lease = await context.Keys.DumpAsync(key, flags, cancellationToken: cancellationToken).ForAwait();
             return lease?.ToArray();
         }
 
@@ -174,7 +175,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public bool KeyExpire(RedisKey key, TimeSpan? expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
-            => Wait(ExpireCore(Blocking, key, expiry, when, flags));
+            => Wait(ExpireCore(Blocking, key, expiry, when, flags, default));
 
         /// <inheritdoc/>
         public bool KeyExpire(RedisKey key, DateTime? expiry, CommandFlags flags)
@@ -182,23 +183,23 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public bool KeyExpire(RedisKey key, DateTime? expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
-            => Wait(ExpireCore(Blocking, key, expiry, when, flags));
+            => Wait(ExpireCore(Blocking, key, expiry, when, flags, default));
 
         /// <inheritdoc/>
         public Task<bool> KeyExpireAsync(RedisKey key, TimeSpan? expiry, CommandFlags flags)
-            => ExpireCore(_inner, key, expiry, ExpireWhen.Always, flags).AsTask(AsyncState, flags);
+            => ExpireCore(_inner, key, expiry, ExpireWhen.Always, flags, Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public Task<bool> KeyExpireAsync(RedisKey key, TimeSpan? expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
-            => ExpireCore(_inner, key, expiry, when, flags).AsTask(AsyncState, flags);
+            => ExpireCore(_inner, key, expiry, when, flags, Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public Task<bool> KeyExpireAsync(RedisKey key, DateTime? expiry, CommandFlags flags)
-            => ExpireCore(_inner, key, expiry, ExpireWhen.Always, flags).AsTask(AsyncState, flags);
+            => ExpireCore(_inner, key, expiry, ExpireWhen.Always, flags, Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public Task<bool> KeyExpireAsync(RedisKey key, DateTime? expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
-            => ExpireCore(_inner, key, expiry, when, flags).AsTask(AsyncState, flags);
+            => ExpireCore(_inner, key, expiry, when, flags, Token).AsTask(AsyncState, flags);
 
         /// <summary>Whether <c>UNLINK</c> should be sent in place of <c>DEL</c>.</summary>
         /// <remarks>
@@ -225,14 +226,14 @@ namespace StackExchange.Redis
                 && features.Unlink;
 
         /// <inheritdoc cref="PrefersUnlink"/>
-        private ValueTask<long> DeleteMany(RespDatabaseContext context, RedisKey[] keys, CommandFlags flags)
+        private ValueTask<long> DeleteMany(RespDatabaseContext context, RedisKey[] keys, CommandFlags flags, CancellationToken cancellationToken)
         {
             // the routing question is asked with the FIRST key, as the shipped surface does: they share a
             // slot or the call would already have been refused, so any of them answers for all
             var probe = keys.Length == 0 ? default : keys[0];
             return PrefersUnlink(in probe, flags)
-                ? context.Keys.UnlinkAsync(keys, flags)
-                : context.Keys.DeleteAsync(keys, flags);
+                ? context.Keys.UnlinkAsync(keys, flags, cancellationToken: cancellationToken)
+                : context.Keys.DeleteAsync(keys, flags, cancellationToken: cancellationToken);
         }
 
         /// <summary>A null deadline is not an expiry; it is <c>PERSIST</c>.</summary>
@@ -247,18 +248,18 @@ namespace StackExchange.Redis
         /// perfectly ordinary call that the old surface had always accepted.
         /// </para>
         /// </remarks>
-        private ValueTask<bool> ExpireCore(RespDatabaseContext context, RedisKey key, TimeSpan? expiry, ExpireWhen when, CommandFlags flags)
-            => expiry is null ? context.Keys.PersistAsync(key, flags) : ExpireDeadline(context, key, expiry.Value, when, flags);
+        private ValueTask<bool> ExpireCore(RespDatabaseContext context, RedisKey key, TimeSpan? expiry, ExpireWhen when, CommandFlags flags, CancellationToken cancellationToken)
+            => expiry is null ? context.Keys.PersistAsync(key, flags, cancellationToken: cancellationToken) : ExpireDeadline(context, key, expiry.Value, when, flags, cancellationToken);
 
-        /// <inheritdoc cref="ExpireCore(RespDatabaseContext, RedisKey, TimeSpan?, ExpireWhen, CommandFlags)"/>
-        private ValueTask<bool> ExpireCore(RespDatabaseContext context, RedisKey key, DateTime? expiry, ExpireWhen when, CommandFlags flags)
-            => expiry is null ? context.Keys.PersistAsync(key, flags) : ExpireDeadline(context, key, expiry.Value, when, flags);
+        /// <inheritdoc cref="ExpireCore(RespDatabaseContext, RedisKey, TimeSpan?, ExpireWhen, CommandFlags, CancellationToken)"/>
+        private ValueTask<bool> ExpireCore(RespDatabaseContext context, RedisKey key, DateTime? expiry, ExpireWhen when, CommandFlags flags, CancellationToken cancellationToken)
+            => expiry is null ? context.Keys.PersistAsync(key, flags, cancellationToken: cancellationToken) : ExpireDeadline(context, key, expiry.Value, when, flags, cancellationToken);
 
-        /// <inheritdoc cref="ExpireCore(RespDatabaseContext, RedisKey, TimeSpan?, ExpireWhen, CommandFlags)"/>
-        private ValueTask<bool> ExpireDeadline(RespDatabaseContext context, RedisKey key, Expiration expiry, ExpireWhen when, CommandFlags flags)
+        /// <inheritdoc cref="ExpireCore(RespDatabaseContext, RedisKey, TimeSpan?, ExpireWhen, CommandFlags, CancellationToken)"/>
+        private ValueTask<bool> ExpireDeadline(RespDatabaseContext context, RedisKey key, Expiration expiry, ExpireWhen when, CommandFlags flags, CancellationToken cancellationToken)
             => expiry.IsAbsolute || expiry.IsRelative
-                ? context.Keys.ExpireAsync(key, expiry, when, flags)
-                : context.Keys.PersistAsync(key, flags);
+                ? context.Keys.ExpireAsync(key, expiry, when, flags, cancellationToken: cancellationToken)
+                : context.Keys.PersistAsync(key, flags, cancellationToken: cancellationToken);
 
         /// <inheritdoc/>
         public string? KeyEncoding(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -266,7 +267,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<string?> KeyEncodingAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.EncodingAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.EncodingAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long? KeyRefCount(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -274,7 +275,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long?> KeyRefCountAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.RefCountAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.RefCountAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public long? KeyFrequency(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -282,7 +283,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<long?> KeyFrequencyAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.FrequencyAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.FrequencyAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public TimeSpan? KeyIdleTime(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -290,7 +291,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<TimeSpan?> KeyIdleTimeAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.IdleTimeAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.IdleTimeAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         // ---- RESTORE / MIGRATE / DEBUG OBJECT ----------------------------------------------------
         // The array and the EndPoint are the shipped spellings; the new surface takes a span and a
@@ -302,22 +303,22 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task KeyRestoreAsync(RedisKey key, byte[] value, TimeSpan? expiry = null, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.RestoreCore(key, Required(value, nameof(value)), expiry, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.RestoreCore(key, Required(value, nameof(value)), expiry, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public void KeyMigrate(RedisKey key, System.Net.EndPoint toServer, int toDatabase = 0, int timeoutMilliseconds = 0, MigrateOptions migrateOptions = MigrateOptions.None, CommandFlags flags = CommandFlags.None)
-            => Wait(Migrate(Blocking, key, toServer, toDatabase, timeoutMilliseconds, migrateOptions, flags));
+            => Wait(Migrate(Blocking, key, toServer, toDatabase, timeoutMilliseconds, migrateOptions, flags, default));
 
         /// <inheritdoc/>
         public Task KeyMigrateAsync(RedisKey key, System.Net.EndPoint toServer, int toDatabase = 0, int timeoutMilliseconds = 0, MigrateOptions migrateOptions = MigrateOptions.None, CommandFlags flags = CommandFlags.None)
-            => Migrate(_inner, key, toServer, toDatabase, timeoutMilliseconds, migrateOptions, flags).AsTask(AsyncState, flags);
+            => Migrate(_inner, key, toServer, toDatabase, timeoutMilliseconds, migrateOptions, flags, Token).AsTask(AsyncState, flags);
 
         /// <summary>Unpick the endpoint and apply the multiplexer's default timeout.</summary>
         /// <remarks>
         /// Both halves are the shipped behaviour: a non-positive timeout means "use the connection's", and
         /// an endpoint that is not host-and-port is rejected here rather than sent.
         /// </remarks>
-        private ValueTask Migrate(RespDatabaseContext context, RedisKey key, System.Net.EndPoint toServer, int toDatabase, int timeoutMilliseconds, MigrateOptions options, CommandFlags flags)
+        private ValueTask Migrate(RespDatabaseContext context, RedisKey key, System.Net.EndPoint toServer, int toDatabase, int timeoutMilliseconds, MigrateOptions options, CommandFlags flags, CancellationToken cancellationToken)
         {
             if (toServer is null) throw new ArgumentNullException(nameof(toServer));
             if (!Format.TryGetHostPort(toServer, out string? host, out int? port))
@@ -326,7 +327,7 @@ namespace StackExchange.Redis
             }
 
             if (timeoutMilliseconds <= 0) timeoutMilliseconds = multiplexer.TimeoutMilliseconds;
-            return context.Keys.MigrateAsync(key, host!, port!.Value, toDatabase, TimeSpan.FromMilliseconds(timeoutMilliseconds), options, flags);
+            return context.Keys.MigrateAsync(key, host!, port!.Value, toDatabase, TimeSpan.FromMilliseconds(timeoutMilliseconds), options, flags, cancellationToken: cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -335,7 +336,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<RedisValue> DebugObjectAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.DebugObjectAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.DebugObjectAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyBless(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None)
@@ -343,7 +344,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyBlessAsync(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.BlessAsync(key, bless, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.BlessAsync(key, bless, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyUnbless(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None)
@@ -351,7 +352,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<bool> KeyUnblessAsync(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.UnblessAsync(key, bless, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.UnblessAsync(key, bless, flags, cancellationToken: Token).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public BlessFlags KeyBlessFlags(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -359,6 +360,6 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Task<BlessFlags> KeyBlessFlagsAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.BlessFlagsAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.BlessFlagsAsync(key, flags, cancellationToken: Token).AsTask(AsyncState, flags);
     }
 }
