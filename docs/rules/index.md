@@ -36,6 +36,7 @@ Unlike everything under [Usage](#usage), these describe code that does not do wh
 - [SER306](SER306) - waiting for a fire-and-forget result, which is always the default value
 - [SER307](../SyncOverAsync) - blocking on a redis call instead of awaiting it ("sync over async")
 - [SER308](../SyncOverAsync) - the same, via the library's own `Wait`/`WaitAll`/`TryWait` helpers
+- [SER309](SER309) - configuration text that may include the password, being logged or otherwise output
 
 ## Usage
 
@@ -80,9 +81,9 @@ rare, not impossible. If one of these rules flags something it should not have, 
 than something to work around: please
 [report it](https://github.com/seredis/StackExchange.Redis/issues/new) with the transaction as written.
 
-Four rules are not in this family, because they are not suggesting an improvement to working code: `SER350`
+Five rules are not in this family, because they are not suggesting an improvement to working code: `SER350`
 reports a build problem, and [SER305](SER305)/[SER306](SER306)/[SER307](../SyncOverAsync) report code that does
-not do what it looks like. Those have their own, much narrower quiet-lists on their own pages - they are flow-insensitive by design, so most of the
+not do what it looks like, and [SER309](SER309) reports a possible disclosure. Those have their own, much narrower quiet-lists on their own pages - they are flow-insensitive by design, so most of the
 caveats above (a loop, an `if`, a transaction passed elsewhere) simply do not arise.
 
 ## Declaring your server version
