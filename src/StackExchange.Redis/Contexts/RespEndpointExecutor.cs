@@ -2733,7 +2733,7 @@ namespace StackExchange.Redis
             cancel.Cancel();
             Abandon(pending, cancel);
             throw new TimeoutException(
-                $"The connection attempt to {_endpoint?.ToString() ?? "the endpoint"} did not complete within {timeoutMilliseconds}ms.");
+                $"The connection attempt to {(_endpoint is null ? "the endpoint" : Format.ToString(_endpoint))} did not complete within {timeoutMilliseconds}ms.");
 
             static void Abandon(Task<RespConnection> pending, CancellationTokenSource cancel)
                 => _ = pending.ContinueWith(
@@ -2810,7 +2810,7 @@ namespace StackExchange.Redis
                 // GetServer answering from whichever node HAD connected.
                 if (!IsSubscriptionEndpoint && connection is RespClientConnection { Server: { } established })
                 {
-                    established.OnConnected($"{_endpoint} connected on the new core");
+                    established.OnConnected($"{Format.ToString(_endpoint)} connected on the new core");
                 }
                 else if (IsSubscriptionEndpoint && _endpoint is { } restoredAt && Server is { } subscriber && !subscriber.Multiplexer.IsDisposed)
                 {
@@ -2822,7 +2822,7 @@ namespace StackExchange.Redis
                     // on its own restore; the subscription leg is dialled just after the initial connect, so
                     // reconfiguring here would re-read the topology of every new multiplexer for nothing, and
                     // collide with a caller's own Configure() (SyncContextTests.SyncConfigure).
-                    subscriber.Multiplexer.OnConnectionRestored(restoredAt, ConnectionType.Subscription, $"{_endpoint} subscription connected on the new core", reconfigure: false);
+                    subscriber.Multiplexer.OnConnectionRestored(restoredAt, ConnectionType.Subscription, $"{Format.ToString(restoredAt)} subscription connected on the new core", reconfigure: false);
                 }
 
                 return connection;

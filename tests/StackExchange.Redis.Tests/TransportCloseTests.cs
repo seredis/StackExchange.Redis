@@ -226,6 +226,41 @@ public class TransportCloseTests(ITestOutputHelper output)
         Assert.InRange((long)await db.StringGetAsync(key), succeeded, transaction ? 0 : 2);
     }
 
+    [Fact]
+    public async Task AConnectTimeoutNamesTheHostPlainly()
+    {
+        var config = new ConfigurationOptions
+        {
+            EndPoints = { new DnsEndPoint("redis.example.com", 6379) },
+            AbortOnConnectFail = false,
+            ConnectTimeout = 100,
+            Tunnel = new HangingTunnel(),
+        };
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        Exception? fault = null;
+        for (var i = 0; i < 100 && fault is null; i++)
+        {
+            fault = conn.GetServerSnapshot()[0].LastException;
+            if (fault is null) await Task.Delay(50);
+        }
+        Assert.NotNull(fault);
+        output.WriteLine(fault.ToString());
+        Assert.Contains("redis.example.com:6379", fault.ToString());
+        Assert.DoesNotContain("Unspecified/", fault.ToString()); // how a DnsEndPoint describes itself
+    }
+
+    private sealed class HangingTunnel : Tunnel
+    {
+        public override ValueTask<EndPoint?> GetSocketConnectEndpointAsync(EndPoint endpoint, CancellationToken cancellationToken) => default;
+
+        public override async ValueTask<Stream?> BeforeAuthenticateAsync(
+            EndPoint endpoint, ConnectionType connectionType, System.Net.Sockets.Socket? socket, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite); // ignores the token, as a stuck connect can
+            return null;
+        }
+    }
+
     private static async Task UntilReconnected(ConnectionMultiplexer conn)
     {
         for (var i = 0; i < 200 && !conn.IsConnected; i++) await Task.Delay(50);
