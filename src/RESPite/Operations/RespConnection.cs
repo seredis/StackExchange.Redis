@@ -1465,7 +1465,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// cause, not "the connection is closed": the pending commands should say so. Our own close (dispose) runs
     /// first and wins, so this only ever describes a close we did not ask for.
     /// </remarks>
-    public override void OnClosed(Exception? fault) => Close(fault ?? CreateRemoteClosedFault());
+    public override void OnClosed(Exception? fault) => Close(fault is null ? CreateRemoteClosedFault() : CreateReadFault(fault));
 
     /// <summary>
     /// Offer a reply to somebody who may take the operation elsewhere instead of completing it here.
@@ -1837,6 +1837,10 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// <summary>What to fail commands with when a write failed part-way, which takes the connection out of use.</summary>
     /// <param name="fault">What the write threw.</param>
     protected virtual Exception CreateWriteFault(Exception fault) => fault;
+
+    /// <summary>What to fail commands with when reading or parsing failed, which closes the connection.</summary>
+    /// <param name="fault">What the transport reported.</param>
+    protected virtual Exception CreateReadFault(Exception fault) => fault;
 
     private Exception ClosedFault()
         => _fault ?? CreateClosedFault();
