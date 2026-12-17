@@ -67,9 +67,8 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **Test-coverage debts:** four regression pins (born from production incidents) that died with the old core
-  and were not re-pinned end-to-end — cluster
-  tie-breaker probe suppression, and three more. (`RequestBufferPool` accounting over live traffic was one;
+- **Test-coverage debts:** three regression pins (born from production incidents) that died with the old core
+  and were not re-pinned end-to-end. (`RequestBufferPool` accounting over live traffic was one;
   #3416 pinned it with `RequestBufferPoolTests`. Per-subcommand retry categories were another, re-pinned
   2026-12-05, as was "ordinary closure never raises `InternalError`".) Don't
   assume the behaviour is fine: re-pinning #2919, the closure contract and others each found a live bug. The list with detail: `notes/v3-v4-behaviour-audit.md`.

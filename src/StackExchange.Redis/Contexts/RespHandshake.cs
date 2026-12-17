@@ -661,6 +661,9 @@ namespace StackExchange.Redis
             }
 
             // the server type and role are published only by the connection that discovers them (see `discovers`)
+            // ...and "cluster" is always known, whoever said it: it is only ever concluded from a server saying so or
+            // from a slot map. "Standalone" is also the default, so that one needs HELLO behind it.
+            knowServerType |= serverType == ServerType.Cluster;
             return new RespHandshakeResult(protocol, serverType, version, knowServerType && discovers, connectionId, discovers ? roleFromHello : null, clusterNodes, slots);
         }
 
