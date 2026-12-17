@@ -194,6 +194,10 @@ Newest first; closed entries are deleted (this file's git history holds them).
   to send, for the rest of that connection's life. Found from the watchdog in `RespCacheChurnTests` (12,609 bytes
   committed, writer idle, and exactly that many missing at the server). Also in 3.x since 3.0.7.
   `CycleBufferTests.CommittedDataIsAlwaysOffered`.
+- **2026-12-17: a custom `DuplexTransport` is flushed under the write lock again, as in v3.** v4 flushed after releasing
+  it, so a transport with no lock of its own could send a request twice, and every later caller got somebody else's
+  reply. The lock's holder now flushes before letting go; our stream transport has its own lock and is still flushed
+  outside ours (`DuplexTransport.SynchronizesWrites`). A `Flush` that throws is now a failed write.
 - **2026-12-17: a close no longer frees the receive buffer while a reply is being read from it.** `Close` can run on
   any thread and released `_inbound` itself, so a reply being parsed could be read out of memory already back in the
   pool. Whichever finishes last now releases it (`RespConnection._receiveState`). Found by tightening
