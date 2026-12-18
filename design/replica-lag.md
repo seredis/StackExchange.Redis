@@ -1,0 +1,487 @@
+# Replica lag: route around replicas that are behind (draft)
+
+Status: draft spec, for discussion. Tracks #3470 (OSS replication data, not the Enterprise REST API).
+
+## Goal
+
+Let a caller say "do not serve my replica reads from a replica that is more than *X* behind its primary",
+and have routing honour it without adding work to the command path. Off by default.
+
+Targets v4: it is a new feature (at least a minor), and v4 is where the routing code it changes now lives
+(`RespConnectionManager.ChooseByRole` / `PickReplica`, `RespTopology`).
+
+## Decisions, and why
+
+This section records *why*, so that later changes can tell a deliberate choice from an accident. The
+sections that follow have the detail.
+
+1. **v4, not v3.** It is a new feature, so it needs at least a minor version, and another v3 minor is
+   unlikely. The routing it changes lives in v4's core.
+2. **`ROLE`, not `INFO replication`, `CLUSTER SHARDS` or the Enterprise REST API.**
+   - `ROLE` has the offsets we need in a structured reply, and is already parsed (`RoleHandler`) and
+     already sent.
+   - `INFO` is text to scan. Its extra time fields (`lag`, `master_last_io_seconds_ago`) measure whether
+     the link is alive, not whether the data is stale.
+   - `CLUSTER SHARDS` offsets travel by gossip, so they can be seconds old.
+   - The REST API: see its section.
+3. **Time, not bytes.**
+   - A byte gap depends on the write rate: a healthy replica trailed by ~300 KB at ~360 KB/s.
+   - Users mean "how stale could my read be". The Enterprise check already uses a `TimeSpan`
+     (`LagAwareOptions.LagTolerance`).
+   - Redis reports no time-behind, so we derive it: the primary's own offset, with a timestamp, each
+     heartbeat.
+4. **Ask each replica about itself. Never read the primary's list of replicas.**
+   - **The primary's list cannot be joined to our endpoints reliably.** It names replicas the way
+     replication sees them: `replica-announce-ip` or the IP of the connection, and the *replication*
+     port. Our endpoints are what we were configured with or routed to.
+     - `cluster-preferred-endpoint-type=hostname` gives us host names, but `ROLE` still reports IPs.
+     - Docker and NAT give us a different IP from the one replication sees.
+     - The join fails silently.
+   - Pairing a replica with its primary uses **our own** topology instead: the slot map, or the learned
+     roles.
+   - It is also more accurate. The primary only learns a replica's offset from its once-a-second
+     acknowledgement, which gives a ~1 s error. The replica's own answer is exact to the sample interval.
+   - A stalled replica does not answer, which is detected as lag.
+   - The cost: replicas we have not dialled are not measured (see 6).
+5. **Measured on the heartbeat; routing reads a flag.** Nothing is added to the command path beyond one
+   `IsEmpty` check when nothing is lagging. This is the pattern `-LOADING` suppression already uses.
+6. **Unknown counts as in date.** This core connects lazily. If unknown counted as lagging, the first
+   replica read could never reach a replica, so it would never be measured.
+7. **`DemandReplica` never fails because of lag.** A lagging replica can still serve, just stale, so the
+   least-lagged one is used. This is unlike `-LOADING`, where the replica cannot serve at all. Failing the
+   demand would turn replication lag into an outage.
+8. **`PreferReplica` only moves to the primary past an explicit cutoff, and by default there is none.**
+   - Moving reads to the primary under lag is a positive-feedback loop: a write burst lags the replicas,
+     the reads join the writes on the primary, and that makes the lag worse.
+   - So the default only reorders reads among replicas, and does not change the load the primary sees.
+     That is the "no impact on existing users" default.
+   - The cutoff is a second lag rather than a "fall back to the primary" flag, because the flag is a
+     special case of it (cutoff = `MaxReplicaLag`).
+9. **No new `CommandFlags`.** The flags are nearly full, and lag tolerance is a property of the
+   deployment, not of each call.
+10. **No public way to read the value yet; `IServer` is not extended.** `IServer` mixes node metadata
+    with the execution pipe, and is not to grow further. A future node API, separate from execution,
+    would be the place for it. If a health-check probe is added later (see 11), the context passed to
+    every probe (`HealthCheckContext`) is the place for it before then.
+11. **No health-check probe in the first cut.**
+    - Health checks exist only for multi-group databases, which is a niche.
+    - A lag probe there is not simple:
+      - a check has one probe, so a lag-only probe would stop checking that primaries are alive;
+      - it is only safe as a failback check;
+      - doing it properly means wrapping or combining probes.
+    - That is enough design for a separate change. Nothing in the first cut prevents adding it later. The
+      groundwork is under "Deferred: a health-check probe".
+12. **Discovering replicas is opt-in and separate from lag.** It changes where existing `PreferReplica`
+    reads go, and it has to trust replication's addresses (see 4), which are often unreachable.
+13. **The Enterprise REST API is not used.**
+    - It answers a different question: whether an Active-Active database has caught up with its peer
+      clusters.
+    - Its shard records have no host or port, and reading it needs management credentials.
+    - It would mean polling the management plane every heartbeat.
+    - Where Enterprise exposes replicas to clients (OSS Cluster API), the data plane already answers.
+
+## What the server can tell us
+
+Measured locally (Redis 8.12, one primary and one replica, ~360 KB/s of writes, sampled every 250 ms).
+
+| Source | Gives | Notes |
+|---|---|---|
+| `ROLE` on the primary | primary offset; each replica's `ip`, `port`, acknowledged offset | One call per primary covers all its replicas. The offset is what the replica last acknowledged, and replicas acknowledge about once a second. |
+| `ROLE` on a replica | its own offset; link state (`connect`, `connecting`, `sync`, `connected`) | Exact, but one call per replica, and a stalled replica does not answer at all. |
+| `INFO replication` | the same offsets, plus `lag` (seconds since the last acknowledgement) and `master_link_status` | Text to scan. `lag` measures whether the link is alive, not whether the data is stale. |
+| `CLUSTER SHARDS` | `replication-offset` per node | Redis 7+. Offsets of other nodes arrive by gossip, so they can be seconds old. |
+
+`ROLE` is the right command. It returns the same offsets as `INFO` in a structured reply,
+`RespHandshake.RoleHandler` already parses it, and the role refresh already sends it.
+
+### The unit: time, not bytes
+
+The healthy replica's acknowledged offset trailed the primary by up to ~300 KB, in a sawtooth that reset
+every second. That is just the acknowledgement cadence. A byte threshold depends on the write rate, so no
+single figure means anything to a user. Redis's own `lag` field (seconds since the last acknowledgement)
+only detects a dead link. What users mean is "how stale could my read be", which is a time.
+
+#### Computing time-behind, in practice
+
+**The idea:** the replication offset is a byte position in one stream that only moves forward. If we
+remember *when* the primary was at each position, then a replica's position tells us *when* its data is
+from.
+
+**State:** per primary, a small ring of `(timestamp, offset)` samples, holding enough to cover the
+largest threshold. A dozen or so, at one per heartbeat.
+
+**Each heartbeat:**
+
+1. Send `ROLE` to the primary. Record `(t_sent, P)`, where `P` is the primary's own offset.
+2. Send `ROLE` to each of its replicas. Read `R`, the replica's offset, and take `now` as the moment the
+   reply arrived.
+3. For each replica, find the **latest** sample with `P <= R`. Its lag is `now - t` for that sample.
+   - If `R` is at or above the newest `P`, the lag is 0.
+   - If `R` is below every sample in the ring, the lag is at least `now - oldest`. That is over every
+     threshold the ring was sized for, so it is simply "lagging".
+
+**Why this is sound:** `P <= R` means the replica holds everything the primary had at time `t`. So the
+replica's data is no older than `t`.
+
+**Worked example.** Heartbeat 1 s, writes at ~360 KB/s (the rate measured locally):
+
+| time | primary's offset `P` |
+|---|---|
+| 10.0 | 1,000,000 |
+| 11.0 | 1,360,000 |
+| 12.0 | 1,720,000 |
+| 13.0 | 2,080,000 |
+
+At 13.0 a replica answers `R = 1,400,000`.
+
+- The samples at or below `R` are those at 10.0 and 11.0. The latest is 11.0.
+- So its lag is **at most 2.0 s**.
+- The true figure, assuming steady writes between samples, is ~1.9 s.
+
+**Clocks:** every timestamp is the client's own monotonic clock (`Stopwatch` / `Environment.TickCount64`).
+No server clock is read, so there is nothing to synchronise. The primary and replica are asked at
+slightly different moments, and that does not matter. We are not comparing two live offsets; we are
+looking the replica's offset up in the primary's history.
+
+**Error, and which way it goes:**
+
+- **Sampling:** the answer overstates the lag by up to one heartbeat interval.
+- **Round trips:** stamping the primary's sample with its send time, and the replica's with its receipt
+  time, overstates it by up to the round trips.
+- **Never understated.** A replica is never called in date when it is not.
+- **The practical floor** is one heartbeat interval: a healthy replica reads 0–1 s with the default 1 s
+  heartbeat. Measured: 0–0.25 s with 0.25 s sampling.
+  - Thresholds should be at least about two heartbeat intervals, and the docs say so.
+  - Linear interpolation between the two samples either side of `R` would remove most of the
+    sampling error. In the example it gives 1.89 s.
+  - Interpolation assumes writes were steady inside the interval. It is a possible refinement; it is not
+    in the first cut, which keeps the conservative answer.
+
+**Edge cases:**
+
+- **An idle primary:** its offset barely moves (a replication `PING` every 10 s), so a caught-up replica
+  has `R` equal to the newest `P`, and reads 0.
+  - A replica can be stalled while nothing is written, and still read 0. That is correct: its data is
+    not stale.
+  - The stall still shows up as the replica not answering.
+- **A role change or failover in the shard:** the ring is cleared. The history belongs to the old
+  primary.
+- **No ring yet** (the primary has not been sampled): the lag is unknown.
+
+Measured with this method (sampling every 0.25 s), on a healthy replica and then one stalled for 3s (`DEBUG SLEEP 3`, on a
+throwaway pair):
+
+| | primary's view (`ROLE` on the primary) | replica's view (`ROLE` on the replica) |
+|---|---|---|
+| healthy | sawtooth 0.25–1.0 s | 0–0.25 s (the sample interval) |
+| 3 s stall | climbs to ~4.0 s, recovers within one ack | climbs to ~3.0 s. The probe itself hangs for the stall, which is itself a signal. |
+
+So the primary's view has a floor of about one second, and thresholds below ~2 s would flap with it.
+The replica's own view has no such floor, which is one reason the proposal uses only that (see Sampling).
+
+This is also the vocabulary we already use. `LagAwareOptions.LagTolerance` is a `TimeSpan`, and the
+Enterprise setting behind it is `availability_lag_tolerance_ms`.
+
+## Proposal
+
+### Configuration
+
+Two settings, both off by default.
+
+```csharp
+// ConfigurationOptions
+public TimeSpan? MaxReplicaLag { get; set; }         // "maxReplicaLag=<ms>"; null (default): off, no extra traffic
+public TimeSpan? MaxReplicaFallbackLag { get; set; } // "maxReplicaFallbackLag=<ms>"; null (default): no cutoff
+```
+
+- **`MaxReplicaLag`, the preference.** Replicas under it are *in date*, and are chosen ahead of the
+  others.
+- **`MaxReplicaFallbackLag`, the cutoff.** A `PreferReplica` read only falls back to a replica that is
+  out of date (the least lagged) while that replica is under the cutoff. Past it, the read goes to the
+  primary.
+  - Null (the default) means **no cutoff**: lag reorders reads among the replicas, but never moves them
+    onto the primary.
+  - Setting it equal to `MaxReplicaLag` gives "primary if no replica is in date".
+  - It is ignored unless `MaxReplicaLag` is set, and must not be below it.
+
+Validation:
+
+- The values must be positive.
+- The docs state the resolution: the heartbeat interval (1 s by default).
+- We do not clamp. A small value is legal, just noisy.
+
+The sampling interval is the heartbeat (`HeartbeatInterval`, 1 s), not a new setting.
+
+Flapping near either threshold is handled internally, with no setting: a replica is flagged above the
+threshold, and the flag clears only once it is back under about 75% of it.
+
+### Sampling (heartbeat only, never the command path)
+
+**Always ask the replica directly.** We never read the replica list in the primary's `ROLE`, so we never
+have to map the replication layer's addresses onto ours. Each endpoint reports only about itself, on a
+connection we already route through. Which primary a replica belongs to comes from **our own** topology,
+which already holds the grouping in our own address universe:
+
+- in a cluster, the slot map: the slot's primary and its replicas;
+- standalone or sentinel, the endpoint whose learned role is primary.
+
+The replica's own `ROLE` also names its primary (`master_host`, `master_port`), but that is the
+replication layer's spelling again, so it is not used for matching.
+
+Only when `MaxReplicaLag` is set, on each heartbeat, from `RespConnectionManager.OnHeartbeat`:
+
+1. **Primaries:** send `ROLE` to each connected primary and append its **own** offset, with a timestamp,
+   to that primary's ring. The replica list in the reply is ignored.
+2. **Replicas:** send `ROLE` to each connected replica, instead of the idle keep-alive `PING`. This gives
+   its exact offset and its link state.
+3. **Compute:** measure each replica's offset against its primary's ring. Set or clear the **lagging**
+   flag in `RespTopology`.
+
+Offsets are comparable across the whole chain:
+
+- **A replica of a replica:** it propagates the primary's stream byte for byte, so its offsets are on the
+  same scale as the top primary's.
+- **After a failover:** with PSYNC2, the replication history and its offsets carry on. A role change
+  resets that shard's ring, since the history belongs to the old primary.
+
+Rules when data is missing:
+
+- **No sample yet, or an endpoint we have not dialled: treated as fresh.** This core connects lazily, so
+  treating unknown as lagging would stop the first replica read from ever reaching a replica. Optionally,
+  the `ROLE` the standalone handshake already sends could seed the offset.
+- **No primary history for the shard** (primary not connected yet, or just changed): *unknown*, and
+  treated as fresh.
+- **Treated as lagging (no bound):**
+  - the replica reports a state other than `connected` (`connect`, `connecting`, `sync`, `handshake`);
+  - the replica's `ROLE` has been outstanding for longer than `MaxReplicaLag`. This catches a stalled
+    replica promptly: in the measurements, a replica stalled with `DEBUG SLEEP` simply did not answer
+    until the stall ended.
+- **A sample older than `MaxReplicaLag` plus two heartbeats:** the flag is cleared to *unknown*. A frozen
+  heartbeat must not pin a replica out of rotation.
+- **A replica we cannot reach** is already routed around (`IsKnownDown`).
+
+Fire-and-forget, like the keep-alive: the heartbeat never waits for a reply.
+
+Cost, only when the feature is on: one `ROLE` per connected primary and per connected replica, per
+heartbeat. A replica we read from was going to be sent a keep-alive anyway.
+
+**What this gives up:** the primary's list would also show replicas we have not dialled. Under lazy
+connect those are *unknown* (treated as fresh) until their first heartbeat after the first dial. That is
+one heartbeat of exposure per replica, per connection lifetime.
+
+**Measured accuracy** (the `ROLE` on the replica column above):
+
+- a healthy replica reads 0 to one sample interval;
+- a 3 s stall reads ~3 s;
+- there is no one-second acknowledgement floor, so thresholds down to about two heartbeat intervals are
+  meaningful.
+
+**Why the primary's view of its replicas was rejected.** Matching its addresses to ours does not work
+reliably. The primary's `ROLE` reports each replica by `replica-announce-ip` (or the IP it sees the
+connection come from), and by the *replication* port: `replica-announce-port`, else `tls-port` with
+`tls-replication`, else `port`. Checked in redis/redis `src/replication.c` (`roleCommand`) at 3ebbed6c,
+2026-11-17.
+
+- **`cluster-preferred-endpoint-type` has no effect on that address.** It governs only:
+  - `-MOVED`/`-ASK`;
+  - `CLUSTER SLOTS`;
+  - the `endpoint` field of `CLUSTER SHARDS`.
+
+  `CLUSTER NODES` is always `ip:port@cport`, with `,hostname` appended when one is announced.
+- **In a cluster set to `hostname`**, we route by name and the primary reports by IP.
+- **Standalone behind Docker or NAT**, the IP replication sees is not the IP we dial.
+- **Either way the join fails silently.** It also carried the one-second acknowledgement floor.
+
+### Routing
+
+The check reads a flag, in the same way that `_loadingUntil` costs one `IsEmpty` read when nothing is
+loading. `HasLagging` short-circuits the common case.
+
+| Flags | Pass 1 | If no fresh replica |
+|---|---|---|
+| `DemandReplica` | a fresh replica (rotation as today) | the least-lagged replica, never the primary |
+| `PreferReplica` | a fresh replica | the least-lagged replica while it is under `MaxReplicaFallbackLag` (always, when that is null); else the primary |
+| `PreferMaster` | the primary | if the primary is down: fresh replica first, then any replica |
+| `DemandMaster` | unchanged | unchanged |
+| `PreferAny` (#3390, if it lands) | rotation over the primary and the fresh replicas | the primary is always eligible, so there is no fallback question |
+
+A primary-only command still goes to the primary, as it does today.
+
+`DemandReplica` deliberately differs from `-LOADING`. A replica that is loading cannot serve, so a demand
+with every replica loading fails (`ChooseByRole` returns null). A replica that is lagging can serve, just
+stale, so a demand still gets the least-bad replica. Failing the demand instead would turn replication
+lag into an outage.
+
+Moving reads to the primary is opt-in (`MaxReplicaFallbackLag`) because it is a positive-feedback loop.
+A write burst lags every replica, the reads move to the primary, and the primary, already the busiest
+node, slows further. Documented with the setting.
+
+The keyless path (`EndpointForAny` / `Choose`) and the selector fallback apply the same order. The
+selector itself (`ServerSelectionStrategy`) is not taught about lag; this core checks its answer the
+same way it checks `IsSelectable`.
+
+### Observability
+
+**Logging:** an event when a replica starts lagging and one when it stops, each with the measured lag.
+These are transitions, not one log line per sample.
+
+**No public API for the value in the first cut.** The measurement is internal state in `RespTopology`.
+`IServer` is not extended; see Decisions.
+
+### Deferred: a health-check probe
+
+Not in the first cut (decision 11). Recorded here so the analysis is not lost, and so a later change
+starts from it.
+
+**Why it is deferred:**
+
+- Health checks only exist for multi-group databases, a small share of users.
+- The design questions below are each larger than they first look.
+- None of them affect lag-aware routing, which is useful on its own.
+
+**Where the value would live:** the context passed to every probe, `HealthCheckContext`, a public struct.
+A property such as `TimeSpan? ReplicaLag` could be added there, rather than on `IServer`.
+
+**The likely shape: `HealthCheckProbe.ReplicaLag(TimeSpan tolerance, HealthCheckProbe? inner = null)`.**
+
+Facts that shape it (`HealthCheck.Execute.cs`, `MultiGroupMultiplexer.cs`):
+
+- Health checks exist only in multi-group:
+  - `MultiGroupOptions.HealthCheck` and `FailbackHealthCheck`;
+  - the same two per `ConnectionGroupMember`.
+
+  There is no health check on a single multiplexer or in `ConfigurationOptions`.
+- A `HealthCheck` has **one** probe. For an endpoint-scope probe, it runs once per server, and the results
+  are collated: any `Unhealthy` makes the member unhealthy; otherwise any `Healthy` makes it healthy;
+  otherwise the member is `Inconclusive`.
+
+So a lag-only probe *replaces* the liveness check, and that is the problem with it.
+
+- It would have to answer primaries with `Inconclusive` (or `Healthy`), so a dead primary would no longer
+  fail the check.
+- The same is already true of `HealthCheckProbe.LagAware`, which is documented as a failback check for
+  that reason.
+
+**Proposed: the probe extends, by wrapping another probe (default `Ping`).**
+
+- Every endpoint runs `inner`, primaries included.
+- A replica additionally fails when its lag is over `tolerance`.
+- With `inner` null, `Ping` is used.
+- This keeps "one probe per check" intact, and needs no change to how checks run.
+
+**It is intended as a `FailbackHealthCheck`, and is documented that way.**
+
+- As the main `HealthCheck`, one lagging replica would mark the member unhealthy and move all traffic,
+  writes included, to another member. That is far too strong a response to stale replica reads.
+- As the failback check, it means "do not move back to this member until its replicas have caught up".
+  That is the case it is for: a member recovering from an outage, with its replicas still resyncing.
+
+**Where the measurement comes from:**
+
+- from the heartbeat sampling when `MaxReplicaLag` is set;
+- otherwise, from one `ROLE` on the replica and its primary when the probe runs. The probe therefore
+  works without lag-aware routing.
+
+**Rejected: a general composite** (`HealthCheckProbe.All(...)`, combining any probes).
+
+- It is the more general answer, and would also let `LagAware` and `Ping` be combined.
+- But probes declare a scope (`Endpoint` or `Member`), and combining scopes changes how checks run.
+- Worth doing if a second case appears. Not for this.
+
+### The Enterprise REST API: not extended
+
+- **A different question.** `HealthCheckProbe.LagAware` asks whether a database is available and, for
+  Active-Active, caught up with its *peer clusters*. That is member-level and inter-cluster. This feature
+  is node-level and intra-shard.
+- **Replicas are usually unreachable.** Redis Software does not normally hand replicas to clients. The
+  exception is the OSS Cluster API with `READONLY`, and there the data plane (`ROLE`, `CLUSTER SLOTS`)
+  already answers. That needs verifying on a real cluster; see below.
+- **The REST data does exist, but is a poor fit.** `GET /v1/shards?extra_info_keys=master_repl_offset&extra_info_keys=slave_repl_offset`
+  returns per-shard offsets and `master_last_io_seconds_ago`. However:
+  - a shard has only `node_uid`, no host or port, so mapping it to an endpoint takes another call;
+  - it needs management credentials;
+  - it means polling the management plane every heartbeat.
+- **What to share:** only the vocabulary, a `TimeSpan` tolerance.
+
+## Standalone replica discovery
+
+**Today, neither core discovers replicas from a primary.** This is from reading the code, not from a test.
+
+- **v4:**
+  - `RespTopology.WantsRoles` is only set with more than one endpoint, or with sentinel. With one
+    configured endpoint, `ROLE` is never sent.
+  - When it is sent, the peers it names only get a *role* in `RespTopology`, not a `ServerEndPoint`.
+  - Standalone routing chooses from `_multiplexer.GetEndPoints()`, so an unconfigured replica is never
+    used.
+- **v3:** `AutoConfigure` reads `master_host` into `ServerEndPoint.PrimaryEndPoint`, but does not add an
+  endpoint.
+- **Sentinel and cluster** are the only discovering modes (`ServerProvenance.Sentinel` and
+  `ClusterTopology`).
+- **The result:** configured with only the primary, `PreferReplica` reads all go to the primary, and
+  `DemandReplica` has nothing to choose.
+
+**This feature gives us an efficient route to discovery.** The primary's `ROLE`, sent every heartbeat
+for lag, already lists every replica's `ip:port`. Discovery is then a matter of adopting those addresses:
+
+- a new `ServerProvenance.Replication`, adopted with `activate: false` (dialled lazily, as cluster
+  replicas are);
+- pruned when the primary has stopped listing it for some interval. Like cluster pruning, it never
+  touches configured endpoints.
+- The role refresh that already exists (`ConfigCheckSeconds`) can do the same without lag sampling, at
+  its own slower pace.
+
+**It must be opt-in, separately from lag:**
+
+- **Behaviour change.** Someone who configured only the primary and sends `PreferReplica` today gets
+  primary reads. Silently starting to send those reads to replicas changes what they see.
+- **Reachability.** `ROLE` reports the *announced* address, which is often unreachable from the client:
+  Docker, Kubernetes pod IPs, NAT, a private network behind a load balancer.
+- **TLS.** `ROLE` reports IPs, so certificate validation has to use the configured or inferred host
+  name, as it does for cluster nodes reported as IPs. Verify against main #3420's rule (per-node SNI only
+  for discovered *host names*).
+
+```csharp
+public bool DiscoverReplicas { get; set; } // default false; config string "discoverReplicas=true"
+```
+
+This is a separate setting because lag-aware routing is useful with an explicit endpoint list, and
+discovery is useful without lag checks. It could ship before the lag work, as it is smaller, or with
+phase 1 of it, since both need the same `ROLE` reply.
+
+## Phasing
+
+0. (Optional, independent) `DiscoverReplicas`.
+1. Measurement and logging, with the routing unchanged. This lets us check the numbers on real
+   deployments.
+2. Routing: `DemandReplica`, `PreferReplica` (with `MaxReplicaFallbackLag`), `PreferMaster`, and
+   keyless.
+
+Not planned: the health-check probe (decision 11); a separate change if it is wanted.
+
+## Tests
+
+- **Unit:**
+  - the ring and time-behind maths;
+  - the rules when data is missing;
+  - the routing table above, using `RespTopology` with flags set directly.
+- **In-process server:** canned `ROLE` replies, including an absent replica, state `sync`, and a
+  replica that never answers.
+- **Real servers:**
+  - Our compose topology has `DEBUG` disabled. Add a dedicated debug-enabled primary/replica pair
+    (new ports) rather than enabling it on 6379/6380, which other tests share.
+  - A `DEBUG SLEEP` on the replica must flip it to lagging within `MaxReplicaLag` plus one heartbeat,
+    and back within a heartbeat or two once it recovers.
+- **Cluster:** the same on one shard of the 7000–7005 cluster, if a node there can be given `DEBUG`.
+
+## To verify on a real Redis Enterprise cluster
+
+- With the OSS Cluster API on: are replicas listed in `CLUSTER SLOTS`, and readable with `READONLY`?
+- Is `ROLE` allowed, and does it report real offsets (not a proxy's)?
+- Without the OSS Cluster API, nothing here applies. Confirm the feature stays inert, with no extra
+  traffic and no errors.
+
+## Open questions
+
+1. `DiscoverReplicas`: ship it first and on its own, or together with phase 1?
+2. The 75% hysteresis: is a fixed internal ratio fine, or should it be derived from the heartbeat
+   interval?
