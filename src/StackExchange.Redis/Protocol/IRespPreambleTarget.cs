@@ -6,8 +6,8 @@
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>This exists because the gate used to take a <c>PhysicalConnection</c>.</b> That is an old-core
-    /// type, so the whole preamble mechanism was unreachable from the new core - recorded in design notes
+    /// <b>This exists because the gate used to take a <c>PhysicalConnection</c>.</b> That is a v3
+    /// type, so the whole preamble mechanism was unreachable from the core - recorded in design notes
     /// section 7s as an optimisation gap, and later found to be a correctness one too, since injecting a
     /// <c>SELECT</c> before a command for another database is the same capability.
     /// </para>

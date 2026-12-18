@@ -17,7 +17,7 @@ public partial class ConnectionMultiplexer
 
     /// <summary>The session to profile into right now, or null when nobody is profiling.</summary>
     /// <remarks>
-    /// Exposed for the new core, which creates its records where it dispatches rather than where it
+    /// Exposed for the core, which creates its records where it dispatches rather than where it
     /// selects a server. Reading the provider per command is the existing behaviour and is the point:
     /// a profiling session is ambient and can change between calls.
     /// </remarks>

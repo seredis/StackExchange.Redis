@@ -33,7 +33,7 @@ namespace StackExchange.Redis
     /// <para>
     /// <b>There is no fallback.</b> This once forwarded anything not yet moved to the v3 <c>RedisDatabase</c>, and
     /// then only batches and transactions over an executor that could not write a contiguous run (the
-    /// <c>Message</c> shim). Both went with the old core: every command is implemented here, and creating a
+    /// <c>Message</c> shim). Both went with v3's pipeline: every command is implemented here, and creating a
     /// batch or transaction over an executor that cannot write one says so rather than forwarding.
     /// </para>
     /// </remarks>
@@ -213,7 +213,7 @@ namespace StackExchange.Redis
         /// instead. Composed over that, every batch failed with "cannot write a batch as one contiguous
         /// run", which was true but unhelpful while a perfectly good v3 implementation was available.
         /// <para>
-        /// The shim went with the old core, so a production executor can always write a run; the question
+        /// The shim went with v3's pipeline, so a production executor can always write a run; the question
         /// remains for executors that cannot, such as a test's fake, which are told so.
         /// </para>
         /// </remarks>

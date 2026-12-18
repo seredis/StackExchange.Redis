@@ -9,7 +9,7 @@ namespace StackExchange.Redis.Tests.ResultProcessorUnitTests;
 /// SCRIPT LOAD returns a bulk string containing the SHA1 hash (40 hex characters).
 /// </summary>
 /// <remarks>
-/// The shipped <c>ScriptLoadProcessor</c> did read-and-convert in one step; the new core reads the text
+/// The shipped <c>ScriptLoadProcessor</c> did read-and-convert in one step; the core reads the text
 /// with <see cref="RespHandlers.String"/> (<c>Scripts.LoadHex</c>) and <c>IServer.ScriptLoad</c> converts it
 /// with <c>Scripts.Sha1Bytes</c>, refusing anything that is not a hash. <see cref="Load"/> is that pair.
 /// The other half of the shipped processor - recording the script as loaded on the server - stays in

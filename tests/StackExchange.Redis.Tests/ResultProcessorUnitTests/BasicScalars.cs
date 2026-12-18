@@ -118,7 +118,7 @@ public class BasicScalars(ITestOutputHelper log) : ResultProcessorUnitTest(log)
     [InlineData(ATTRIB_FOO_BAR + ":1\r\n", true)]
     public void Boolean(string resp, bool value) => Assert.Equal(value, Execute(resp, RespHandlers.Boolean));
 
-    // the unit-array shape is SCRIPT EXISTS's, which the new core reads with its own handler rather than
+    // the unit-array shape is SCRIPT EXISTS's, which the core reads with its own handler rather than
     // teaching the general boolean handler to unwrap arrays
     [Theory]
     [InlineData("*1\r\n:1\r\n", true)] // SCRIPT EXISTS returns array
@@ -145,7 +145,7 @@ public class BasicScalars(ITestOutputHelper log) : ResultProcessorUnitTest(log)
     [InlineData(ATTRIB_FOO_BAR + "$3\r\nfoo\r\n", "foo")]
     public void String(string resp, string? value) => Assert.Equal(value, Execute(resp, RespHandlers.String));
 
-    // the unit-array shape is single-member GEOHASH's, which the new core reads with its own handler
+    // the unit-array shape is single-member GEOHASH's, which the core reads with its own handler
     [Theory]
     [InlineData("*1\r\n$3\r\nbar\r\n", "bar")]
     [InlineData("*?\r\n$3\r\nbar\r\n.\r\n", "bar")] // streaming aggregate
@@ -205,7 +205,7 @@ public class BasicScalars(ITestOutputHelper log) : ResultProcessorUnitTest(log)
     [InlineData(ATTRIB_FOO_BAR + "$3\r\nfoo\r\n", "foo")]
     public void ByteArray(string resp, string? expected)
     {
-        // DUMP, which the new core reads as a lease rather than a byte[]; IDatabase copies it out
+        // DUMP, which the core reads as a lease rather than a byte[]; IDatabase copies it out
         using var result = Execute(resp, RespHandlers.ReadOnlyLease);
         if (expected is null)
         {

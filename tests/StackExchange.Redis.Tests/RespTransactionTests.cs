@@ -9,7 +9,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// Transactions on the new core: <c>MULTI</c>, the queued commands, <c>EXEC</c> - one contiguous run,
+/// Transactions on the core: <c>MULTI</c>, the queued commands, <c>EXEC</c> - one contiguous run,
 /// with the results distributed from <c>EXEC</c>'s array. Design notes 3c and 7r.
 /// </summary>
 public class RespTransactionTests

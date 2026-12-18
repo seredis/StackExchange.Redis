@@ -99,7 +99,7 @@ public class AdHocMessageRoundTrip(ITestOutputHelper log)
 
         object[] args = string.IsNullOrEmpty(payload) ? [] : [payload];
 
-        // an unknown name is not a RedisCommand, so the map has nothing to say about it. The old core upper-cased
+        // an unknown name is not a RedisCommand, so the map has nothing to say about it. v3 upper-cased
         // it ("CUSTOM"); the new one sends the name exactly as written, which is equally valid because command
         // names are case-insensitive server-side
         var result = await RoundTrip.ExecuteAsync(db => db.ExecuteAsync("custom", args), requestResp, ":5\r\n", commandMap: map, log: log);

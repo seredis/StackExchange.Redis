@@ -366,7 +366,7 @@ public class InterpolatedWriterUnitTests
         Assert.NotNull(caught);
 
         // the refusal is now per-executor rather than blanket - this context has none, so it cannot
-        // cancel and says so; a context over the new core accepts the token instead
+        // cancel and says so; a context over the core accepts the token instead
         Assert.Contains("not supported by this executor", caught!.Message);
         Assert.True(handler.BufferReturned, "the rented buffer was not handed back");
     }

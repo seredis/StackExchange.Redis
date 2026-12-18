@@ -430,7 +430,7 @@ namespace StackExchange.Redis
 
             // waits for a connection, and for any write claim to clear, rather than declining. A batch
             // that arrived before the first connect completed is EARLY, not unservable, and failing it
-            // was a real defect: the existing BatchTests caught it the moment they ran on this core.
+            // was a real defect: the existing BatchTests caught it the moment they ran on the core.
             if (target is not null && !await target.PrepareRunAsync().ConfigureAwait(false)) target = null;
 
             // readying the connection is the one pause between the last check and the write

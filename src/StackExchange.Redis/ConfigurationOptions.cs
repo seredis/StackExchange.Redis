@@ -1145,7 +1145,7 @@ namespace StackExchange.Redis
         /// default), or <c>0</c> to never do so.
         /// </summary>
         /// <remarks>
-        /// Re-reads the role of each *established* interactive connection's server (<c>ROLE</c>; the shipped core
+        /// Re-reads the role of each *established* interactive connection's server (<c>ROLE</c>; v3
         /// sent <c>INFO replication</c>). That is how a primary/replica change is noticed on a deployment that
         /// does not announce one - a primary demoted in place under sentinel, say - and it doubles as a keep-alive
         /// for those sockets, which is why the interval is short.

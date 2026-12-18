@@ -9,8 +9,8 @@ namespace StackExchange.Redis.Tests;
 /// A command that fails because its connection is gone must fail with a <see cref="RedisConnectionException"/>:
 /// never the raw transport exception, and never a <see cref="TaskCanceledException"/> when no caller token was
 /// involved (#3283, main #3287) - and a batch whose connection is gone must complete every one of its commands
-/// that way rather than leaving any of them pending (#3286). The shipped core's tests drove its bridge and
-/// physical connection directly; this core is driven from the public surface, where the same facts are
+/// that way rather than leaving any of them pending (#3286). v3's tests drove its bridge and
+/// physical connection directly; the core is driven from the public surface, where the same facts are
 /// observable.
 /// </summary>
 public class ConnectionDroppedExceptionTests(ITestOutputHelper log)

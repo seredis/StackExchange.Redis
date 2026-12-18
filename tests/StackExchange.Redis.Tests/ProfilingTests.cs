@@ -93,7 +93,7 @@ public class ProfilingTests(ITestOutputHelper output) : TestBase(output)
         Assert.True(command.CreationToEnqueued > TimeSpan.Zero, nameof(command.CreationToEnqueued));
 
         // >= rather than >, because zero is a legitimate answer rather than a missing measurement. The
-        // stage means "how long it sat in a queue", and on a warm connection the new core has no queue
+        // stage means "how long it sat in a queue", and on a warm connection the core has no queue
         // between those two points - the operation is stamped and written in the same breath, so the
         // elapsed time is genuinely below the stopwatch's resolution. It failed only under enough load to
         // make that common. ResponseToCompletion below has always been >= for the same kind of reason.

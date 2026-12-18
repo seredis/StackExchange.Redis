@@ -25,7 +25,7 @@ internal sealed class RoundTripExecutor(params string[] replies) : FakeExecutor(
 }
 
 /// <summary>
-/// The new-core replacement for the old <c>TestConnection</c>: a command goes out through the real surface
+/// The v4 replacement for the old <c>TestConnection</c>: a command goes out through the real surface
 /// (<see cref="IDatabase"/> over a <see cref="RespDatabaseContext"/>), its frame is captured as the
 /// executor receives it, and a canned reply is parsed by the command's own handler.
 /// </summary>

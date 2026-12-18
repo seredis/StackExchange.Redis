@@ -91,7 +91,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <b>Overridden so that a server's PING goes where the server's other commands go.</b> The v3
         /// <see cref="RedisBase.Ping"/> built a <c>Message</c> and sent it down the v3 pipeline, which while
-        /// both cores existed was a different socket from the one this <c>IServer</c> was otherwise on - so
+        /// v3's bridges still ran alongside was a different socket from the one this <c>IServer</c> was otherwise on - so
         /// "ping the server to bring it up", which is what half the suite opens with, brought up the wrong
         /// connection and left the interesting one still un-dialled. That is visible as a
         /// connection count: <c>MovedUnitTests</c> counts sockets before and after a redirect.
@@ -135,7 +135,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         /// <remarks>
-        /// The core's connection: while v3's bridge and the new core coexisted this had to ask both, because
+        /// The core's connection: while v3's bridge and the core coexisted this had to ask both, because
         /// the bridge alone reported "not connected" about a server that had just replied.
         /// </remarks>
         public bool IsConnected

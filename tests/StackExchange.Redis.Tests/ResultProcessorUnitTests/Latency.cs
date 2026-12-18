@@ -52,7 +52,7 @@ public class Latency(ITestOutputHelper log) : ResultProcessorUnitTest(log)
     [InlineData("_\r\n")] // null (RESP3)
     public void LatencyLatestEntry_NullArray(string resp)
     {
-        // BEHAVIOUR CHANGE: the shipped ToArray processor answered null for a nil reply; the new core's
+        // BEHAVIOUR CHANGE: the shipped ToArray processor answered null for a nil reply; the core's
         // LatencyHandler answers an empty array (ReadPastArray(...) ?? []), matching the non-nullable
         // array the IServer surface promises.
         var processor = Latest;
@@ -100,7 +100,7 @@ public class Latency(ITestOutputHelper log) : ResultProcessorUnitTest(log)
     [InlineData("_\r\n")] // null (RESP3)
     public void LatencyHistoryEntry_NullArray(string resp)
     {
-        // BEHAVIOUR CHANGE: the shipped ToArray processor answered null for a nil reply; the new core's
+        // BEHAVIOUR CHANGE: the shipped ToArray processor answered null for a nil reply; the core's
         // LatencyHandler answers an empty array (ReadPastArray(...) ?? []), matching the non-nullable
         // array the IServer surface promises.
         var processor = History;

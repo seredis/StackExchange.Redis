@@ -201,7 +201,7 @@ public class MultiMessageInTransactionTests(ITestOutputHelper output, SharedConn
     /// refusal replaces.
     /// </para>
     /// <para>
-    /// <b>The new core does not need the refusal, and that is the better answer rather than a divergence
+    /// <b>The core does not need the refusal, and that is the better answer rather than a divergence
     /// to be reconciled.</b> <c>Scripts</c> asks its executor whether it accumulates, and an accumulating
     /// one is sent the script BODY as an <c>EVAL</c> - one frame, nothing composed, nothing to shift in the
     /// <c>EXEC</c> array. So under the engine flag a script inside a transaction simply works, and behaves

@@ -5,7 +5,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// What the new core's handshake can tell the client about a server, which is the gate on one engine.
+/// What the core's handshake can tell the client about a server, which is the gate on one engine.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,7 +20,7 @@ namespace StackExchange.Redis.Tests;
 [RunPerProtocol]
 public class RespConnectionManagerDiscoveryTests(ITestOutputHelper output, SharedConnectionFixture fixture) : TestBase(output, fixture)
 {
-    /// <summary>The server-wide settings the client models are learned by asking this core's connection.</summary>
+    /// <summary>The server-wide settings the client models are learned by asking the core's connection.</summary>
     /// <remarks>
     /// <para>
     /// Both beliefs are <b>cleared first</b>, because the shipped handshake has already run by the time a

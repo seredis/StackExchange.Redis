@@ -76,7 +76,7 @@ namespace StackExchange.Redis.Profiling
             return new ProfiledCommand(resentFor.PushToWhenFinished, server, resentFor, isMoved ? RetransmissionReasonType.Moved : RetransmissionReasonType.Ask);
         }
 
-        /// <summary>Populate from an operation on the new core, which has no <c>Message</c>.</summary>
+        /// <summary>Populate from an operation on the core, which has no <c>Message</c>.</summary>
         /// <param name="command">The command that was sent.</param>
         /// <param name="flags">Its flags.</param>
         /// <param name="db">The database it ran against.</param>

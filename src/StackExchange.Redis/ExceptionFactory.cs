@@ -116,7 +116,7 @@ namespace StackExchange.Redis
             RedisCommand command = default,
             string? commandAndKey = null)
         {
-            // commandAndKey is for a caller that has no Message to describe - the new core renders straight
+            // commandAndKey is for a caller that has no Message to describe - the core renders straight
             // to bytes - but can still say what the command was and which key it named. Honoured only when
             // detail is wanted, exactly as the Message path is: the key is the detail.
             string commandLabel = commandAndKey is { Length: > 0 } && message is null

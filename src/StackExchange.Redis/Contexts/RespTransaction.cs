@@ -28,7 +28,7 @@ namespace StackExchange.Redis
     /// pending.
     /// </para>
     /// <para>
-    /// <b>And this is where the old core's strangest code lived.</b> <c>TransactionMessage.GetMessages</c>
+    /// <b>And this is where v3's strangest code lived.</b> <c>TransactionMessage.GetMessages</c>
     /// pauses for condition replies with <c>Monitor.Enter</c>/<c>Monitor.Exit</c> on result boxes,
     /// <i>inside the write lock</i>, because an enumerator that blocks for a reply cannot hold that lock
     /// and the reader must make progress. A core that can <c>await</c> does not need the handshake: a
@@ -328,7 +328,7 @@ namespace StackExchange.Redis
         /// <b>With conditions it is two runs, and that is the whole of design notes §3c.</b> The watches
         /// and their checks go out together and are <i>awaited</i>; only then is it known whether to send
         /// the <c>MULTI</c> at all. A pause for a reply is a contiguity boundary, not a flush point - and
-        /// a core that can await needs nothing more than the boundary, where the old core needed
+        /// a core that can await needs nothing more than the boundary, where v3 needed
         /// <c>Monitor</c> handshakes on result boxes inside the write lock to get the same effect.
         /// </para>
         /// </remarks>
@@ -569,7 +569,7 @@ namespace StackExchange.Redis
 
         /// <summary>Run the watches and their checks as one contiguous run, and await the verdicts.</summary>
         /// <remarks>
-        /// <b>Watches and checks are interleaved, in that order, exactly as the old core emits them.</b>
+        /// <b>Watches and checks are interleaved, in that order, exactly as v3 emits them.</b>
         /// Each <c>WATCH</c> must precede its own check, or the check reads a value the watch is not yet
         /// guarding and the window it exists to close is open again.
         /// </remarks>
@@ -647,7 +647,7 @@ namespace StackExchange.Redis
         /// <b>Conditions are not folded in yet</b>, and that is a real gap rather than an oversight: the
         /// slot of a <see cref="Condition"/> is only reachable through a <c>ServerSelectionStrategy</c>,
         /// which this surface does not hold. A condition on a key in another slot therefore routes on the
-        /// body's slot and is answered with a redirect, where the shipped core refuses the whole
+        /// body's slot and is answered with a redirect, where v3 refuses the whole
         /// transaction as cross-slot. Wrong error, not wrong data.
         /// </para>
         /// </remarks>
@@ -1020,7 +1020,7 @@ namespace StackExchange.Redis
                 // abort looks like - and a caller who asked for retries reads that as a clean outcome and
                 // stops. A server that REFUSED the EXEC (-LOADING while a replica warms up, say) is a
                 // fault, and riding that out is exactly what a retry policy is for; reporting it as an
-                // abort disables the caller's retries without telling them. The shipped core throws here.
+                // abort disables the caller's retries without telling them. v3 throws here.
                 throw fault;
             }
 
@@ -1120,10 +1120,10 @@ namespace StackExchange.Redis
     /// <para>
     /// <b>The conditions themselves are reused whole.</b> <see cref="Condition.TryValidate"/> already
     /// takes a <c>ref RespReader</c> and answers a bool - it was written for
-    /// <c>Condition.ConditionProcessor</c>, and it happens to be exactly the shape this core's
+    /// <c>Condition.ConditionProcessor</c>, and it happens to be exactly the shape the core's
     /// <c>ParseFrame</c> wants. Seven condition types carried over without a line changed, which is
     /// the same story as <c>CommandFlagsInternal.GetPrimaryReplicaFlags</c> and <c>ServerSelectionStrategy</c>:
-    /// the parts of the old core that were about <i>Redis</i> rather than about <c>Message</c> survive
+    /// the parts of v3 that were about <i>Redis</i> rather than about <c>Message</c> survive
     /// the replacement.
     /// </para>
     /// <para>

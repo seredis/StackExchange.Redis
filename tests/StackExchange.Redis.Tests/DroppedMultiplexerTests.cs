@@ -11,7 +11,7 @@ namespace StackExchange.Redis.Tests;
 /// <remarks>
 /// v3 kept such a multiplexer alive on purpose: its heartbeat rooted the multiplexer while caller work was
 /// pending, so the work still timed out instead of hanging for ever on a task nothing would complete. That
-/// mechanism went with the bridges, which were what triggered it. The new core should not need it - an open
+/// mechanism went with the bridges, which were what triggered it. The core should not need it - an open
 /// socket's pending read and the retry timers reach the core, and the core holds the multiplexer - and this is
 /// the test of that belief rather than the belief itself.
 /// </remarks>

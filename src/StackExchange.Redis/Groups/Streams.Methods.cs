@@ -66,7 +66,7 @@ public static partial class Streams
     /// <remarks>
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> promises <see cref="StreamEntry"/><c>[]</c> and
-    /// is not going anywhere, so this is how that signature is served from the new core - the same
+    /// is not going anywhere, so this is how that signature is served from the core - the same
     /// arrangement as the other <c>*Array</c> shims on this surface. Internal because the array is the
     /// <i>old</i> spelling.
     /// </para>
@@ -379,7 +379,7 @@ public static partial class Streams
     /// <inheritdoc cref="Streams.DeleteAsync(RedisStreams, RedisKey, ReadOnlySpan{RedisValue}, StreamTrimMode, CommandFlags, CancellationToken)"/>
     /// <remarks>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase.StreamDelete</c> promises an array and is not
-    /// going anywhere, so this is how that signature is served from the new core. Internal because the
+    /// going anywhere, so this is how that signature is served from the core. Internal because the
     /// array is the <i>old</i> spelling: new code reaches for the lease, and nothing outside this
     /// assembly should be able to choose otherwise.
     /// </remarks>

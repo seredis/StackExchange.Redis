@@ -7,7 +7,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// When the new core opens a second socket for deliveries - and, mostly, when it does not.
+/// When the core opens a second socket for deliveries - and, mostly, when it does not.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -91,14 +91,14 @@ public class RespSubscriptionConnectionTests(ITestOutputHelper output, SharedCon
         => sharedSubscriptionConnection && TestContext.Current.GetProtocol() == RedisProtocol.Resp3;
 
     /// <summary>
-    /// The whole point of the machinery: a subscription made on the new core receives a real message from
+    /// The whole point of the machinery: a subscription made on the core receives a real message from
     /// a real server.
     /// </summary>
     /// <remarks>
     /// <para>
     /// <b>The handler is registered without sending anything.</b> Subscribing through <c>ISubscriber</c>
     /// would put a second subscription on the shipped connection, and the delivery being asserted could
-    /// then have come from either - the test would pass with the new core's socket doing nothing at all.
+    /// then have come from either - the test would pass with the core's socket doing nothing at all.
     /// Registering in the registry directly leaves exactly one subscription on the wire: this one.
     /// </para>
     /// <para>
@@ -111,8 +111,8 @@ public class RespSubscriptionConnectionTests(ITestOutputHelper output, SharedCon
     public async Task ASubscriptionOnTheConnectionManagerReceivesDeliveries()
     {
         // Only under the engine flag, and that is the claim narrowing to where it is true rather than a
-        // test being hidden. The assertion is "exactly one subscriber, and the delivery came from this
-        // core's socket" - which needs this core to be the one the SUBSCRIPTION REGISTRY believes in.
+        // test being hidden. The assertion is "exactly one subscriber, and the delivery came from the
+        // core's socket" - which needs the core to be the one the SUBSCRIPTION REGISTRY believes in.
         // With the flag off the shipped bridge owns subscriptions, so a subscription placed here reads as
         // live nowhere the registry can see and the heartbeat subscribes it again; the server then counts
         // two subscribers and the test fails for a reason that is about neither core's delivery path.
@@ -147,8 +147,8 @@ public class RespSubscriptionConnectionTests(ITestOutputHelper output, SharedCon
         // ownership still said "the bridge", so the answer came back from a bridge that is not carrying
         // it. The shipped heartbeat then sees an entry nobody is connected for and helpfully subscribes it
         // on ITS connection, so the publish below reports two receivers and the assertion that exactly
-        // one exists - the whole proof that the delivery came from the new core - fails for a reason that
-        // has nothing to do with the new core.
+        // one exists - the whole proof that the delivery came from the core - fails for a reason that
+        // has nothing to do with the core.
         subscription.OnSubscribed(((IInternalConnectionMultiplexer)conn).GetServerEndPoint(endpoint));
         await core.SubscriptionContext(endpoint).SendAsync($"{RedisCommand.SUBSCRIBE}{channel}");
 

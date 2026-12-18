@@ -74,7 +74,7 @@ public class SentinelGetReplicaAddresses(ITestOutputHelper log) : ResultProcesso
     public void EmptyArray_Success()
     {
         // BEHAVIOUR CHANGE: the shipped SentinelGetReplicaAddressesProcessor rejected an empty list as an
-        // unexpected response; the new core's AddressesHandler (shared with SENTINEL SENTINELS) reads it as
+        // unexpected response; the core's AddressesHandler (shared with SENTINEL SENTINELS) reads it as
         // "no replicas", which is what a primary with no replicas actually reports.
         var resp = "*0\r\n";
         var result = Execute(resp, Addresses);

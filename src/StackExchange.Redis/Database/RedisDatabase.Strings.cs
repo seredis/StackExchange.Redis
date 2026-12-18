@@ -328,7 +328,7 @@ namespace StackExchange.Redis
         /// <summary>One result assembled from two replies: the value, and how long it has left.</summary>
         /// <remarks>
         /// <para>
-        /// <b>The shape the old core needed a whole mechanism for.</b> There, this is an
+        /// <b>The shape v3 needed a whole mechanism for.</b> There, this is an
         /// <c>IMultiMessage</c> that expands to <c>[TTL, GET]</c>, stashes the TTL in a result box created
         /// <i>inside the expansion</i>, and has the <c>GET</c>'s processor reassemble the pair - with a
         /// <c>CanWriteWithoutExpansion = false</c> backstop, because writing it without expanding leaves
@@ -339,7 +339,7 @@ namespace StackExchange.Redis
         /// <para>
         /// <b>Both are issued before either is awaited</b>, so they travel together and in that order on
         /// one connection rather than costing two round trips. They address one key, so they resolve to
-        /// one server; and they were never atomic with respect to other clients in the old core either,
+        /// one server; and they were never atomic with respect to other clients in v3 either,
         /// so nothing is given up by not bracketing them.
         /// </para>
         /// <para>

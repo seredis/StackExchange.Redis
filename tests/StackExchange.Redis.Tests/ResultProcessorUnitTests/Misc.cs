@@ -6,7 +6,7 @@ namespace StackExchange.Redis.Tests.ResultProcessorUnitTests;
 
 public class Misc(ITestOutputHelper log) : ResultProcessorUnitTest(log)
 {
-    // single-id XACKDEL: the new core always reads the reply as an array (IDatabase takes element [0]),
+    // single-id XACKDEL: the core always reads the reply as an array (IDatabase takes element [0]),
     // so each per-id outcome is read by the element projection the array handler uses
     [Theory]
     [InlineData(":1\r\n", StreamTrimResult.Deleted)] // Integer 1

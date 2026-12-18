@@ -14,7 +14,7 @@ namespace StackExchange.Redis
     /// <see cref="RedisDatabase"/> over a context whose executor queues instead of sending, and
     /// nothing on the command path knows or cares which it is. Compare v3's <c>RedisBatch</c>, where batching
     /// lived in overrides of the message-writing internals and the type therefore had to inherit
-    /// <c>RedisDatabase</c>'s ~6,000 lines to reach them. That inheritance is what pinned the old core in
+    /// <c>RedisDatabase</c>'s ~6,000 lines to reach them. That inheritance is what pinned v3's pipeline in
     /// place; this one costs nothing, because <see cref="RedisDatabase"/> is a funnel rather than
     /// an implementation.
     /// </para>

@@ -11,7 +11,7 @@ namespace StackExchange.Redis
     /// <remarks>
     /// <para>
     /// <b>The same frames the shipped reader handles, decided the same way</b> - but answering with a
-    /// verdict instead of acting on the connection, because the new core's connection has no bridge to
+    /// verdict instead of acting on the connection, because the core's connection has no bridge to
     /// reach into. What it does share is the part worth sharing: <c>PushKindMetadata.TryParse</c>, which
     /// is generated from the kind names, so the two paths cannot disagree about what a frame is called.
     /// </para>
@@ -93,8 +93,8 @@ namespace StackExchange.Redis
                     // with no command of ours to match it to, matching alone left this client believing
                     // it was still subscribed on a node that had stopped delivering.
                     //
-                    // The v3 core did this in `PhysicalConnection.Read`, which while both cores existed
-                    // never saw it: deliveries arrived on THIS core's connection. Same decision,
+                    // The v3 core did this in `PhysicalConnection.Read`, which while v3's bridges still ran alongside
+                    // never saw it: deliveries arrived on the core's connection. Same decision,
                     // same routine, same reasoning - including resubscribing via the OUTGOING node,
                     // which is the only one we know has the new route.
                     return RespOutOfBandResult.Handled;
@@ -265,7 +265,7 @@ namespace StackExchange.Redis
         /// <b>"Unsolicited" is the whole distinction, and a send in flight is how it is told.</b> A
         /// sharded unsubscribe of OUR OWN has one by definition - that is what
         /// <c>Subscription.HasSendInFlight</c> records - and must be left for matching to complete, or a
-        /// caller who unsubscribed gets resubscribed. The shipped core asks the same question of its own
+        /// caller who unsubscribed gets resubscribed. v3 asks the same question of its own
         /// outstanding commands (<c>PeekChannelMessage</c>).
         /// </para>
         /// </remarks>

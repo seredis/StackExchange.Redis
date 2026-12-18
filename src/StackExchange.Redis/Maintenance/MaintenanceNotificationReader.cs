@@ -13,12 +13,12 @@ namespace StackExchange.Redis;
 /// connection received one.
 /// </summary>
 /// <remarks>
-/// Moved out of <c>PhysicalConnection</c> unchanged, because the new core reads these through the same parse
+/// Moved out of <c>PhysicalConnection</c> unchanged, because the core reads these through the same parse
 /// (see <c>RespPushDispatch</c>) and the old connection is being deleted; the rules here are shared on purpose.
 /// </remarks>
 internal static class MaintenanceNotificationReader
 {
-    /// <summary>Read a maintenance notification and act on it, whichever core's connection it arrived on.</summary>
+    /// <summary>Read a maintenance notification and act on it, whichever connection it arrived on.</summary>
     /// <param name="muxer">Receives the event, and owns the per-event dedup.</param>
     /// <param name="server">The server that sent it, when the client models one.</param>
     /// <param name="isConnected">

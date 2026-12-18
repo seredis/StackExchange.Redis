@@ -12,7 +12,7 @@ namespace StackExchange.Redis.Tests.RoundTripUnitTests;
 /// the id is a process-wide monotonic counter.
 /// </summary>
 /// <remarks>
-/// On the new core a <c>HashImport</c> call is one <c>PREPARE</c>/<c>SET</c> pair: the <c>PREPARE</c> is a
+/// On the core a <c>HashImport</c> call is one <c>PREPARE</c>/<c>SET</c> pair: the <c>PREPARE</c> is a
 /// gated preamble, and an executor that cannot write one alongside (as here) sends it first, then the
 /// <c>SET</c>. So the two frames are asserted together, in order.
 /// </remarks>

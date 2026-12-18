@@ -42,7 +42,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <b>Carried out raw rather than parsed here, because parsing it needs a <c>ServerEndPoint</c></b> -
         /// <c>ClusterConfiguration</c> is built against the server that answered and the selection strategy -
-        /// and the handshake deliberately has neither. <c>RespConnectionManager.Publish</c> is where this core's
+        /// and the handshake deliberately has neither. <c>RespConnectionManager.Publish</c> is where the core's
         /// findings are written onto the modelled server object, so that is where it is turned into one.
         /// </remarks>
         internal string? ClusterNodes { get; } = clusterNodes;
@@ -110,7 +110,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// v3 raised it from <c>ResultProcessor</c> for every reply to a logged handshake message, naming the bridge as
         /// <c>endpoint/ConnectionType</c>. The processors are gone, so it is raised here, per handshake step, with a
-        /// summary of the reply this core parsed rather than a raw RESP overview - the fact, not the bytes.
+        /// summary of the reply the core parsed rather than a raw RESP overview - the fact, not the bytes.
         /// </remarks>
         private static void LogResponse(ILogger? log, ServerEndPoint? server, ConnectionType connectionType, string commandAndKey, string result)
         {
@@ -298,7 +298,7 @@ namespace StackExchange.Redis
                     //
                     // v3 arrived there by a longer road - a bridge whose AUTH failed never reached
                     // ConnectedEstablished, so IsSelectable said no and the command was refused client-side
-                    // by ExceptionFactory.UnableToConnect, which reads AuthException for its wording. This
+                    // by ExceptionFactory.UnableToConnect, which reads AuthException for its wording. The
                     // core's connection genuinely does establish, so the unselectability has to be said
                     // out loud. A later handshake that authenticates clears it, which is what lets a
                     // corrected password recover.
@@ -312,7 +312,7 @@ namespace StackExchange.Redis
                     // What is actually missing is the COMMAND path: v3 converted a NOAUTH or WRONGPASS
                     // reply into auth suspicion plus a connection failure (ResultProcessor.SetAuthSuspect,
                     // with its own synthesised "NOAUTH Returned - connection has not yet authenticated"
-                    // wording), and this core throws the server's error through untouched. That conversion
+                    // wording), and the core throws the server's error through untouched. That conversion
                     // wants to happen where the error kind is already classified, which is
                     // RespPayloadOperation.ParseFrame - and that has no multiplexer to report to, which is
                     // the real work in it.
@@ -350,7 +350,7 @@ namespace StackExchange.Redis
             // ON RESP2 AS WELL, which is not a wasted round trip: the reply carries the server's version,
             // its mode and its role, so asking is cheaper than the INFO sections that are the alternative
             // source for all three - which is exactly why the v3 handshake sent a bare HELLO even
-            // when it had no intention of speaking RESP3. Skipping it here meant this core asked for none
+            // when it had no intention of speaking RESP3. Skipping it here meant the core asked for none
             // of that, and `HelloHandshakeTests` says so plainly: it asserts HELLO is issued for BOTH
             // protocols, with the protover that matches.
             if (helloAvailable && context.Raw.CommandMap.IsAvailable(RedisCommand.HELLO))
@@ -410,7 +410,7 @@ namespace StackExchange.Redis
 
                         if (hello.ConnectionId is { } helloId) log.LogInformationAutoConfiguredHelloConnectionId(new(server!), helloId);
 
-                        // v3 raised this from its SENTINEL probe; this core learns it from HELLO's mode, and a
+                        // v3 raised this from its SENTINEL probe; the core learns it from HELLO's mode, and a
                         // consumer filtering on 77 is asking "is this endpoint a sentinel", which is still answered
                         if (hello.Mode is ServerType.Sentinel) log.LogInformationAutoConfiguredSentinelServerType(new(server!));
 
@@ -699,7 +699,7 @@ namespace StackExchange.Redis
         /// <b>Only when nothing has described this server yet</b>, which <c>Databases == 0</c> says exactly:
         /// it is the "not discovered" value <c>ServerEndPoint</c> starts at, and both settings are
         /// discovered together here. Asking unconditionally would put two round trips on every connection
-        /// this core dials, which on a large cluster is precisely the cost the lazy design exists to avoid
+        /// the core dials, which on a large cluster is precisely the cost the lazy design exists to avoid
         /// - and they are server-wide answers, so asking twice learns nothing. While the v3 core still
         /// discovered, this did nothing; it is now the only thing that knows.
         /// </para>
@@ -728,7 +728,7 @@ namespace StackExchange.Redis
             if (!context.Raw.CommandMap.IsAvailable(RedisCommand.CONFIG)) return;
 
             // the server's idle timeout sets how often the heartbeat must write to keep the connection, when
-            // the caller did not choose - the v3 auto-configure read it, and this did not, so on this core
+            // the caller did not choose - the v3 auto-configure read it, and this did not, so on the core
             // `WriteEverySeconds` silently kept its 60s default against a server that might drop idle
             // connections sooner. Same rule as the v3 processor: 20s spare above a minute, else 3/4.
             if (server.Multiplexer.RawConfig.KeepAlive <= 0
@@ -838,7 +838,7 @@ namespace StackExchange.Redis
         /// <para>
         /// <b>The opt-in is the whole feature's gate.</b> Everything downstream - the relaxation windows,
         /// the retention and replay, the migration handling - hangs off a connection that has asked, and a
-        /// connection that has not asked is simply never told. So while this core carried the commands and
+        /// connection that has not asked is simply never told. So while the core carried the commands and
         /// only the v3 bridge opted in, the client was being warned on a connection it no longer used. That is the largest single cluster of failures in the coupled move: six test classes.
         /// </para>
         /// <para>
@@ -868,7 +868,7 @@ namespace StackExchange.Redis
             }
 
             // ON THE INTENT, not on what was negotiated, which looks like the worse choice and is not.
-            // This core knows the protocol by now and could skip a request it can see is pointless - but
+            // The core knows the protocol by now and could skip a request it can see is pointless - but
             // the v3 core asked whenever RESP3 was requested and settled a downgrade afterwards, and
             // that sequence is observable on the wire and asserted:
             // `MaintenanceOptInClientTests.AutoIsOffWhenTheServerDowngradesToResp2` requires the server to
@@ -921,7 +921,7 @@ namespace StackExchange.Redis
         /// <param name="protocol">What this connection negotiated.</param>
         /// <remarks>
         /// <b>The v3 core recorded a connection failure here; this one throws, and that is the same
-        /// thing in this core's terms.</b> A handshake that throws fails the connect, which is exactly
+        /// thing in the core's terms.</b> A handshake that throws fails the connect, which is exactly
         /// what "Enabled means required: no notifications, no connection" asks for - and the decision
         /// itself, including the wording, is <c>ServerEndPoint</c>'s rather than a second copy.
         /// </remarks>
@@ -946,7 +946,7 @@ namespace StackExchange.Redis
         /// where <c>IsReplica</c> is true, and finds none.
         /// </para>
         /// <para>
-        /// <b>From <c>INFO replication</c>, which is the only source always available.</b> This core does
+        /// <b>From <c>INFO replication</c>, which is the only source always available.</b> The core does
         /// ask <c>ROLE</c>, and that is better where it applies - a primary lists its replicas, so one
         /// reply describes both sides - but it is asked only when the topology says roles could change a
         /// decision, which with a single configured endpoint they cannot. That is exactly the case here.
@@ -1612,7 +1612,7 @@ namespace StackExchange.Redis
         }
 
         /// <summary>
-        /// Reads <c>CLUSTER SLOTS</c> into the ranges this core routes on.
+        /// Reads <c>CLUSTER SLOTS</c> into the ranges the core routes on.
         /// </summary>
         /// <remarks>
         /// <b><c>SLOTS</c> rather than <c>NODES</c>, deliberately.</b> The reply is nested arrays needing no
@@ -1641,7 +1641,7 @@ namespace StackExchange.Redis
         /// <para>
         /// It discarded the node ids while reading past them, so nothing downstream could merge a node that
         /// a reply named differently than we hold it, and <c>ServerEndPoint.ClusterTopology</c> - which
-        /// identity-merging and topology ageing are both built on - could not be populated from this core at
+        /// identity-merging and topology ageing are both built on - could not be populated from the core at
         /// all. And it was a second implementation of the placeholder rules, which is how
         /// <c>"?":6379</c> got into the slot map in the first place (9y): the v3 parser had always
         /// refused those, in <c>ResolveEndPoint</c>, by the same test.
@@ -1779,7 +1779,7 @@ namespace StackExchange.Redis
         /// </remarks>
         /// <summary>What <c>ROLE</c> said: this server's side of the pair, and who is on the other.</summary>
         /// <remarks>
-        /// <b>The peers are the point.</b> This core connects on demand, so asking only "what am I?" would
+        /// <b>The peers are the point.</b> The core connects on demand, so asking only "what am I?" would
         /// leave every endpoint nothing has yet dialled with no role - and a <see cref="CommandFlags"/>
         /// <c>.DemandReplica</c> refused for that reason would be refusing over laziness rather than over
         /// topology. A primary lists its replicas and a replica names its primary, so one reply describes

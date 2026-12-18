@@ -178,7 +178,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -303,7 +303,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -331,7 +331,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -565,7 +565,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -611,7 +611,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -670,7 +670,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -719,7 +719,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -784,7 +784,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -956,7 +956,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -1002,7 +1002,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>
@@ -1097,7 +1097,7 @@ public static partial class SortedSets
     /// it.
     /// <para>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> is not going anywhere - compatibility
-    /// outranks tidiness here - so this is how that signature is served from the new core, for as long
+    /// outranks tidiness here - so this is how that signature is served from the core, for as long
     /// as the signature exists. Internal because the array is the <i>old</i> spelling: new code should
     /// reach for the lease, and nothing outside this assembly should be able to choose otherwise.
     /// </para>

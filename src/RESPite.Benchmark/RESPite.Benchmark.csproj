@@ -17,7 +17,7 @@
     <Copyright>2025 - $([System.DateTime]::Now.Year) Marc Gravell</Copyright>
     <!-- which StackExchange.Redis to benchmark, e.g. dotnet build /p:TargetVer=3
          1: the v1 StrongName package; 2: the last v2 package; 3: the current v3 package (the central
-         default); 4 (default): this repository's source, with the new-core benchmarks (NEWCORE) -->
+         default); 4 (default): this repository's source, with the v4 benchmarks (NEWCORE) -->
     <TargetVer Condition="'$(TargetVer)'==''">4</TargetVer>
     <NoWarn>$(NoWarn);StringToRedisValue</NoWarn>
   </PropertyGroup>

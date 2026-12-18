@@ -133,7 +133,7 @@ namespace StackExchange.Redis
             set => SetConfig(ref databases, value);
         }
 
-        public bool IsConnecting => false; // the new core dials on demand and reports only whether it is connected
+        public bool IsConnecting => false; // the core dials on demand and reports only whether it is connected
         public bool IsConnected => Multiplexer.ConnectionsIfCreated?.IsConnected(EndPoint) == true;
         // ...and where there is no second socket, SupportsSubscriptions is the term that would otherwise
         // go missing: in v3 a bridge for a disabled SUBSCRIBE never connected, so the answer was no by
@@ -468,7 +468,7 @@ namespace StackExchange.Redis
 
         public void Dispose()
         {
-            // the connections belong to the new core, which drops this endpoint's when the multiplexer retires
+            // the connections belong to the core, which drops this endpoint's when the multiplexer retires
             // the server (RespConnectionManager.RetireEndpointAsync) and all of them when it is disposed
             isDisposed = true;
         }
@@ -593,9 +593,9 @@ namespace StackExchange.Redis
         /// <para>
         /// <b><c>DidNotRespond</c> is excluded, and that reversed an earlier decision.</b> It was left in on
         /// the reasoning that agreeing about a server which did not respond costs nothing - but it was set
-        /// until the v3 bridge had connected at least once, and while both cores coexisted those bridges
+        /// until the v3 bridge had connected at least once, and while v3's bridges still ran alongside, those bridges
         /// largely did not connect at all. So every endpoint they had not dialled was published as
-        /// unselectable, permanently: a replica the new core would happily have used was barred from ever
+        /// unselectable, permanently: a replica the core would happily have used was barred from ever
         /// being chosen, and a <c>DemandReplica</c> read went to the primary instead. Connectivity is the one
         /// thing the core tracks for itself, and it distinguishes "nobody has dialled this yet" from "this is
         /// down" - which this flag cannot.
@@ -944,7 +944,7 @@ namespace StackExchange.Redis
 
         /// <summary>
         /// Whether the heartbeat should re-read this server's role now: <see cref="ConfigCheckSeconds"/> have passed
-        /// since the last read. Zero disables the check, as it did for the shipped core's <c>INFO replication</c>.
+        /// since the last read. Zero disables the check, as it did for v3's <c>INFO replication</c>.
         /// </summary>
         internal bool RoleCheckDue => ConfigCheckSeconds > 0 && LastRoleCheckSecondsAgo >= ConfigCheckSeconds;
 
@@ -952,7 +952,7 @@ namespace StackExchange.Redis
         /// Note that the role was just read, and ease the pacing back towards the configured interval.
         /// </summary>
         /// <remarks>
-        /// What <c>CheckInfoReplication</c> recorded in the shipped core before sending its <c>INFO replication</c>;
+        /// What <c>CheckInfoReplication</c> recorded in v3 before sending its <c>INFO replication</c>;
         /// here the read itself is <c>RespConnectionManager.TryRefreshRole</c>, driven from the core's heartbeat,
         /// and the handshake counts as a read too, since it learns the role as it connects.
         /// </remarks>
@@ -985,8 +985,8 @@ namespace StackExchange.Redis
         {
             // On the connection that carries this endpoint's commands. The tracer is how availability is
             // PROVED - `ReconfigureAsync` sends it down the "already connected, show me" path of
-            // `OnConnectedAsync`. v3 wrote it to the bridge via `WriteDirectAsync`; while both cores
-            // coexisted that proved the wrong connection, and once the bridge stopped dialling the tracer was
+            // `OnConnectedAsync`. v3 wrote it to the bridge via `WriteDirectAsync`; while v3's bridges
+            // still ran alongside, that proved the wrong connection, and once the bridge stopped dialling the tracer was
             // written to a connection that would never carry it, never completed, and the endpoint ran out
             // the whole connect timeout (`ConnectFailTimeoutTests.NoticesConnectFail`). See design notes 9n.
             // Nothing to prove on a connection the core does not hold: not available, rather than a guess
@@ -1061,7 +1061,7 @@ namespace StackExchange.Redis
         /// <b>Characters are REMOVED rather than replaced</b>, which is the difference from
         /// <see cref="ClientInfoSanitize"/> and is not arbitrary: <c>CLIENT SETNAME</c> rejects a name with a
         /// space outright, so "Test Rig" has to become "TestRig" and not "Test-Rig" - <c>ConfigTests.ClientName</c>
-        /// reads the result. Shared so that a second handshake cannot get it subtly different; the new core's
+        /// reads the result. Shared so that a second handshake cannot get it subtly different; the core's
         /// did, sent the name with its space in, had it refused, and left the connection nameless.
         /// </remarks>
         internal static string SanitizeClientName(string? value)

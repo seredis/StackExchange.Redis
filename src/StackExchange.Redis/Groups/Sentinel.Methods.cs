@@ -15,7 +15,7 @@ namespace StackExchange.Redis;
 /// <para>
 /// <b>Internal, and on the raw context rather than a group</b>, because these exist to serve
 /// <c>IServer</c>'s existing sentinel methods and the multiplexer's own failover tracking - which used to
-/// go through <c>Message</c>, and so while both cores existed dialled a v3 bridge beside the new core's
+/// go through <c>Message</c>, and so while v3's bridges still ran alongside dialled a v3 bridge beside the core's
 /// socket. Whether sentinel deserves a public group is a surface decision this port should not make.
 /// </para>
 /// <para>

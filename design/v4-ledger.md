@@ -87,10 +87,6 @@ Closed since the last update:
   timeout for a dropped SYN). Fixing it means de-duplicating a subscription that lands on two nodes — the
   problem main's #3353 addressed, now ported in #3407 (overlapping subscription restores cannot register on
   two servers). Re-measure the wait on top of #3407 before building on it. Not urgent.
-- **Prose still says "the new core".** The rename pass (a1673a96) renamed types and members only; 29 files
-  across `src/` and `docs/` (44 more in `design/`, `notes/` and `tests/`) still say "the new core" / "old
-  core" where there is now one. A wording pass to
-  "the connection manager" (or just "the core") — noisy, so its own commit.
 
 ### Watch (flakes, not yet reproducible)
 

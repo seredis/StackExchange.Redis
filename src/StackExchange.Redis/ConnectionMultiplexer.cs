@@ -1234,7 +1234,7 @@ namespace StackExchange.Redis
 
             await server.RetireAsync(reason, drainTimeout ?? TimeSpan.FromSeconds(5), log).ForAwait();
 
-            // ...and the new core's connection to it, which would otherwise reconnect and resurrect the
+            // ...and the core's connection to it, which would otherwise reconnect and resurrect the
             // server it belongs to; see RespConnectionManager.RetireEndpointAsync
             if (ConnectionsIfCreated is { } core) await core.RetireEndpointAsync(server.EndPoint).ForAwait();
 
@@ -1528,10 +1528,10 @@ namespace StackExchange.Redis
                 : Surface(db, asyncState);
         }
 
-        /// <summary>A database over the new core's connections.</summary>
+        /// <summary>A database over the core's connections.</summary>
         /// <remarks>
         /// No fallback: there was one while the surface could still hand a command it had not moved to the shipped
-        /// <c>RedisDatabase</c>, and every member has moved; the old database went with the old core.
+        /// <c>RedisDatabase</c>, and every member has moved; the old database went with v3's pipeline.
         /// </remarks>
         private IDatabase Surface(int database, object? asyncState)
             => new RedisDatabase(Connections.GetDatabase(database), this, asyncState);
@@ -1545,14 +1545,14 @@ namespace StackExchange.Redis
         /// </remarks>
         private void PulseCores() => ConnectionsIfCreated?.OnHeartbeat();
 
-        /// <summary>The new core, but only if something has already built it.</summary>
+        /// <summary>The core, but only if something has already built it.</summary>
         /// <remarks>
         /// For callers that want to act on it WITHOUT bringing it into existence - asking whether it holds
         /// a connection should not be the thing that gives it one.
         /// </remarks>
         internal RespConnectionManager? ConnectionsIfCreated => Volatile.Read(ref _newCore);
 
-        /// <summary>The new core over this multiplexer, created on first use.</summary>
+        /// <summary>The core over this multiplexer, created on first use.</summary>
         /// <remarks>
         /// One per multiplexer, sharing its topology, script cache and subscription registry - it owns only
         /// the connections it opens. Racing constructions are resolved by discarding the loser rather than
@@ -2105,7 +2105,7 @@ namespace StackExchange.Redis
                         // when there is no map or it is suspect - and the second iteration (new cluster
                         // members) refreshes again over whatever iteration one established.
                         //
-                        // Ownership is tested rather than assumed. This core can dial lazily, so a deployment
+                        // Ownership is tested rather than assumed. The core can dial lazily, so a deployment
                         // nobody has sent a command to may have nothing open here, and then the per-server
                         // reads below are the only thing that can answer; "refreshing" from a core with no
                         // connections sends nothing and reports success, which is how
@@ -2414,7 +2414,7 @@ namespace StackExchange.Redis
         /// <c>SLOTS</c> (Redis Enterprise exposes <c>SLOTS</c> only under the OSS cluster API; see #3274), so a
         /// refused <c>SLOTS</c> falls back to the <c>NODES</c>-only path exactly as a pre-4.0 server does, and a
         /// refused <c>NODES</c> means this node exposes no topology at all, however its <c>HELLO</c> announced
-        /// itself - the caller gets no configuration. Ported by intent from the shipped core (main #3275), where
+        /// itself - the caller gets no configuration. Ported by intent from v3 (main #3275), where
         /// it lived in the <c>Message</c> path. Both reads ride the same connection, so the one not being awaited
         /// when the other throws must have its fault observed rather than left to <c>UnobservedTaskException</c>.
         /// </remarks>
@@ -2469,7 +2469,7 @@ namespace StackExchange.Redis
 
                 // The core's handshake has already asked both of these - NODES per connection, SLOTS once
                 // for the deployment - so asking again would be a second answer to a settled question. It
-                // was a costly one while both cores existed: a v3 Message write called GetBridge with
+                // was a costly one while v3's pipeline still ran alongside: a v3 Message write called GetBridge with
                 // `create` defaulted to true, so these two commands alone were what dialled the v3
                 // interactive bridge at all, and every endpoint held two sockets where one was doing the
                 // work - which ClusterTests.ConnectUsesSingleSocket reads directly off the counters.
@@ -2531,7 +2531,7 @@ namespace StackExchange.Redis
                 }
                 else
                 {
-                    // not connected on the new core yet, or nothing cached: ask, as a pair - SLOTS says who serves
+                    // not connected on the core yet, or nothing cached: ask, as a pair - SLOTS says who serves
                     // what and under which names, NODES lists every node including those serving nothing
                     var asked = await ReadClusterViewsAsync(server, log).ForAwait();
                     clusterConfig = asked.Nodes;
@@ -2979,7 +2979,7 @@ namespace StackExchange.Redis
 
             if (allowCommandsToComplete)
             {
-                // this core first: it has no QUIT to send, and what it owes is commands that may not have
+                // the core first: it has no QUIT to send, and what it owes is commands that may not have
                 // reached the wire yet. Blocking here rather than awaiting, because this is the
                 // synchronous close - the same bound as the quits below.
                 if (ConnectionsIfCreated is { } core)
@@ -3010,10 +3010,10 @@ namespace StackExchange.Redis
 
             if (allowCommandsToComplete)
             {
-                // this core first, for the reason the synchronous Close does it first: it has no QUIT to
+                // the core first, for the reason the synchronous Close does it first: it has no QUIT to
                 // send, and what it owes is commands that may not have reached the wire yet. This was
                 // MISSING here while Close had it, so every `await using` - which is to say every caller
-                // that disposes asynchronously - dropped whatever the new core still owed. It shows up as a
+                // that disposes asynchronously - dropped whatever the core still owed. It shows up as a
                 // fire-and-forget command issued immediately before disposal never happening at all.
                 if (ConnectionsIfCreated is { } core)
                 {
@@ -3060,7 +3060,7 @@ namespace StackExchange.Redis
 
         long? IInternalConnectionMultiplexer.GetConnectionId(EndPoint endPoint, ConnectionType type)
             // the core's connection, which is the one actually carrying the commands and the only one the
-            // server can name. Asking must not dial: while both cores existed this asked a v3 bridge first,
+            // server can name. Asking must not dial: while v3's pipeline still ran alongside this asked a v3 bridge first,
             // and creating one here connected it - a whole v3 handshake on a third socket just to answer a
             // question
             => ConnectionsIfCreated?.ConnectionId(endPoint, type);

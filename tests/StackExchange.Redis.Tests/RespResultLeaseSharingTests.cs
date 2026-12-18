@@ -253,7 +253,7 @@ public class RespResultLeaseSharingTests(ITestOutputHelper output, SharedConnect
         // Where the rent comes from differs by core and the assertion deliberately does not care: the
         // shipped reader chunks a reply this size and the lease has to assemble a copy, while the new one
         // grows its inbound buffer to hold the frame and hands the lease a window onto it. Either way the
-        // memory the reply lives in must come from the pool the caller supplied - which the new core did
+        // memory the reply lives in must come from the pool the caller supplied - which the core did
         // not do at all, renting every inbound buffer from the default and accepting the setting silently.
         var before = pool.RentCount;
         using var lease = await db.HashGetLeaseAsync(key, "field");

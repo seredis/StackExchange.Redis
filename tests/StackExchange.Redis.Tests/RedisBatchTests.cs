@@ -9,7 +9,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// <see cref="IBatch"/> and <see cref="ITransaction"/> on the new core - the last two members to leave
+/// <see cref="IBatch"/> and <see cref="ITransaction"/> on the core - the last two members to leave
 /// <c>RedisDatabase</c>'s fallback, and the gate on the whole deletion. Design notes 7r.
 /// </summary>
 public class RedisBatchTests

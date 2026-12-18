@@ -8,7 +8,7 @@ namespace StackExchange.Redis.Tests;
 /// A command that carries a key must report that key's hash slot, or a cluster client sends it to an arbitrary node
 /// and leans on <c>-MOVED</c>: an extra round trip in the usual case, and a failure under
 /// <see cref="CommandFlags.NoRedirect"/>. The v3 core's <c>INCREX</c> and <c>ARGREP</c> messages both shipped
-/// without one (#3352); in this core the key append itself folds the slot, and these pin that.
+/// without one (#3352); in the core the key append itself folds the slot, and these pin that.
 /// </summary>
 public class KeyedMessageSlotTests(ITestOutputHelper output) : TestBase(output)
 {

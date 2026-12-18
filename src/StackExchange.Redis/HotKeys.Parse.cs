@@ -31,7 +31,7 @@ public sealed partial class HotKeysResult
         }
     }
 
-    /// <summary>Reads <c>HOTKEYS STOP</c>: whether a session was stopped, with (nil) meaning "no", as the shipped core read it.</summary>
+    /// <summary>Reads <c>HOTKEYS STOP</c>: whether a session was stopped, with (nil) meaning "no", as v3 read it.</summary>
     internal sealed class StopHandler : IRespHandler<bool>
     {
         internal static readonly StopHandler Instance = new();

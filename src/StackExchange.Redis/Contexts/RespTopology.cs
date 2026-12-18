@@ -23,7 +23,7 @@ namespace StackExchange.Redis
         Yes = 2,
     }
 
-    /// <summary>Which side of a replication pair an endpoint is, as far as this core has been told.</summary>
+    /// <summary>Which side of a replication pair an endpoint is, as far as the core has been told.</summary>
     /// <remarks>
     /// <b>Three states again, and for the same reason <see cref="RespClusterState"/> has three.</b> "We
     /// have not asked" is not "it is a primary": a <see cref="CommandFlags.DemandReplica"/> answered from
@@ -79,7 +79,7 @@ namespace StackExchange.Redis
     /// slots while unknown, route those commands anywhere, and let <c>-MOVED</c> correct them: no
     /// speculative hashing, no third state. That is very likely the right end state - redirect handling
     /// is needed <i>regardless</i>, because a reshard moves slots under a running client and no amount of
-    /// care at connection time helps with that. But the new core has no redirect handling at all today,
+    /// care at connection time helps with that. But the core has no redirect handling at all today,
     /// so "let MOVED do the thing" is a promise rather than a mechanism: those commands would surface the
     /// redirect to the caller as an error. The speculative hash is how this window is made correct
     /// <i>before</i> that exists, and <see cref="RespClusterState.Unknown"/> is deletable once it does.
@@ -221,10 +221,10 @@ namespace StackExchange.Redis
 
         /// <summary>Who owns each slot, or null while nothing has said.</summary>
         /// <remarks>
-        /// <b>This core's own map, and the point of it is that it is its own.</b> Routing used to resolve a
+        /// <b>The core's own map, and the point of it is that it is its own.</b> Routing used to resolve a
         /// slot through <c>ServerSelectionStrategy</c>, whose map is a <c>ServerEndPoint[]</c> filled from a
-        /// <c>CLUSTER NODES</c> that the v3 core issued during its auto-configure - so while both cores
-        /// existed this one could not route until the other had connected, and both had to stay up for every
+        /// <c>CLUSTER NODES</c> that the v3 core issued during its auto-configure - so while v3's bridges
+        /// still ran alongside the core could not route until the other had connected, and both had to stay up for every
         /// command. That one fact is behind every symptom in section 9a.
         /// <para>
         /// Endpoints rather than executors: an executor is created on demand and may be retired, while the
@@ -254,14 +254,14 @@ namespace StackExchange.Redis
 
         private int _slotMapSuspect;
 
-        /// <summary>Whether this core has a slot map of its own yet.</summary>
+        /// <summary>Whether the core has a slot map of its own yet.</summary>
         /// <remarks>
         /// The caller falls back to the selector while this is false, which is what let the map be adopted
         /// before it was complete: an empty map routes as the selector does rather than routing wrongly.
         /// </remarks>
         internal bool HasSlotMap => Volatile.Read(ref _slots) is not null;
 
-        /// <summary>Who serves a slot, or null if this core has not been told.</summary>
+        /// <summary>Who serves a slot, or null if the core has not been told.</summary>
         /// <param name="slot">The hash slot.</param>
         internal SlotOwners? Owners(int slot)
         {
@@ -269,7 +269,7 @@ namespace StackExchange.Redis
             return map is null || (uint)slot >= (uint)map.Length ? null : Volatile.Read(ref map[slot]);
         }
 
-        /// <summary>The endpoint that owns a slot, or null if this core has not been told.</summary>
+        /// <summary>The endpoint that owns a slot, or null if the core has not been told.</summary>
         /// <param name="slot">The hash slot.</param>
         internal EndPoint? SlotOwner(int slot) => Owners(slot)?.Primary;
 

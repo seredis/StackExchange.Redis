@@ -80,7 +80,7 @@ public static partial class Scripts
         // inside a transaction reporting "this transaction has already been executed" - the body being
         // written after EXEC had come and gone - rather than the server error the script actually returned.
         //
-        // The shipped core has always sent the body inside MULTI, and ScriptLoadPairingTests says why in
+        // v3 has always sent the body inside MULTI, and ScriptLoadPairingTests says why in
         // its own terms: a SCRIPT LOAD paired inside a transaction would shift every EXEC result.
         if ((flags & CommandFlags.NoScriptCache) != 0
             || !context.CommandMap.IsAvailable(RedisCommand.SCRIPT)
@@ -111,7 +111,7 @@ public static partial class Scripts
                 // Repairable for the same reason the registry path is, and it was missing here: the gate
                 // consults the ENDPOINT's belief about its script cache, which exists whether or not this
                 // context has a registry - so a SCRIPT FLUSH under a registry-less context produced a
-                // NOSCRIPT that nothing repaired. That is how the new core presented, having never been
+                // NOSCRIPT that nothing repaired. That is how the core presented, having never been
                 // given a registry at all.
                 var sent = SendPair(context, ref fresh, hash, keys, args, flags, readOnly, new ScriptLoadGate(script, hash), handler, out var retained, cancellationToken);
                 return Repairable(sent, retained, context, script, keys.Length, flags, readOnly, handler, cancellationToken);

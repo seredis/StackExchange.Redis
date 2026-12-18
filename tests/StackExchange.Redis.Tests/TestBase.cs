@@ -520,7 +520,7 @@ public abstract class TestBase : IDisposable
             if (highIntegrity) config.HighIntegrity = highIntegrity;
             if (allowSimulateConnectionFailure) config.AllowSimulateConnectionFailure = allowSimulateConnectionFailure;
 
-            // how much the new core opens at connect. Only the tests ABOUT that choice say anything here:
+            // how much the core opens at connect. Only the tests ABOUT that choice say anything here:
             // everything else wants whatever the default has become, which is the point of measuring it
             if (connectMode is not null) config.ConnectMode = connectMode.Value;
             if (checkConnect)

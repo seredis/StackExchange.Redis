@@ -298,7 +298,7 @@ public partial class ConnectionMultiplexer
         /// </remarks>
         private volatile bool _subscribed;
 
-        /// <summary>Where this core has a subscribe in flight; null when none is.</summary>
+        /// <summary>Where the core has a subscribe in flight; null when none is.</summary>
         /// <remarks>
         /// <para>
         /// <b>Separate from the placed endpoint, because "we are carrying this" and "the server has
@@ -319,7 +319,7 @@ public partial class ConnectionMultiplexer
         /// <summary>The server an unanswered subscribe was written to, or null when none is in flight.</summary>
         private protected ServerEndPoint? SendingVia => _sendingVia;
 
-        /// <summary>Record that this core holds this subscription, on a server it has already placed it on.</summary>
+        /// <summary>Record that the core holds this subscription, on a server it has already placed it on.</summary>
         /// <param name="server">The server carrying it.</param>
         /// <remarks>
         /// <b>For a caller that places a subscription itself.</b> Ownership is otherwise only
@@ -379,7 +379,7 @@ public partial class ConnectionMultiplexer
         /// nodes, so the client ends up subscribed on several at once. In a cluster a non-sharded
         /// `PUBLISH` is broadcast to every node, so each of those delivers: ten publishes, twenty
         /// deliveries, and the publishing node still reporting one subscriber -
-        /// `ClusterTests.ClusterPubSub(withKeyPrefix: true)`. This core's establish-time re-subscribe
+        /// `ClusterTests.ClusterPubSub(withKeyPrefix: true)`. The core's establish-time re-subscribe
         /// feeds the same loop, which is how it reached three nodes rather than two.
         /// <para>
         /// <b>And BOUNDED, because "in flight" has to end.</b> A send to a node that has stopped accepting
@@ -429,7 +429,7 @@ public partial class ConnectionMultiplexer
         /// was redirected TO, so the server chosen before the send is the wrong answer - which is why the
         /// settle below re-resolves a sharded subscribe rather than recording the server it aimed at
         /// (<c>ClusterShardedTests.SubscribeToWrongServerAsync</c>). No server selected is "nothing to do
-        /// yet" rather than "not ours": falling through there let the BRIDGE subscribe and then this core
+        /// yet" rather than "not ours": falling through there let the BRIDGE subscribe and then the core
         /// subscribe as well, which the server reports as two subscribers and which delivers everything
         /// twice (<c>Resp3HandshakeTests</c>, as <c>PUBLISH => :2</c>).
         /// </para>
@@ -462,7 +462,7 @@ public partial class ConnectionMultiplexer
             // copied out of the `in` parameter, because the local function below cannot capture one
             var target = channel;
 
-            // No decline for a subscription that would SHARE the ordinary connection: this core takes every
+            // No decline for a subscription that would SHARE the ordinary connection: the core takes every
             // shape. Four pieces make that safe, and each was needed - see design notes D2.5.
             //
             //  - the socket is chosen at COMPOSE time from the negotiated protocol, so a known-RESP2
@@ -610,7 +610,7 @@ public partial class ConnectionMultiplexer
 
                 // WHERE IT ENDED UP, which is not always where it was aimed: a SHARDED subscribe sent to
                 // the wrong node answers -MOVED, and following that both moves the subscription and
-                // teaches this core where the slot went. So the slot's owner afterwards is the answer,
+                // teaches the core where the slot went. So the slot's owner afterwards is the answer,
                 // and the endpoint is re-resolved rather than assumed.
                 //
                 // SSUBSCRIBE and nothing else, which is the distinction that matters rather than

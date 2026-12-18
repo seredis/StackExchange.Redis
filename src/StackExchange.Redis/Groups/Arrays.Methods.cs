@@ -442,7 +442,7 @@ public static partial class Arrays
     /// <inheritdoc cref="Arrays.ScanAsync(RedisArrays, RedisKey, RedisArrayIndex, RedisArrayIndex, int?, CommandFlags, CancellationToken)"/>
     /// <remarks>
     /// <b>Permanent, not scaffolding.</b> <c>IDatabase</c> promises an array and is not going anywhere,
-    /// so this is how that signature is served from the new core. Internal because the array is the
+    /// so this is how that signature is served from the core. Internal because the array is the
     /// <i>old</i> spelling: new code reaches for the lease, and nothing outside this assembly should be
     /// able to choose otherwise.
     /// </remarks>

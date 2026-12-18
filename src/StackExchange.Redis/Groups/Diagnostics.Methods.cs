@@ -272,7 +272,7 @@ public static partial class Diagnostics
     /// would be worse than admitting there isn't one.
     /// </para>
     /// <para>
-    /// <b>Not the same question as the handshake's <c>ROLE</c></b>, which this core already asks. That one
+    /// <b>Not the same question as the handshake's <c>ROLE</c></b>, which the core already asks. That one
     /// wants a routing fact - primary or replica, and which peers - and keeps it in the topology; this
     /// hands the caller the whole modelled reply, replication offsets included. One command, two
     /// consumers with different appetites.
@@ -327,7 +327,7 @@ public static partial class Diagnostics
     /// <para>
     /// <b>Why it had to move at all.</b> The v3 overloads built a <c>Message</c>, so under the engine
     /// flag they went down a pipeline with nothing on the other end while <c>CLIENT LIST</c> beside them -
-    /// already ported - answered from this core. <c>ClientKillTests</c> reads that as a cancelled task:
+    /// already ported - answered from the core. <c>ClientKillTests</c> reads that as a cancelled task:
     /// the command never reached a server, and killing a client is not something to report as a count.
     /// </para>
     /// <para>
@@ -582,7 +582,7 @@ public static partial class Diagnostics
     /// <remarks>
     /// <b>One implementation, two callers.</b> <c>ResultProcessor.Info</c> reads the same format for the
     /// shipped pipeline; keeping the parse here and calling it from there means a deployment cannot be
-    /// described two different ways depending on which core asked. Lines before any header - and any line
+    /// described two different ways depending on which pipeline asked. Lines before any header - and any line
     /// with no header above it at all - are "miscellaneous", which is the shipped behaviour and what
     /// callers index by.
     /// </remarks>
@@ -680,7 +680,7 @@ public static partial class Diagnostics
     /// <remarks>
     /// <b>A prefix match, not an equality one</b>, because the server appends its own detail after
     /// "Background saving started" and has changed what it appends. The check itself is
-    /// <c>RespParsers.ScalarSays</c>, once shared with the v3 processors so the two cores could not
+    /// <c>RespParsers.ScalarSays</c>, once shared with the v3 processors so the two pipelines could not
     /// disagree about whether a server agreed.
     /// </remarks>
     internal sealed class SaveStartedHandler : IRespHandler<bool>

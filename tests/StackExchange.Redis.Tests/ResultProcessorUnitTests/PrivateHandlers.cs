@@ -8,7 +8,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests.ResultProcessorUnitTests;
 
 /// <summary>
-/// Reaches the new core's <b>private</b> nested handlers - most per-command handlers are private to the
+/// Reaches the core's <b>private</b> nested handlers - most per-command handlers are private to the
 /// group that sends the command, which <c>InternalsVisibleTo</c> does not open up.
 /// </summary>
 /// <remarks>

@@ -16,8 +16,8 @@ namespace StackExchange.Redis.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This is what replaces a connection per (endpoint, database). The shipped core has always done it; the
-/// new core could not, because the preamble mechanism took an old-core connection type - so it opened a
+/// This is what replaces a connection per (endpoint, database). v3 has always done it; the
+/// v4 core at first could not, because the preamble mechanism took a v3 connection type - so it opened a
 /// socket per database instead and <c>SELECT</c> never moved.
 /// </para>
 /// <para>

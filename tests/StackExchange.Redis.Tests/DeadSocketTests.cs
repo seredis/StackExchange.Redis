@@ -19,7 +19,7 @@ namespace StackExchange.Redis.Tests;
 /// TCP keep-alive cannot catch this: it probes an idle connection, and this one has requests outstanding, so
 /// it is retransmission that governs it - about fifteen minutes on Linux before anything fails. v3 declared the
 /// connection dead when commands were timing out and nothing had arrived for four timeouts' worth of time; v4
-/// had lost the rule with the old core's bridge, and would have kept timing commands out on a dead socket.
+/// had lost the rule with v3's bridge, and would have kept timing commands out on a dead socket.
 /// </remarks>
 public class DeadSocketTests(ITestOutputHelper output)
 {

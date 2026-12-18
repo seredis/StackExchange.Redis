@@ -96,7 +96,7 @@ public class HotKeysTests(ITestOutputHelper output, SharedConnectionFixture fixt
     /// reaches the node the increments went to rather than whichever node a keyless PING picks.
     /// <para>
     /// It used to be supplied by accident: awaiting each fire-and-forget command was itself a round trip,
-    /// because the new core completed such a command only when its reply arrived. Once fire-and-forget
+    /// because the core completed such a command only when its reply arrived. Once fire-and-forget
     /// returns without waiting - which is what it means - the whole workload and the STOP after it can reach
     /// the server together, and <c>HOTKEYS</c> reports nothing at all.
     /// </para>

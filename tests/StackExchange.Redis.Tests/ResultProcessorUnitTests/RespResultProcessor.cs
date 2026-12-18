@@ -160,7 +160,7 @@ public class RespResultProcessor(ITestOutputHelper log) : ResultProcessorUnitTes
         Assert.Null(values);
     }
 
-    // ErrorReply_PropagatesAsRedisServerException is gone: an error reply never reaches this handler. The new
+    // ErrorReply_PropagatesAsRedisServerException is gone: an error reply never reaches this handler. The
     // core converts it to RedisServerException when the frame arrives (RespPayloadOperation.ParseFrame),
     // before any handler is chosen, so there is no handler-level behaviour left to pin here.
 
