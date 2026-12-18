@@ -989,7 +989,7 @@ namespace StackExchange.Redis.Caching
         /// (<c>SRANDMEMBER</c>, <c>HRANDFIELD</c>, <c>ZRANDMEMBER</c>), cursor-based ones (<c>SCAN</c>,
         /// <c>HSCAN</c>), and anything the server does not track for invalidation, which per the Redis docs
         /// includes the whole <c>FT.*</c> family. The keyless rule below catches some of these for free; the
-        /// rest need an explicit opt-in that this spike does not yet model.
+        /// rest need an explicit opt-in that this cache does not yet model.
         /// </para>
         /// </remarks>
         public bool TryBeginFill(ref RespRequestFrame frame, int database, CommandFlags flags, out RespFill fill)
