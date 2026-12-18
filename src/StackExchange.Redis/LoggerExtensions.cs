@@ -680,6 +680,12 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
+        EventId = 145,
+        Message = "{Server}: Auto-configured (HELLO) pub/sub can share the interactive connection: {Allowed}")]
+    internal static partial void LogInformationAutoConfiguredHelloSubscriptionSharing(this ILogger logger, ServerEndPointLogValue server, bool allowed);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
         EventId = 132,
         Message = "{Server}: Auto-configured (HELLO) unrecognized server '{ServerName}'; ignoring its version")]
     internal static partial void LogInformationAutoConfiguredHelloUnknownServer(this ILogger logger, ServerEndPointLogValue server, string serverName);
