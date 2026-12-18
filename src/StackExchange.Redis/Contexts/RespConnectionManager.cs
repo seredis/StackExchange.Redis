@@ -362,6 +362,9 @@ namespace StackExchange.Redis
                     return Usable(PickReplica(owners.Replicas));
                 case CommandFlags.PreferReplica:
                     return Usable(PickReplica(owners.Replicas)) ?? Usable(owners.Primary);
+                case CommandFlags.PreferAny:
+                    // the primary is one more candidate, not the fallback (main #3390)
+                    return Usable(PickAny(owners.Primary, owners.Replicas)) ?? Usable(owners.Primary);
                 default:
                     return Usable(owners.Primary);
             }
@@ -448,6 +451,55 @@ namespace StackExchange.Redis
         /// <summary>Advances every time a replica is chosen; see <see cref="PickReplica"/>.</summary>
         private int _replicaRotation;
 
+        /// <summary>Choose one of a primary and its replicas, for <see cref="CommandFlags.PreferAny"/>.</summary>
+        /// <param name="primary">The primary, which takes part as one more candidate.</param>
+        /// <param name="replicas">Its replicas; may be empty.</param>
+        /// <returns>The chosen endpoint, or null when none is selectable.</returns>
+        /// <remarks>
+        /// <b>Plain round-robin, without <see cref="PickReplica"/>'s preference for a connected node.</b> Spreading
+        /// the reads is the whole request, and preferring whichever node is already dialled would keep them on it:
+        /// the core connects lazily, so the first node used would be the only one ever connected.
+        /// </remarks>
+        private EndPoint? PickAny(EndPoint? primary, EndPoint[] replicas)
+        {
+            var count = replicas.Length + (primary is null ? 0 : 1);
+            if (count == 0) return null;
+
+            var offset = (uint)Interlocked.Increment(ref _replicaRotation);
+            for (var i = 0; i < count; i++)
+            {
+                var index = (int)((offset + (uint)i) % (uint)count);
+                var candidate = primary is null ? replicas[index] : index == 0 ? primary : replicas[index - 1];
+                if (_topology.IsSelectable(candidate) && !IsKnownDown(candidate)) return candidate;
+            }
+
+            return null;
+        }
+
+        /// <summary>Choose any endpoint whose role is known, primary or replica, for a keyless <see cref="CommandFlags.PreferAny"/>.</summary>
+        /// <returns>The chosen endpoint, or null when no roles are known, so the selector decides as before.</returns>
+        /// <remarks>Round-robin, for the reason <see cref="PickAny"/> gives.</remarks>
+        private EndPoint? PickAnyKnown()
+        {
+            if (!_topology.HasRoles) return null;
+
+            var endpoints = _multiplexer.GetEndPoints();
+            if (endpoints.Length == 0) return null;
+
+            var offset = (uint)Interlocked.Increment(ref _replicaRotation);
+            for (var i = 0; i < endpoints.Length; i++)
+            {
+                var candidate = endpoints[(offset + (uint)i) % (uint)endpoints.Length];
+                if (_topology.RoleOf(candidate) is RespEndpointRole.Primary or RespEndpointRole.Replica
+                    && _topology.IsSelectable(candidate) && !IsKnownDown(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
         /// <summary>The executor for a command with no key, which any acceptable server could serve.</summary>
         /// <remarks>
         /// <para>
@@ -486,6 +538,13 @@ namespace StackExchange.Redis
 
             if (wantsReplica && PickReplica(_topology.Replicas) is { } replica) return replica;
 
+            // PreferAny: every endpoint whose role we know is a candidate, primaries and replicas alike (main #3390)
+            if (!command.IsPrimaryOnly() && CommandFlagsInternal.GetPrimaryReplicaFlags(flags) == CommandFlags.PreferAny
+                && PickAnyKnown() is { } any)
+            {
+                return any;
+            }
+
             // ...and a DEMAND with replicas known but none selectable (every one loading, retiring) is unsatisfiable,
             // not a reason to serve the read from the primary - the fall-through below would pick whatever is
             // selectable, which then is the primary. Only where roles ARE known: with none learned (a single
@@ -500,7 +559,7 @@ namespace StackExchange.Redis
             // arranged by rewriting the flags before the selector saw them (Message.SetPrimaryOnly; main #3291,
             // #2821): the selector honours the preference as written, and the pre-send check would then refuse
             // the command on the replica it chose. DemandReplica is left alone so that it still fails the same way.
-            if (command.IsPrimaryOnly() && CommandFlagsInternal.GetPrimaryReplicaFlags(flags) == CommandFlags.PreferReplica)
+            if (command.IsPrimaryOnly() && CommandFlagsInternal.GetPrimaryReplicaFlags(flags) is CommandFlags.PreferReplica or CommandFlags.PreferAny)
             {
                 flags = CommandFlagsInternal.SetPrimaryReplicaFlags(flags, CommandFlags.DemandMaster);
             }

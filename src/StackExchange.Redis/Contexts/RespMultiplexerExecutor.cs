@@ -393,6 +393,10 @@ namespace StackExchange.Redis
                 ThrowPrimaryOnly(request.Command);
             }
 
+            // ...and PreferAny with another primary/replica option is refused outright, as v3 refuses it when the
+            // message is created (main #3390)
+            CommandFlagsInternal.ThrowIfPreferAnyCombined(request.Flags);
+
             // THE fast path, and the reason topology is a volatile bool rather than anything richer.
             // Note the flags still travel: outside cluster there is no slot to resolve, but there may
             // still be a replica to prefer.
