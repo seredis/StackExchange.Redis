@@ -61,11 +61,10 @@
         /// </remarks>
         public const string BorrowedValues = "SER102"; // renumbered from SER012 when 3.x released that as ClusterSlotStats
 
-        /// <summary>
-        /// Batches and transactions on the context surface: <c>RespBatch</c>, <c>RespTransaction</c>, and
-        /// <c>BeginBatch</c>/<c>BeginTransaction</c>.
-        /// </summary>
-        public const string Batching = "SER103"; // renumbered from SER014, clearing the whole contested range
+        // SER103 = Batching (RespBatch, RespTransaction, BeginBatch/BeginTransaction) - retired, and reserved
+        //          like the SER0xx list above. Its open questions were decided rather than left open: a batch
+        //          completes when written, both stay structs, and conditions keep the shipped Condition type.
+        //          Renumbered from SER014 while it was live.
 
         // ReSharper restore InconsistentNaming
 
