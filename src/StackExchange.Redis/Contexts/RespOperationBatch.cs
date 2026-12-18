@@ -129,6 +129,15 @@ namespace StackExchange.Redis
             => _inner.IdentifyEndpointAsync(key, flags, cancellationToken);
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// <b>Yes, element by element.</b> A batch is independent commands sharing a write, not a unit: a command
+        /// whose token fires before the batch is written completes as cancelled straight away and is left out of the
+        /// run, and the rest are sent without it. Unlike a transaction there is no position to keep, since each
+        /// command takes its own reply. One that fires after the write is too late; the server runs the command.
+        /// </remarks>
+        public override bool CanCancel => true;
+
+        /// <inheritdoc/>
         public override RespPayload Send(in RespRequest request)
             => throw new NotSupportedException("A batched command cannot be waited on before the batch is executed.");
 
@@ -307,7 +316,12 @@ namespace StackExchange.Redis
         /// Outside the lock once the queue is taken: dispatching can block on a write, and holding the
         /// accumulation lock across it would serialise a second batch behind this one for no reason.
         /// </remarks>
-        internal async Task ExecuteAsync()
+        /// <param name="cancellationToken">
+        /// Stops what has not been written yet: checked before anything is done, before each slot's run, and once its
+        /// connection is ready. What is stopped is not sent; see <see cref="AbandonCancelled"/>. Runs already written
+        /// stay written.
+        /// </param>
+        internal async Task ExecuteAsync(CancellationToken cancellationToken = default)
         {
             List<QueuedOperation>? queue;
             lock (_sync)
@@ -317,11 +331,47 @@ namespace StackExchange.Redis
                 _sent = !_reusable; // reusable: what is queued from here on is the next run
             }
 
-            if (queue is null || queue.Count == 0) return;
-
-            foreach (var group in GroupBySlot(queue))
+            if (queue is null || queue.Count == 0)
             {
-                await DispatchAsync(group).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                return;
+            }
+
+            var groups = new List<List<QueuedOperation>>(GroupBySlot(queue));
+            for (var i = 0; i < groups.Count; i++)
+            {
+                if (cancellationToken.IsCancellationRequested || !await DispatchAsync(groups[i], cancellationToken).ConfigureAwait(false))
+                {
+                    for (var j = i; j < groups.Count; j++) AbandonCancelled(groups[j], cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+        }
+
+        /// <summary>Complete everything in a run the execute token stopped before it was written.</summary>
+        /// <remarks>
+        /// The rule the transaction uses: a command whose OWN token has been cancelled - the execute token or another;
+        /// nothing is compared - is cancelled, with that token. Every other command is a bystander, and an
+        /// <see cref="OperationCanceledException"/> carrying somebody else's token would read as if it had asked to be
+        /// cancelled, so it is faulted instead, as not sent, with the cancellation as the inner exception and no retry
+        /// category: running it again would not change why it did not run.
+        /// </remarks>
+        private static void AbandonCancelled(List<QueuedOperation> group, CancellationToken cancellationToken)
+        {
+            RedisException? bystander = null;
+            foreach (var (operation, token) in group)
+            {
+                if (operation.Token != token || ((IRespMessage)operation).IsFinished) continue;
+                if (operation.IsOwnCancellationRequested)
+                {
+                    operation.TrySetCanceledInline(token);
+                    continue;
+                }
+
+                bystander ??= new RedisException(
+                    "The batch was not sent: it was cancelled before this command could be written.",
+                    new OperationCanceledException("The batch's execute token was cancelled.", cancellationToken));
+                operation.TrySetException(token, bystander, definite: true); // never written
             }
         }
 
@@ -370,7 +420,8 @@ namespace StackExchange.Redis
             foreach (var group in bySlot.Values) yield return group;
         }
 
-        private async Task DispatchAsync(List<QueuedOperation> group)
+        /// <returns>False if the execute token fired while the connection was being readied; nothing was written.</returns>
+        private async Task<bool> DispatchAsync(List<QueuedOperation> group, CancellationToken cancellationToken)
         {
             // BY SLOT, not by "anywhere": the group was formed by slot precisely so it could be routed to
             // the node that owns it. Resolving with no key sent every group to whichever node answered
@@ -381,6 +432,13 @@ namespace StackExchange.Redis
             // that arrived before the first connect completed is EARLY, not unservable, and failing it
             // was a real defect: the existing BatchTests caught it the moment they ran on this core.
             if (target is not null && !await target.PrepareRunAsync().ConfigureAwait(false)) target = null;
+
+            // readying the connection is the one pause between the last check and the write
+            if (cancellationToken.IsCancellationRequested)
+            {
+                target?.ReleaseWrites();
+                return false;
+            }
 
             // the slot is ours from here; anything issued while this was waiting queued behind it
             var sent = target is not null && target.TrySendBatch(group);
@@ -397,6 +455,8 @@ namespace StackExchange.Redis
                     CommandStatus.WaitingInBacklog);
                 foreach (var (operation, token) in group) operation.TrySetException(token, fault, definite: false);
             }
+
+            return true;
         }
     }
 }

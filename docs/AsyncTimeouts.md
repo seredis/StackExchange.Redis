@@ -18,9 +18,24 @@ awaited call throws `OperationCanceledException` and any reply that arrives late
 So cancellation is a statement about the *caller*, not a guarantee that the command did not run. Treat a cancelled
 write the same way you would treat a timeout: its outcome is unknown.
 
-A token that is already cancelled when the method is called fails immediately, without sending anything. Where
-cancellation cannot be honoured at all (for example, inside a batch or transaction, whose commands are sent as a unit),
-passing a cancellable token throws rather than pretending; pass `default` there.
+A token that is already cancelled when the method is called fails immediately, without sending anything.
+
+### Batches and transactions
+
+Commands queued in a batch or transaction accept tokens too, and so does `ExecuteAsync`. A cancellation only stops
+something that has not been written yet; after that, the rules above apply.
+
+- **Batch:** the commands are independent. One whose token is cancelled before the batch is written is left out and
+  completes as cancelled; the others are sent.
+- **Transaction:** all or nothing. If any queued command's token is cancelled before the transaction is written,
+  nothing is sent, and `ExecuteAsync` returns `false`.
+- **The `ExecuteAsync` token** stops whatever has not been written yet, and `ExecuteAsync` throws
+  `OperationCanceledException`. A batch spanning several cluster slots is written one slot at a time, so slots already
+  written stay written.
+
+When something is not sent because of a cancellation, each command whose own token was cancelled completes as cancelled
+with that token. The others fault with a `RedisException` saying they were not sent, whose `InnerException` is the
+cancellation: they did not ask to be cancelled, so they are not reported as if they had.
 
 The token is in addition to the library's own timeouts, not a replacement for them.
 

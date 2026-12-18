@@ -58,16 +58,27 @@ namespace StackExchange.Redis
         public int Count => _executor?.Count ?? 0;
 
         /// <summary>Send everything queued.</summary>
+        /// <param name="cancellationToken">Stops whatever has not been written yet; see the remarks.</param>
         /// <returns>A task that completes when the run has been <b>written</b>.</returns>
         /// <remarks>
+        /// <para>
         /// <b>Not when it has been answered.</b> Each command's own task is what carries its result; awaiting
         /// this says only that the batch has left. A batch executes once: a second call, or one after <see cref="Dispose"/>, throws.
+        /// </para>
+        /// <para>
+        /// <b>Cancellation.</b> A queued command whose own token is cancelled before the batch is written is left out
+        /// and completes as cancelled; the others are sent. If this token is cancelled before the batch is written,
+        /// nothing more is sent: each unsent command whose own token was cancelled completes as cancelled, the others
+        /// fault with a <see cref="RedisException"/> saying the batch was not sent, whose inner exception is the
+        /// cancellation, and this method throws <see cref="OperationCanceledException"/>. A batch spanning several
+        /// cluster slots is written one slot at a time, so slots already written stay written.
+        /// </para>
         /// </remarks>
-        public Task ExecuteAsync()
+        public Task ExecuteAsync(CancellationToken cancellationToken = default)
         {
             if (_executor is null) throw RespBatching.Default("batch");
             if (_executor.IsSent) throw RespBatching.AlreadySent("batch");
-            return _executor.ExecuteAsync();
+            return _executor.ExecuteAsync(cancellationToken);
         }
 
         /// <summary>Discard anything still queued, faulting the tasks waiting on it.</summary>

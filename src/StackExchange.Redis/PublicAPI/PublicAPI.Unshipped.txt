@@ -454,7 +454,7 @@ StackExchange.Redis.RedisArrays.RedisArrays(StackExchange.Redis.RespContext! con
 [SER103]StackExchange.Redis.RespBatch.Context.get -> StackExchange.Redis.RespDatabaseContext
 [SER103]StackExchange.Redis.RespBatch.Count.get -> int
 [SER103]StackExchange.Redis.RespBatch.Dispose() -> void
-[SER103]StackExchange.Redis.RespBatch.ExecuteAsync() -> System.Threading.Tasks.Task!
+[SER103]StackExchange.Redis.RespBatch.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 [SER103]StackExchange.Redis.RespBatch.RespBatch() -> void
 StackExchange.Redis.RespBatching
 [SER103]static StackExchange.Redis.RespBatching.BeginBatch(this StackExchange.Redis.RespDatabaseContext context) -> StackExchange.Redis.RespBatch
