@@ -303,6 +303,22 @@ conn.ConnectionFailed += (sender, args) =>
 
 Bear in mind that the active member can change at any time, including just after this check.
 
+`FindMember` returns `null` when it cannot tell where an event came from: from the group itself, from a member that is
+being added or has just been removed, or when there is no active member. So to ignore events from members other than the
+one in use, filter out only events that are known to be from another member, and keep the rest:
+
+```csharp
+conn.ServerMaintenanceEvent += (sender, args) =>
+{
+    var from = conn.FindMember(sender);
+    if (from is not null && !ReferenceEquals(from, conn.ActiveMember)) return; // another member's event
+    // ...
+};
+```
+
+The more obvious `if (conn.ActiveMember?.IsSenderOf(sender) != true) return;` also drops every event it cannot attribute,
+which for a notice that is not repeated (such as `MOVING`) is the more expensive mistake.
+
 ## Health Checks
 
 Configurable health checking monitors the health of all endpoints and automatically routes traffic away from unhealthy instances.

@@ -144,7 +144,9 @@ namespace StackExchange.Redis
             /// identifies which member an event came from; see also <see cref="ConnectionGroupExtensions.FindMember"/>.
             /// </summary>
             /// <param name="sender">The <c>sender</c> passed to an event handler.</param>
-            /// <remarks>This is <c>false</c> for the group itself, and for a member that has been removed from its group.</remarks>
+            /// <remarks>This is <c>false</c> for the group itself, and for a member that has been removed from its group, so a
+            /// <c>false</c> answer does not prove that an event came from another member; see
+            /// <see cref="ConnectionGroupExtensions.FindMember"/> for filtering events by member.</remarks>
             public bool IsSenderOf(object? sender)
                 => sender is not null && (ReferenceEquals(sender, this) || ReferenceEquals(sender, Volatile.Read(ref _muxer)));
 
