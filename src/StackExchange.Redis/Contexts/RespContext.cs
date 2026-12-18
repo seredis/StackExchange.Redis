@@ -16,10 +16,8 @@ namespace StackExchange.Redis
     /// <remarks>
     /// <para>See <c>design/interpolated-resp-writer.md</c>.</para>
     /// <para>
-    /// This is the same triple <see cref="TestHarness"/> already carries (command map, channel prefix, key
-    /// prefix) plus the cancellation/routing state from the <c>marc/respite</c> spike's <c>RespContext</c>.
-    /// Long term this replaces <c>MessageWriter</c>, whose constructor already takes
-    /// (channel prefix, command map, target).
+    /// This is the same triple <see cref="TestHarness"/> carries (command map, channel prefix, key prefix),
+    /// plus the database, server type and executor that a send needs.
     /// </para>
     /// <para>
     /// Note the two prefixes reach the wire by different routes today: the channel prefix is writer state
@@ -706,15 +704,6 @@ namespace StackExchange.Redis
         /// <summary>The caller's own read policy, when they stated one; null means the cache's default.</summary>
         internal CachePolicy? CachePolicy { get; }
 
-        /// <summary>
-        /// Render a command. The <c>""</c> argument passes THIS CONTEXT - the receiver of the call - into the
-        /// handler's constructor; that is how the handler reaches the command map, the prefixes, and the
-        /// server type.
-        /// </summary>
-        /// <remarks>
-        /// A real Execute would go on to dispatch the frame; this spike stops at "the right bytes were
-        /// rendered, and we know which arguments were keys".
-        /// </remarks>
         /// <summary>
         /// Begin a command whose argument list is not fully known at the call site, for optional or
         /// contextual arguments:

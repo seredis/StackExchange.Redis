@@ -29,9 +29,9 @@ namespace StackExchange.Redis
     /// send path would be the wrong experiment.
     /// </para>
     /// <para>
-    /// The point of it is to get the whole new stack - operation, connection, transport, handshake,
-    /// endpoint/multiplexer executors, redirects - in front of the existing test suite, which knows far
-    /// more about what this library must do than any test written alongside the spike.
+    /// That split is also what put the whole stack - operation, connection, transport, handshake,
+    /// endpoint/multiplexer executors, redirects - in front of the existing test suite from the start, and
+    /// that suite knows far more about what this library must do than any test written alongside the core.
     /// </para>
     /// </remarks>
     internal sealed class RespConnectionManager : IAsyncDisposable
@@ -273,7 +273,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <b>Borrowed, not reimplemented.</b> <c>ServerSelectionStrategy</c> already maintains the slot
         /// map from <c>CLUSTER NODES</c>, keeps it fresh across reshards, and knows about replica
-        /// preference and unreachable nodes. A second map maintained by the spike would be a second thing
+        /// preference and unreachable nodes. A second map maintained here would be a second thing
         /// to get wrong, and would not make the send path any more or less correct.
         /// </remarks>
         /// <remarks>
