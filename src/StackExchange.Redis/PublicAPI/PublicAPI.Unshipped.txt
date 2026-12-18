@@ -450,17 +450,17 @@ StackExchange.Redis.RedisFeatures.ListMove.get -> bool
 StackExchange.Redis.RedisArrays
 StackExchange.Redis.RedisArrays.RedisArrays() -> void
 StackExchange.Redis.RedisArrays.RedisArrays(StackExchange.Redis.RespContext! context) -> void
-[SER103]StackExchange.Redis.RespBatch
-[SER103]StackExchange.Redis.RespBatch.Context.get -> StackExchange.Redis.RespDatabaseContext
-[SER103]StackExchange.Redis.RespBatch.Count.get -> int
-[SER103]StackExchange.Redis.RespBatch.Dispose() -> void
-[SER103]StackExchange.Redis.RespBatch.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-[SER103]StackExchange.Redis.RespBatch.RespBatch() -> void
+StackExchange.Redis.RespBatch
+StackExchange.Redis.RespBatch.Context.get -> StackExchange.Redis.RespDatabaseContext
+StackExchange.Redis.RespBatch.Count.get -> int
+StackExchange.Redis.RespBatch.Dispose() -> void
+StackExchange.Redis.RespBatch.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+StackExchange.Redis.RespBatch.RespBatch() -> void
 StackExchange.Redis.RespBatching
-[SER103]static StackExchange.Redis.RespBatching.BeginBatch(this StackExchange.Redis.RespDatabaseContext context) -> StackExchange.Redis.RespBatch
-[SER103]static StackExchange.Redis.RespBatching.BeginBatch<TTarget>(this TTarget target) -> StackExchange.Redis.RespBatch
-[SER103]static StackExchange.Redis.RespBatching.BeginTransaction(this StackExchange.Redis.RespDatabaseContext context) -> StackExchange.Redis.RespTransaction
-[SER103]static StackExchange.Redis.RespBatching.BeginTransaction<TTarget>(this TTarget target) -> StackExchange.Redis.RespTransaction
+static StackExchange.Redis.RespBatching.BeginBatch(this StackExchange.Redis.RespDatabaseContext context) -> StackExchange.Redis.RespBatch
+static StackExchange.Redis.RespBatching.BeginBatch<TTarget>(this TTarget target) -> StackExchange.Redis.RespBatch
+static StackExchange.Redis.RespBatching.BeginTransaction(this StackExchange.Redis.RespDatabaseContext context) -> StackExchange.Redis.RespTransaction
+static StackExchange.Redis.RespBatching.BeginTransaction<TTarget>(this TTarget target) -> StackExchange.Redis.RespTransaction
 StackExchange.Redis.RedisBitmaps
 StackExchange.Redis.RedisBitmaps.RedisBitmaps() -> void
 StackExchange.Redis.RedisBitmaps.RedisBitmaps(StackExchange.Redis.RespContext! context) -> void
@@ -636,14 +636,14 @@ static StackExchange.Redis.RespSurface.PingMeasureAsync<TTarget>(this TTarget ta
 StackExchange.Redis.RespSurface.extension<TTarget>(TTarget)
 StackExchange.Redis.RespSurface.extension<TTarget>(TTarget).PingAsync(StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 StackExchange.Redis.RespSurface.extension<TTarget>(TTarget).PingMeasureAsync(StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.TimeSpan>
-[SER103]StackExchange.Redis.RespTransaction
-[SER103]StackExchange.Redis.RespTransaction.AddCondition(StackExchange.Redis.Condition! condition) -> StackExchange.Redis.ConditionResult!
-[SER103]StackExchange.Redis.RespTransaction.Context.get -> StackExchange.Redis.RespDatabaseContext
-[SER103]StackExchange.Redis.RespTransaction.Count.get -> int
-[SER103]StackExchange.Redis.RespTransaction.Dispose() -> void
-[SER103]StackExchange.Redis.RespTransaction.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
-[SER103]StackExchange.Redis.RespTransaction.RespTransaction() -> void
-[SER103]StackExchange.Redis.RespTransaction.WasWatchConflict.get -> bool
+StackExchange.Redis.RespTransaction
+StackExchange.Redis.RespTransaction.AddCondition(StackExchange.Redis.Condition! condition) -> StackExchange.Redis.ConditionResult!
+StackExchange.Redis.RespTransaction.Context.get -> StackExchange.Redis.RespDatabaseContext
+StackExchange.Redis.RespTransaction.Count.get -> int
+StackExchange.Redis.RespTransaction.Dispose() -> void
+StackExchange.Redis.RespTransaction.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+StackExchange.Redis.RespTransaction.RespTransaction() -> void
+StackExchange.Redis.RespTransaction.WasWatchConflict.get -> bool
 StackExchange.Redis.RedisVectorSets
 StackExchange.Redis.RedisVectorSets.RedisVectorSets() -> void
 StackExchange.Redis.RedisVectorSets.RedisVectorSets(StackExchange.Redis.RespContext! context) -> void

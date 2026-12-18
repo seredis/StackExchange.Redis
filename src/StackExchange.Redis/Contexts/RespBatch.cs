@@ -35,7 +35,6 @@ namespace StackExchange.Redis
     /// node that owns it. No ordering is promised <i>between</i> slots.
     /// </para>
     /// </remarks>
-    [Experimental(Experiments.Batching, UrlFormat = Experiments.UrlFormat)]
     public readonly struct RespBatch : IRespKeyspaceTarget, IDisposable
     {
         private readonly RespOperationBatchExecutor? _executor;
@@ -108,7 +107,6 @@ namespace StackExchange.Redis
     /// than this library's.
     /// </para>
     /// </remarks>
-    [Experimental(Experiments.Batching, UrlFormat = Experiments.UrlFormat)]
     public readonly struct RespTransaction : IRespKeyspaceTarget, IDisposable
     {
         private readonly RespTransactionExecutor? _executor;
@@ -203,25 +201,21 @@ namespace StackExchange.Redis
     {
         /// <summary>Queue commands, and send them as one run when executed.</summary>
         /// <param name="context">The context to batch over.</param>
-        [Experimental(Experiments.Batching, UrlFormat = Experiments.UrlFormat)]
         public static RespBatch BeginBatch(this RespDatabaseContext context) => new(context);
 
         /// <inheritdoc cref="BeginBatch(RespDatabaseContext)"/>
         /// <typeparam name="TTarget">The kind of target.</typeparam>
         /// <param name="target">The target to batch over.</param>
-        [Experimental(Experiments.Batching, UrlFormat = Experiments.UrlFormat)]
         public static RespBatch BeginBatch<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget
             => new(target.Context);
 
         /// <summary>Queue commands, and send them inside <c>MULTI</c>/<c>EXEC</c> when executed.</summary>
         /// <param name="context">The context to run the transaction over.</param>
-        [Experimental(Experiments.Batching, UrlFormat = Experiments.UrlFormat)]
         public static RespTransaction BeginTransaction(this RespDatabaseContext context) => new(context);
 
         /// <inheritdoc cref="BeginTransaction(RespDatabaseContext)"/>
         /// <typeparam name="TTarget">The kind of target.</typeparam>
         /// <param name="target">The target to run the transaction over.</param>
-        [Experimental(Experiments.Batching, UrlFormat = Experiments.UrlFormat)]
         public static RespTransaction BeginTransaction<TTarget>(this TTarget target) where TTarget : IRespKeyspaceTarget
             => new(target.Context);
 
