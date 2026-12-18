@@ -519,6 +519,9 @@ namespace StackExchange.Redis
         /// The regular RESP protocol does not include correlation identifiers between requests and responses; in exceptional
         /// scenarios, protocol desynchronization can occur, which may not be noticed immediately; this option adds additional data
         /// to ensure that this cannot occur, at the cost of some (small) additional bandwidth usage.
+        /// The check uses <c>ECHO</c>, so it does not apply to connections that cannot send that: connections to sentinel
+        /// servers, and any whose <see cref="CommandMap"/> disables <c>ECHO</c>. When connecting through sentinel, the
+        /// connection to the primary (and its replicas) is still checked.
         /// </remarks>
         public bool HighIntegrity
         {

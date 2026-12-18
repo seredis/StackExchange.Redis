@@ -181,6 +181,12 @@ namespace StackExchange.Redis
 
         internal string TopologyStateForTest => _topology.State.ToString();
 
+        /// <summary>Whether the ordinary connection to an endpoint checks reply sequence (high integrity); null if there is none.</summary>
+        internal bool? IsHighIntegrityForTest(EndPoint endpoint)
+            => _endpoints.TryGetValue(endpoint, out var interactive) && interactive.ConnectionForDiagnostics is { } connection
+                ? connection.SequenceCheckHead is not null
+                : null;
+
         /// <summary>The one database the core can reach; see <c>GetDatabase</c>.</summary>
         internal int Database => _router.Database;
 
@@ -1043,22 +1049,13 @@ namespace StackExchange.Redis
         private byte[]? _sequenceCheckHead;
 
         /// <summary>
-        /// The head of the high-integrity check command - <c>ECHO</c> under the configured map's spelling, up to its
-        /// 4-byte argument - rendered once and shared by every interactive connection.
+        /// The head of the high-integrity check command - <c>ECHO</c> under the map's spelling, up to its 4-byte
+        /// argument - rendered once and shared by every interactive connection. Only asked for when the map has
+        /// <c>ECHO</c>; see where it is installed.
         /// </summary>
         private byte[] SequenceCheckHead(CommandMap map)
         {
             if (_sequenceCheckHead is { } head) return head;
-
-            if (!map.IsAvailable(RedisCommand.ECHO))
-            {
-                // refused rather than silently unchecked: a caller who asked for integrity checks and got none
-                // would have no way of knowing
-                throw new RedisConnectionException(
-                    ConnectionFailureType.ProtocolFailure,
-                    CommandFlags.CommandRetryNever,
-                    "HighIntegrity needs the ECHO command, which the configured CommandMap disables.");
-            }
 
             var name = map.GetResp(RedisCommand.ECHO); // "$4\r\nECHO\r\n", or the renamed spelling
             head = new byte[4 + name.Length + 4];
@@ -1222,7 +1219,17 @@ namespace StackExchange.Redis
                 // handshake, whose replies are validated by their content (HELLO's map, INFO, the role), and only
                 // for the interactive connection: a subscription connection's stream is deliveries, not replies,
                 // and has no sequence to check - the same two rules the v3 bridge applied.
-                if (!subscription && config.HighIntegrity) connection.SequenceCheckHead = SequenceCheckHead(config.CommandMap);
+                //
+                // And only where the connection can send ECHO, which is the check: not a sentinel (whose map has
+                // no ECHO, and which refuses it anyway), nor under a command map that disables it. Otherwise every
+                // command fails its check - connecting through sentinel with highIntegrity=true never found the
+                // primary (#2992). The multiplexer's map rather than the configured one, because that is where a
+                // sentinel multiplexer's map is chosen; the primary's multiplexer keeps the check.
+                var map = _multiplexer.CommandMap;
+                if (!subscription && config.HighIntegrity && map.IsAvailable(RedisCommand.ECHO))
+                {
+                    connection.SequenceCheckHead = SequenceCheckHead(map);
+                }
 
                 // RESP2 has no push prefix, so a delivery on this connection is an ordinary array and the only
                 // thing marking it as one is that this connection subscribes. Set it nowhere else: on an
