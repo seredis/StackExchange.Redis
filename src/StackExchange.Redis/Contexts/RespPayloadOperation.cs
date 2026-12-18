@@ -241,6 +241,18 @@ namespace StackExchange.Redis
         /// </remarks>
         internal bool ExpectsQueuedReceipt { get; set; }
 
+        /// <summary>
+        /// The server's <c>MOVED</c>, when it refused to queue this command inside <c>MULTI</c> because its slot
+        /// has moved to another node; null otherwise.
+        /// </summary>
+        /// <remarks>
+        /// The server then answers <c>EXEC</c> with <c>EXECABORT</c>, and this is why: the <c>EXEC</c> operation
+        /// attaches it, so a retry can tell this case (nothing ran, and the slot map has already been corrected)
+        /// from an <c>EXECABORT</c> that would fail again. Set and read on the read loop, which handles the
+        /// queue replies before the <c>EXEC</c> reply.
+        /// </remarks>
+        internal string? MovedWhileQueued { get; set; }
+
         /// <summary>The cluster slot this command's keys resolved to, for batch grouping.</summary>
         /// <remarks>
         /// Carried on the operation because the request it was rendered from is gone by the time a batch
@@ -589,6 +601,7 @@ namespace StackExchange.Redis
             UnroutableRedirectMessage = null;
             DeclinedRedirectMessage = null;
             ExpectsQueuedReceipt = false;
+            MovedWhileQueued = null;
             Slot = ServerSelectionStrategy.NoSlot;
 
             // the DATABASE too, and that one is a data-integrity matter rather than a tidiness one: only the

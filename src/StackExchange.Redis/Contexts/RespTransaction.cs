@@ -1010,7 +1010,7 @@ namespace StackExchange.Redis
             {
                 var message = reader.ReadString() ?? "EXEC failed.";
                 // the flags carry the retry category, which is what lets a caller's policy ride this out
-                var fault = new RedisServerException(RedisErrorKindMetadata.Classify(reader), _flags, message);
+                var fault = CreateExecFault(RedisErrorKindMetadata.Classify(reader), message, queued);
                 foreach (var (operation, token) in queued)
                 {
                     operation.TrySetException(token, fault, definite: true);
@@ -1066,6 +1066,34 @@ namespace StackExchange.Redis
         {
             var terminator = frame.IndexOf((byte)'\n');
             return terminator < 0 ? frame.Length : terminator + 1;
+        }
+
+        /// <summary>The fault for an error reply to <c>EXEC</c>.</summary>
+        /// <param name="kind">How the server's error classifies.</param>
+        /// <param name="message">The server's error.</param>
+        /// <param name="queued">The commands that were inside the transaction.</param>
+        /// <remarks>
+        /// <b>An <c>EXECABORT</c> says nothing ran, but not why.</b> When the reason is a command the server refused
+        /// to queue because its slot has moved, that <c>MOVED</c> becomes the inner exception (and is named in the
+        /// message), so a retry can tell it apart from an <c>EXECABORT</c> that would fail again - a malformed
+        /// command, say. The <c>MOVED</c> has already corrected the slot map, so running it again reaches the new
+        /// owner (main #3507).
+        /// </remarks>
+        private RedisServerException CreateExecFault(RedisErrorKind kind, string message, List<QueuedOperation> queued)
+        {
+            if (kind is RedisErrorKind.ExecAbort)
+            {
+                foreach (var (operation, _) in queued)
+                {
+                    if (operation.MovedWhileQueued is { } movedMessage)
+                    {
+                        var moved = new RedisServerException(RedisErrorKind.Moved, operation.Flags, movedMessage);
+                        return new RedisServerException(kind, _flags, message + " (" + movedMessage.TrimEnd() + ")", moved);
+                    }
+                }
+            }
+
+            return new RedisServerException(kind, _flags, message);
         }
 
         /// <summary>Complete everything queued for a transaction that did not deliver results.</summary>
