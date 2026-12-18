@@ -1436,7 +1436,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// <param name="count">How many of <paramref name="operations"/> are in it.</param>
     /// <returns>
     /// Whether every required element is still live and now pinned; false (with nothing left pinned) if any of them
-    /// had already completed, in which case the run must not be written.
+    /// had already completed - consumed or not - in which case the run must not be written.
     /// </returns>
     /// <remarks>
     /// <para>
@@ -1459,6 +1459,15 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             if (!entry.Required) continue;
             if (!entry.Message.TryReserveRequest(entry.Token, out _, recordSent: false))
             {
+                UnpinRequired(operations, i);
+                return false;
+            }
+
+            // reservable is not the same as live: an operation that completed (cancelled, say) and has not yet
+            // been consumed still holds its request. Required means "still wanted", so a finished one refuses too.
+            if (entry.Message.IsFinished)
+            {
+                entry.Message.ReleaseRequest();
                 UnpinRequired(operations, i);
                 return false;
             }

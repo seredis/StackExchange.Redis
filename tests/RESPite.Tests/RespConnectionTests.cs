@@ -225,6 +225,27 @@ public class RespConnectionTests
     }
 
     [Fact]
+    public void ARequiredElementThatHasFinishedRefusesTheRunEvenIfNotYetConsumed()
+    {
+        // a cancelled operation still holds its request until its result is taken, so it can still be reserved;
+        // required means "still wanted", so being finished is enough to refuse
+        var (connection, transport) = Connect();
+        var a = TextMessage.For("*1\r\n$1\r\nA\r\n");
+        var b = TextMessage.For("*1\r\n$1\r\nB\r\n");
+        RespRunEntry[] run = [RespRunEntry.Of(a).AsRequired(), RespRunEntry.Of(b).AsRequired()];
+
+        Assert.True(b.TrySetCanceled(run[1].Token)); // cancelled, NOT consumed
+
+        Assert.False(connection.Send(run, run.Length));
+        Assert.Equal("", transport.Written);
+        Assert.Equal(0, connection.PendingCount);
+
+        // and the unpinned survivor is untouched
+        Assert.True(connection.Send([RespRunEntry.Of(a)], 1));
+        Assert.Equal("*1|$1|A|", transport.Written);
+    }
+
+    [Fact]
     public void ARunMissingARequiredElementWritesNoPreambleEither()
     {
         var (connection, transport) = Connect();

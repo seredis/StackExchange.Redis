@@ -641,7 +641,7 @@ StackExchange.Redis.RespSurface.extension<TTarget>(TTarget).PingMeasureAsync(Sta
 [SER103]StackExchange.Redis.RespTransaction.Context.get -> StackExchange.Redis.RespDatabaseContext
 [SER103]StackExchange.Redis.RespTransaction.Count.get -> int
 [SER103]StackExchange.Redis.RespTransaction.Dispose() -> void
-[SER103]StackExchange.Redis.RespTransaction.ExecuteAsync() -> System.Threading.Tasks.Task<bool>!
+[SER103]StackExchange.Redis.RespTransaction.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 [SER103]StackExchange.Redis.RespTransaction.RespTransaction() -> void
 [SER103]StackExchange.Redis.RespTransaction.WasWatchConflict.get -> bool
 StackExchange.Redis.RedisVectorSets

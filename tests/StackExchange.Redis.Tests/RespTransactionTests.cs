@@ -137,6 +137,113 @@ public class RespTransactionTests
         Assert.Equal("D", (string?)await after);
     }
 
+    [Fact]
+    public async Task ACancelledCommandStopsTheWholeTransaction()
+    {
+        // All or nothing: a transaction with a cancelled command is not sent. Each command whose OWN token was
+        // cancelled - the same token or a different one - is cancelled; the bystanders are faulted, citing why.
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+
+        var tran = new RespTransactionExecutor(endpoint);
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(tran));
+        using var one = new CancellationTokenSource();
+        using var two = new CancellationTokenSource();
+
+        var a = context.Strings.GetAsync("a");
+        var b = context.Strings.GetAsync("b", cancellationToken: one.Token);
+        var c = context.Strings.GetAsync("c", cancellationToken: two.Token);
+        var d = context.Strings.GetAsync("d");
+
+        one.Cancel();
+        two.Cancel();
+
+        Assert.False(await tran.ExecuteAsync()); // a command's cancellation, not the caller's: "did not commit"
+        Assert.Equal(before, transport.Written); // nothing sent
+
+        Assert.Equal(one.Token, (await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await b)).CancellationToken);
+        Assert.Equal(two.Token, (await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await c)).CancellationToken);
+        foreach (var bystander in new[] { a, d })
+        {
+            var ex = await Assert.ThrowsAsync<RedisException>(async () => await bystander);
+            Assert.Contains("not sent", ex.Message);
+            Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+        }
+    }
+
+    [Fact]
+    public async Task TheExecuteTokenStopsTheWholeTransaction()
+    {
+        // the execute call's own token: the caller's cancellation, so ExecuteAsync throws; a command sharing that
+        // token is cancelled with it, and one without a token is a bystander
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+
+        var tran = new RespTransactionExecutor(endpoint);
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(tran));
+        using var cts = new CancellationTokenSource();
+
+        var shared = context.Strings.GetAsync("a", cancellationToken: cts.Token);
+        var bystander = context.Strings.GetAsync("b");
+        cts.Cancel();
+
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => tran.ExecuteAsync(cancellationToken: cts.Token));
+        Assert.Equal(cts.Token, thrown.CancellationToken);
+        Assert.Equal(before, transport.Written);
+
+        Assert.Equal(cts.Token, (await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await shared)).CancellationToken);
+        var ex = await Assert.ThrowsAsync<RedisException>(async () => await bystander);
+        Assert.Equal(cts.Token, Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException).CancellationToken);
+    }
+
+    [Fact]
+    public async Task TheExecuteTokenIsHonouredAfterTheConditionsAreChecked()
+    {
+        // the WATCH round trip is a pause; a cancellation during it releases the watches and sends nothing else
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+
+        var tran = new RespTransactionExecutor(endpoint);
+        tran.AddCondition(Condition.KeyExists("guard"));
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(tran));
+        using var cts = new CancellationTokenSource();
+
+        var pending = context.Strings.GetAsync("a");
+        var executing = tran.ExecuteAsync(cancellationToken: cts.Token);
+        await WaitFor(() => transport.Written.Length > before.Length);
+        var watched = transport.Written;
+
+        cts.Cancel();
+        transport.Reply("+OK\r\n:1\r\n"); // watched, and the condition holds
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => executing);
+        Assert.Equal("*1|$7|UNWATCH|", transport.Written.Substring(watched.Length)); // no MULTI
+        var ex = await Assert.ThrowsAsync<RedisException>(async () => await pending);
+        Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task CancellingAfterTheWriteOnlyStopsWaiting()
+    {
+        // once EXEC is written the server runs it: the caller can stop waiting, but the commands still get results
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+
+        var tran = new RespTransactionExecutor(endpoint);
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(tran));
+        using var cts = new CancellationTokenSource();
+
+        var first = context.Strings.GetAsync("a");
+        var executing = tran.ExecuteAsync(cancellationToken: cts.Token);
+        Assert.Equal("*1|$5|MULTI|*2|$3|GET|$1|a|*1|$4|EXEC|", transport.Written.Substring(before.Length));
+
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => executing);
+
+        transport.Reply("+OK\r\n+QUEUED\r\n*1\r\n$1\r\nA\r\n");
+        Assert.Equal("A", (string?)await first);
+    }
+
     private static CommandMap RenamedTransactionCommands() => CommandMap.Create(new System.Collections.Generic.Dictionary<string, string?>
     {
         ["MULTI"] = "XMULTI",
