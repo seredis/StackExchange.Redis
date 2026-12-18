@@ -128,10 +128,18 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public Lease<RedisValue> VectorSetRange(RedisKey key, RedisValue start = default, RedisValue end = default, long count = -1, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
-            => Wait(Blocking.VectorSets.RangeWritableLease(key, start, end, count, exclude, flags))!;
+            => Wait(Blocking.VectorSets.RangeWritableLease(key, start, end, count, exclude, flags)) ?? Lease<RedisValue>.Empty; // fire-and-forget has no reply: empty, not null
 
         /// <inheritdoc/>
-        public Task<Lease<RedisValue>?> VectorSetRangeAsync(RedisKey key, RedisValue start = default, RedisValue end = default, long count = -1, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
-            => _inner.VectorSets.RangeWritableLease(key, start, end, count, exclude, flags).AsTask(AsyncState, flags);
+        public Task<Lease<RedisValue>> VectorSetRangeAsync(RedisKey key, RedisValue start = default, RedisValue end = default, long count = -1, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
+        {
+            var pending = _inner.VectorSets.RangeWritableLease(key, start, end, count, exclude, flags).AsTask(AsyncState, flags);
+
+            // never null (main #3512): a reply is read as a lease, empty for a missing key, so only fire-and-forget,
+            // which completes at once without one, has nothing - and it gets an empty lease too
+            return pending.Status == TaskStatus.RanToCompletion && pending.Result is null
+                ? Task.FromResult(Lease<RedisValue>.Empty)
+                : pending!;
+        }
     }
 }

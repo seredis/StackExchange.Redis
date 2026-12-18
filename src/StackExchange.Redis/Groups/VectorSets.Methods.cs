@@ -577,8 +577,10 @@ public static partial class VectorSets
 
         internal static IRespHandler<Lease<RedisValue>?> Writable => Instance;
 
+        // VRANGE answers a missing key with an empty array; a null reply, if a server ever sent one, reads the same way,
+        // so the result is never null (main #3512, #3515)
         public Lease<RedisValue>? Parse(ref RespReader reader)
-            => reader.IsNull ? null : CopyOut<RedisValue>(RespHandlers.ValueLease.Parse(ref reader));
+            => reader.IsNull ? Lease<RedisValue>.Empty : CopyOut<RedisValue>(RespHandlers.ValueLease.Parse(ref reader));
     }
 
     /// <summary>VDIM replies with a count that is an <see cref="int"/> on the old surface.</summary>
