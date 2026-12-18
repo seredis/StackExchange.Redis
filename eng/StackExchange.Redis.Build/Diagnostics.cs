@@ -291,6 +291,17 @@ internal static class Diagnostics
         description: "The Wait/WaitAll/TryWait helpers block the calling thread while waiting for a reply whose processing also needs the thread-pool; enough of these will starve the pool.",
         helpLinkUri: "https://seredis.dev/SyncOverAsync");
 
+    /// <summary>Configuration text that may include the password, going somewhere it can be seen.</summary>
+    public static readonly DiagnosticDescriptor ConfigurationTextMayIncludePassword = new(
+        id: "SER309",
+        title: "Configuration text may include the password",
+        messageFormat: "'{0}' may include the password; {1}",
+        category: UsageCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "ConfigurationOptions.ToString() and IConnectionMultiplexer.Configuration include the password, so that the text can be used to connect. Written to a log, an exception or a console, that discloses it.",
+        helpLinkUri: HelpLink("SER309"));
+
     /// <summary>
     /// The generated code cannot be compiled at the language version in effect, so nothing was generated.
     /// </summary>
@@ -326,14 +337,14 @@ internal static class Diagnostics
     /// </para>
     /// </remarks>
     public static readonly DiagnosticDescriptor RespLiteralNotSent = new(
-        id: "SER309",
+        id: "SER311",
         title: "Literal text in a RESP command is resolved on every call",
         messageFormat: "Literal text \"{0}\" is parsed and encoded on every call; resolve it once - declare it with [Resp], as a RespFragment for a token or a RespCommand for a command",
         category: UsageCategory,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
         description: "Literal text becomes RESP arguments - whitespace-separated, with a leading token taken as the command - so the result is correct, but each token is parsed and UTF-8 encoded on every call where a declared fragment or a resolved command is prepared once. Whitespace-only literals are separators and cost nothing.",
-        helpLinkUri: HelpLink("SER309"));
+        helpLinkUri: HelpLink("SER311"));
 
     /// <summary>
     /// A redis call made from a method that has a <see cref="System.Threading.CancellationToken"/> to hand,

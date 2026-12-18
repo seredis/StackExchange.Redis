@@ -87,7 +87,7 @@ runs:
         --report-github-summary-include-skipped false
 
     # Neither of these needs a server, and between them they took about four seconds - but nothing ran
-    # them until now, so a namespace rename silently broke all 18 SER309 tests and nobody found out.
+    # them until now, so a namespace rename silently broke all 18 SER311 tests and nobody found out.
     - name: RESPite.Tests
       shell: bash
       run: >-

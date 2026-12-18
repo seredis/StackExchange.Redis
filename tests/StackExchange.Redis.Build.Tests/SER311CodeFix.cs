@@ -8,14 +8,14 @@ using Xunit;
 namespace StackExchange.Redis.Build.Tests;
 
 /// <summary>
-/// The fix for SER309: replace an inline token with a hole referencing a declared <c>[Resp]</c> fragment.
+/// The fix for SER311: replace an inline token with a hole referencing a declared <c>[Resp]</c> fragment.
 /// </summary>
 /// <remarks>
 /// This is what makes rejecting inline tokens tolerable rather than merely strict - you write the command the
 /// way it reads and take the fix, so the committed code is the strict form without anyone having to remember
 /// the member name.
 /// </remarks>
-public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLiteralCodeFixProvider>
+public class SER311CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLiteralCodeFixProvider>
 {
     // Both halves are spelled out because the code-fix harness runs analyzers, not generators; in real use
     // the bodies come from RespFragmentGenerator. The fixer only looks for a [Resp] property, so this is
@@ -78,7 +78,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         }
         """,
         0,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx"));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx"));
 
     [Fact]
     public Task SeparatorsAreKeptOnBothSides() => VerifyFixAsync(
@@ -103,7 +103,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         }
         """,
         0,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx "));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx "));
 
     [Fact]
     public Task MatchingIsCaseInsensitive() => VerifyFixAsync(
@@ -128,7 +128,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         }
         """,
         0,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" NX"));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" NX"));
 
     // ---- cases with no fix -------------------------------------------------------------------------
 
@@ -158,7 +158,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         }
         """,
         0,
-        [Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" withsave")],
+        [Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" withsave")],
         MissingGeneratedBody("C.Withsave"));
 
     [Fact]
@@ -187,7 +187,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         }
         """,
         0,
-        [Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" lib-ver")],
+        [Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" lib-ver")],
         MissingGeneratedBody("C.LibVer"));
 
     [Fact]
@@ -218,7 +218,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         }
         """,
         0,
-        [Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" SETINFO")],
+        [Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" SETINFO")],
         MissingGeneratedBody("C.Setinfo"));
 
     [Fact]
@@ -233,7 +233,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
             }
         }
         """,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx xx"));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx xx"));
 
     // NOTE this harness compiles against the PUBLIC surface, with no InternalsVisibleTo - so it is an
     // external caller, and RedisCommand is genuinely out of reach. That is the half of the fork worth
@@ -265,7 +265,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         """,
         0,
         Microsoft.CodeAnalysis.CSharp.LanguageVersion.CSharp12,
-        [Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("SET ")]);
+        [Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("SET ")]);
 
     [Fact]
     public Task LeadingCommand_UnknownName_DeclaresAPreformedField_BelowCSharp13() => VerifyFixAsync(
@@ -293,7 +293,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         """,
         0,
         Microsoft.CodeAnalysis.CSharp.LanguageVersion.CSharp12,
-        [Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("FT.SEARCH ")]);
+        [Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("FT.SEARCH ")]);
 
     // From C# 13 the command is declared the way a fragment is - [Resp] on a partial property, its body generated
     // - so a library author writes one spelling for both. The class is made partial for the generated half.
@@ -324,7 +324,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         """,
         0,
         Microsoft.CodeAnalysis.CSharp.LanguageVersion.CSharp13,
-        [Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("FT.SEARCH ")],
+        [Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("FT.SEARCH ")],
         MissingGeneratedBody("C.FtSearchCommand"));
 
     [Fact]
@@ -354,7 +354,7 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         """,
         0,
         Microsoft.CodeAnalysis.CSharp.LanguageVersion.CSharp13,
-        [Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("SET ")],
+        [Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("SET ")],
         MissingGeneratedBody("C.SetCommand"));
 
     [Fact]
@@ -380,5 +380,5 @@ public class SER309CodeFix : CodeFixVerifier<RespInterpolationAnalyzer, RespLite
         }
         """,
         0,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx"));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx"));
 }

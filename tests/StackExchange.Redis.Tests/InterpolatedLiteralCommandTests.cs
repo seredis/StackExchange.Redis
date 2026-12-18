@@ -12,9 +12,9 @@ namespace StackExchange.Redis.Tests;
 /// </summary>
 public class InterpolatedLiteralCommandTests
 {
-    // these tests exist to exercise the form SER309 warns about, so the warning is suppressed here and
+    // these tests exist to exercise the form SER311 warns about, so the warning is suppressed here and
     // nowhere wider - the same discipline the generator uses for SER101
-#pragma warning disable SER309
+#pragma warning disable SER311
 
     private static string Text(in RespRequestFrame frame) =>
         Encoding.UTF8.GetString(frame.Span.ToArray()).Replace("\r\n", "|");
@@ -122,5 +122,5 @@ public class InterpolatedLiteralCommandTests
         Assert.Equal(1, frame.TryGetKeys(ranges));
         Assert.Equal("k", Encoding.UTF8.GetString(frame.GetKey(ranges[0]).ToArray()));
     }
-#pragma warning restore SER309
+#pragma warning restore SER311
 }

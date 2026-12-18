@@ -15,7 +15,7 @@ using Microsoft.CodeAnalysis.Formatting;
 namespace StackExchange.Redis.CodeFixes;
 
 /// <summary>
-/// Fixes SER309 - literal text in a RESP command - by replacing the token with a hole referencing a declared
+/// Fixes SER311 - literal text in a RESP command - by replacing the token with a hole referencing a declared
 /// <c>[Resp]</c> fragment: <c>$"{key} nx {val}"</c> becomes <c>$"{key} {RespLiterals.Nx} {val}"</c>.
 /// </summary>
 /// <remarks>
@@ -34,7 +34,7 @@ namespace StackExchange.Redis.CodeFixes;
 [Shared]
 public sealed class RespLiteralCodeFixProvider : CodeFixProvider
 {
-    private const string LiteralNotSentId = "SER309";
+    private const string LiteralNotSentId = "SER311";
     private const string TokenProperty = "Token";
     private const string RespAttributeName = "StackExchange.Redis.Protocol.RespAttribute";
     private const string FragmentTypeName = "StackExchange.Redis.Protocol.RespFragment";
