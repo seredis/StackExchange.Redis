@@ -50,11 +50,6 @@ public static partial class Arrays
 /// <c>ReadOnlySpan&lt;RedisArrayIndex&gt;</c> or a span of ranges go straight into a hole. No overload
 /// per element type on the handler, and no boxing: a constrained call on a struct.
 /// </para>
-/// <para>
-/// <c>ARGREP</c> is absent. <see cref="ArrayGrepRequest"/> is a mutable builder whose predicates render
-/// themselves through the <i>old</i> <c>MessageWriter</c>, so moving it is a design decision about that
-/// type rather than a transcription of a command; see the queue.
-/// </para>
 /// </remarks>
 public readonly struct RedisArrays
 {

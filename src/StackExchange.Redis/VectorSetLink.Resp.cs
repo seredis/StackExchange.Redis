@@ -9,8 +9,7 @@ public readonly partial struct VectorSetLink
     /// </summary>
     /// <param name="reader">The reader, positioned on the member.</param>
     /// <remarks>
-    /// Shared by both readers - the <c>ResultProcessor</c> path and the interpolated surface's handler -
-    /// because the interleaving is the shape: <c>VLINKS ... WITHSCORES</c> sends a flat run of pairs, not
+    /// On the type rather than in a handler, because the interleaving is the shape: <c>VLINKS ... WITHSCORES</c> sends a flat run of pairs, not
     /// an array of two-element arrays, and getting that wrong reads a member as a score.
     /// </remarks>
     internal static VectorSetLink Read(ref RespReader reader)

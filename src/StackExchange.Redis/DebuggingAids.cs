@@ -17,18 +17,4 @@
         }
     }
 #endif
-
-#if LOGOUTPUT
-    partial class PhysicalConnection
-    {
-        partial void OnWrapForLogging(ref System.IO.Pipelines.IDuplexPipe pipe, string name, SocketManager mgr)
-        {
-            foreach(var c in System.IO.Path.GetInvalidFileNameChars())
-            {
-                name = name.Replace(c, '_');
-            }
-            pipe = new LoggingPipe(pipe, $"{name}.in.resp", $"{name}.out.resp", mgr);
-        }
-    }
-#endif
 }

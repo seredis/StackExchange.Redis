@@ -31,8 +31,7 @@ public readonly partial struct SortedSetEntry : IRespArgument
     /// <param name="reader">The reader, positioned on the aggregate.</param>
     /// <param name="result">The entry, or <see langword="null"/> for an empty or null reply.</param>
     /// <remarks>
-    /// Shared by both readers - the <c>ResultProcessor</c> path and the interpolated surface's handler -
-    /// so the two cannot disagree about the same bytes. See <see cref="LCSMatchResult.TryRead"/> for the
+    /// On the type rather than in a handler, so every reply that carries entries reads them the same way. See <see cref="LCSMatchResult.TryRead"/> for the
     /// same arrangement.
     /// </remarks>
     internal static bool TryRead(ref RespReader reader, out SortedSetEntry? result)

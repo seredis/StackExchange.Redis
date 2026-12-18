@@ -281,10 +281,9 @@ public readonly struct Expiration : IRespArgument
     /// empty when this expiration contributes no arguments at all.
     /// </summary>
     /// <remarks>
-    /// Shared by both writers - the <c>MessageWriter</c> path and the interpolated one - rather than
-    /// restated in each: this switch is the whole of the mode selection, and it is the part that would
-    /// silently diverge if either kept its own copy. Both live on this type, so it is <c>private</c>;
-    /// what keeps them honest is a test that renders the same command through both and compares bytes.
+    /// On the type rather than at each call site: this switch is the whole of the mode selection, and it
+    /// is the part that would silently diverge if a caller kept its own copy. It is <c>private</c> because
+    /// the only writer lives on this type.
     /// <see cref="HasExpirationValue"/> says whether a numeric operand follows it.
     /// </remarks>
     private ReadOnlySpan<byte> OperandResp
@@ -326,8 +325,8 @@ public readonly struct Expiration : IRespArgument
         if (operand.IsEmpty) return; // Expiration.Default contributes no arguments
 
         // SER101 gates hand-written pre-framed fragments, because nothing validates the claim that the
-        // bytes are correctly framed. These are compile-time constants owned by this type and shared with
-        // the MessageWriter path (OperandResp), so the claim is as checked as it can be - and they are
+        // bytes are correctly framed. These are compile-time constants owned by this type (OperandResp),
+        // so the claim is as checked as it can be - and they are
         // ALREADY framed, so AppendBulk, which frames what it is given, is not the right primitive.
 #pragma warning disable SER101
         handler.AppendFormatted(new RespFragment(operand));

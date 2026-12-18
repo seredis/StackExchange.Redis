@@ -350,10 +350,9 @@ namespace StackExchange.Redis
         /// <summary>Whether this executor can write a contiguous run at all.</summary>
         /// <remarks>
         /// <b>Asked before a batch or transaction is built, not discovered when it is sent.</b> A run
-        /// needs a connection to write to, and the <c>Message</c> shim had none - it reached the server
-        /// through the old pipeline - so a batch composed over it could only fail. Answering the question up
-        /// front lets the caller choose another implementation instead, which is exactly what a
-        /// transitional database with a fallback should do.
+        /// needs a connection to write to, and an executor that has none (a test's fake, say) could only
+        /// fail a batch composed over it. Answering the question up front lets the caller say so before
+        /// anything is built.
         /// <para>
         /// Forwarded rather than assumed by routers, as <see cref="CanCancel"/> is: whether a run can be
         /// written is a property of whatever finally writes it.

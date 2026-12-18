@@ -287,7 +287,7 @@ public readonly struct ValueCondition : IRespArgument
     /// the condition contributes no arguments.
     /// </summary>
     /// <remarks>
-    /// Shared by both writers rather than restated in each; see the equivalent on <see cref="Expiration"/>.
+    /// On the type rather than at each call site; see the equivalent on <see cref="Expiration"/>.
     /// <see cref="IsValueTest"/> and <see cref="IsDigestTest"/> say what follows it, and in which encoding -
     /// those two stay <c>internal</c> because <c>DigestUnitTests</c> asserts on them; this does not.
     /// </remarks>
@@ -414,9 +414,8 @@ public readonly struct ValueCondition : IRespArgument
     /// <param name="reader">The reader, positioned on the reply.</param>
     /// <param name="digest">The parsed digest, when this returns <see langword="true"/>.</param>
     /// <remarks>
-    /// Shared by both readers - the <c>ResultProcessor</c> path and the interpolated surface's handler -
-    /// for the same reason <see cref="KeywordResp"/> is shared by both writers: one copy of the shape
-    /// knowledge, so there is nothing to fall out of step.
+    /// On the type rather than in a handler, for the same reason as <see cref="KeywordResp"/>: one copy of
+    /// the shape knowledge, so there is nothing to fall out of step.
     /// </remarks>
     internal static bool TryReadDigest(in RespReader reader, out ValueCondition? digest)
     {

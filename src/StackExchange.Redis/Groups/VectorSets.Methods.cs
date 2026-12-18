@@ -225,7 +225,7 @@ public static partial class VectorSets
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
     {
-        // the bound spelling is shared with the MessageWriter path; see VectorSets.VectorSetBound
+        // the bound spelling lives in one place; see VectorSets.VectorSetBound
         var from = VectorSets.VectorSetBound(start, exclude, isStart: true);
         var to = VectorSets.VectorSetBound(end, exclude, isStart: false);
 

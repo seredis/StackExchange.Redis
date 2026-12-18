@@ -11,8 +11,7 @@ public readonly partial struct SortedSetPopResult
     /// <param name="reader">The reader, positioned on the reply.</param>
     /// <param name="result">The parsed result, when this returns <see langword="true"/>.</param>
     /// <remarks>
-    /// Shared by both readers - the <c>ResultProcessor</c> path and the interpolated surface's handler -
-    /// so neither can drift; see <see cref="LCSMatchResult.TryRead"/> for the same arrangement.
+    /// On the type rather than in a handler; see <see cref="LCSMatchResult.TryRead"/> for the same arrangement.
     /// </remarks>
     internal static bool TryRead(ref RespReader reader, out SortedSetPopResult result)
     {

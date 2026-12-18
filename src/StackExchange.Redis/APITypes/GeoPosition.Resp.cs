@@ -10,8 +10,7 @@ public readonly partial struct GeoPosition
     /// </summary>
     /// <param name="reader">The reader, positioned on the element.</param>
     /// <remarks>
-    /// Shared by both readers - the <c>ResultProcessor</c> path and the interpolated surface's handler -
-    /// rather than restated in each: anything less than a two-element aggregate of two doubles is a
+    /// On the type rather than in a handler: anything less than a two-element aggregate of two doubles is a
     /// missing member rather than a malformed reply, and that judgement is the whole of the shape.
     /// </remarks>
     internal static GeoPosition? TryRead(ref RespReader reader)

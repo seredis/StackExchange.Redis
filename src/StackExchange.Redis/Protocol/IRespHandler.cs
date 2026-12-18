@@ -3,7 +3,7 @@
 namespace StackExchange.Redis.Protocol
 {
     /// <summary>
-    /// Turns a reply into a result - the <c>ResultProcessor</c> half.
+    /// Turns a reply into a result: v3's <c>ResultProcessor</c>, for one command shape.
     /// </summary>
     /// <typeparam name="TResult">What parsing the reply produces.</typeparam>
     public interface IRespHandler<TResult>

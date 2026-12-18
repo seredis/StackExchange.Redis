@@ -1705,8 +1705,7 @@ namespace StackExchange.Redis.Caching
         /// </summary>
         /// <remarks>
         /// Deliberately separate and not inlined. <see cref="RespReader"/> is a sizeable <c>ref struct</c>,
-        /// and constructing one in a cold branch changes codegen for the whole method - the same reason the
-        /// fallbacks in <c>MessageWriter</c> are split out.
+        /// and constructing one in a cold branch changes codegen for the whole method.
         /// </remarks>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool IsCacheableBehindAttributes(ReadOnlySpan<byte> response)

@@ -744,10 +744,9 @@ namespace StackExchange.Redis
         /// <param name="source">Who owns the frame, when it can be retained rather than copied.</param>
         /// <remarks>
         /// <para>
-        /// <b>An error reply becomes an exception here</b>, which is parity rather than a choice: the
-        /// pipeline this executor replaces converts in <c>ResultProcessor</c> before a payload is ever
-        /// produced, so a caller who catches <see cref="RedisServerException"/> today keeps catching
-        /// it. Left raw, the reply would surface as RESPite's <c>RespException</c> from wherever the
+        /// <b>An error reply becomes an exception here</b>, which is parity rather than a choice: v3
+        /// converted in <c>ResultProcessor</c> before a payload was ever produced, so a caller who catches
+        /// <see cref="RedisServerException"/> keeps catching it. Left raw, the reply would surface as RESPite's <c>RespException</c> from wherever the
         /// handler first read it.
         /// </para>
         /// <para>

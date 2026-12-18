@@ -13,9 +13,8 @@ namespace StackExchange.Redis
     /// </para>
     /// <para>
     /// <b>Distinct from <see cref="RedisLiterals"/></b>, which holds the same tokens as
-    /// <see cref="RedisValue"/>s for the <c>MessageWriter</c> path: those are framed at write time, these
-    /// are framed at compile time. Neither is a wrapper for the other, and the pair is temporary - the
-    /// older one retires with the writer it serves.
+    /// <see cref="RedisValue"/>s: those are framed when they are written, these are framed at compile time.
+    /// Neither is a wrapper for the other.
     /// </para>
     /// <para>
     /// Only tokens that cannot come from somewhere better live here. A keyword that belongs to a value -

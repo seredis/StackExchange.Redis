@@ -34,7 +34,7 @@
         /// <summary>Record that the preamble's effect now holds, having seen it succeed.</summary>
         /// <remarks>
         /// Called when the reply lands, not when the write happens - the same point at which
-        /// <c>ResultProcessor.ScriptLoad</c> records the existing path's belief. Recording on send would
+        /// v3's <c>ResultProcessor.ScriptLoad</c> recorded its belief. Recording on send would
         /// claim an effect the server has not yet confirmed.
         /// </remarks>
         void OnEstablished(IRespPreambleTarget connection);

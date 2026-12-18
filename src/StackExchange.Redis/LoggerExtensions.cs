@@ -373,12 +373,6 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        EventId = 117,
-        Message = "Activating {EndPoint}: reached the connect wait with no connection open")]
-    internal static partial void LogInformationActivatingUndialledServer(this ILogger logger, EndPointLogValue endPoint);
-
-    [LoggerMessage(
-        Level = LogLevel.Information,
         EventId = 115,
         Message = "Merging {EndPoint} into {Survivor}: the same node under two names")]
     internal static partial void LogInformationMergingDuplicateServer(this ILogger logger, EndPointLogValue endPoint, EndPointLogValue survivor);
@@ -576,7 +570,7 @@ internal static partial class LoggerExtensions
         Message = "{Server}: Flushing outbound buffer")]
     internal static partial void LogInformationFlushingOutboundBuffer(this ILogger logger, ServerEndPointLogValue server);
 
-    // ResultProcessor logging methods
+    // Server auto-configuration logging methods
     [LoggerMessage(
         Level = LogLevel.Information,
         EventId = 71,
@@ -679,7 +673,7 @@ internal static partial class LoggerExtensions
         Message = "{Server}: Auto-configured (HELLO) unrecognized server '{ServerName}'; ignoring its version")]
     internal static partial void LogInformationAutoConfiguredHelloUnknownServer(this ILogger logger, ServerEndPointLogValue server, string serverName);
 
-    // PhysicalBridge logging methods
+    // Connection lifecycle logging methods
     [LoggerMessage(
         Level = LogLevel.Information,
         EventId = 87,
@@ -722,7 +716,7 @@ internal static partial class LoggerExtensions
         Message = "{BridgeName}: Connect failed: {ErrorMessage}")]
     internal static partial void LogErrorConnectFailed(this ILogger logger, Exception exception, string bridgeName, string errorMessage);
 
-    // PhysicalConnection logging methods
+    // Socket and TLS logging methods
     [LoggerMessage(
         Level = LogLevel.Error,
         EventId = 94,

@@ -115,9 +115,9 @@ namespace StackExchange.Redis
     // HOW A COMMAND SAYS HOW SAFE IT IS TO REPLAY - the house rule for every group on this surface.
     //
     // The retry category comes from CommandFlagsExtensions.WithDefaultCategory: the same per-command table
-    // the MessageWriter path uses, rather than a constant named at each call site. Two writers agreeing on
-    // the bytes and disagreeing on whether a command is safe to replay is the kind of divergence nothing
-    // would catch, so the table is the single source of truth.
+    // the shipped surface has always used, rather than a constant named at each call site. Two call sites
+    // agreeing on the bytes and disagreeing on whether a command is safe to replay is the kind of divergence
+    // nothing would catch, so the table is the single source of truth.
     //
     // A command whose ARGUMENTS change the answer raises it EXPLICITLY, with WithRetryCategory, before
     // falling through to the table - SORT with STORE, GETEX with a TTL, SET under NX, SCAN past the first

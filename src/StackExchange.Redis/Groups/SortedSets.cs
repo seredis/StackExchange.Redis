@@ -41,8 +41,8 @@ public static partial class SortedSets
 /// <para>
 /// The largest group in the library, and the one with the most formatting the wire cares about and the
 /// caller does not: exclusive bounds carry a <c>(</c>, lexical bounds a <c>[</c>, a descending range
-/// swaps its own limits, and <c>ZADD</c> has six independent option tokens. All of that is shared with
-/// the <c>MessageWriter</c> path rather than restated - a second copy of a bound convention is a silent
+/// swaps its own limits, and <c>ZADD</c> has six independent option tokens. All of that is written once
+/// rather than restated - a second copy of a bound convention is a silent
 /// off-by-one-bound waiting to happen.
 /// </para>
 /// <para>

@@ -11,8 +11,7 @@ public readonly partial struct VectorSetInfo
     /// <param name="info">The parsed info, when this returns <see langword="true"/>.</param>
     /// <remarks>
     /// <para>
-    /// Shared by both readers - the <c>ResultProcessor</c> path and the interpolated surface's handler -
-    /// rather than restated in each. The reason is in the shape: every field is optional and unknown ones
+    /// On the type rather than in a handler, because of the shape: every field is optional and unknown ones
     /// are skipped, so a reader that falls behind does not fail, it silently returns defaults.
     /// </para>
     /// <para>
