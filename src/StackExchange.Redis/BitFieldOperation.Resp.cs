@@ -10,8 +10,7 @@ public readonly partial struct BitFieldOperation
     /// default operation, which is not a valid one.
     /// </summary>
     /// <remarks>
-    /// Shared by both writers - the <c>MessageWriter</c> path and the interpolated one - rather than
-    /// restated in each; the same arrangement <see cref="Expiration"/> uses, and for the same reason.
+    /// On the type rather than at each call site; the same arrangement <see cref="Expiration"/> uses, and for the same reason.
     /// </remarks>
     internal ReadOnlySpan<byte> KindResp => _kind switch
     {
@@ -134,8 +133,7 @@ public readonly partial struct BitFieldEncoding
                 nameof(BitFieldEncoding));
         }
 
-        // payload only: the handler frames what it is given, unlike the MessageWriter path, which is
-        // handed bytes that already carry their own $len
+        // payload only: the handler frames what it is given
         Span<byte> payload = stackalloc byte[3]; // sign, plus at most two digits: widths run 1-64
         int width = Width, len = 1;
         payload[0] = IsSigned ? (byte)'i' : (byte)'u';

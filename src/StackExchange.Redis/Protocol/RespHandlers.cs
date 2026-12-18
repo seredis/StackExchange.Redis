@@ -7,7 +7,7 @@ using RESPite.Messages;
 
 namespace StackExchange.Redis.Protocol
 {
-    /// <summary>Reply handlers for the prototype command surface.</summary>
+    /// <summary>Reply handlers for the command groups.</summary>
     public static class RespHandlers
     {
         /// <summary>Reads a bulk string reply as a <see cref="RedisValue"/>; null stays null.</summary>
@@ -582,8 +582,8 @@ namespace StackExchange.Redis.Protocol
 
             long? IRespHandler<long?>.Parse(ref RespReader reader)
             {
-                // a single-operation BITFIELD still replies with an array; unwrap a unit one, as the
-                // MessageWriter path's NullableInt64Processor does, so the caller sees one value.
+                // a single-operation BITFIELD still replies with an array; unwrap a unit one, as v3's
+                // NullableInt64Processor did, so the caller sees one value.
                 //
                 // "&& !IsNull" is load-bearing: IsAggregate is true for a NULL aggregate too, and RESP3
                 // sends a null as "_" - so unwrapping it moved past the end of the frame and threw

@@ -580,9 +580,7 @@ public static partial class Diagnostics
     /// <summary>Group an <c>INFO</c> payload by its <c>#</c> section headers.</summary>
     /// <param name="text">The reply, or null when the server said nothing.</param>
     /// <remarks>
-    /// <b>One implementation, two callers.</b> <c>ResultProcessor.Info</c> reads the same format for the
-    /// shipped pipeline; keeping the parse here and calling it from there means a deployment cannot be
-    /// described two different ways depending on which pipeline asked. Lines before any header - and any line
+    /// Lines before any header - and any line
     /// with no header above it at all - are "miscellaneous", which is the shipped behaviour and what
     /// callers index by.
     /// </remarks>
@@ -707,7 +705,7 @@ public static partial class Diagnostics
         }
     }
 
-    /// <summary>Reads <c>ROLE</c>; see <c>ResultProcessor.ParseRole</c>.</summary>
+    /// <summary>Reads <c>ROLE</c>; see <see cref="RespParsers.ParseRole"/>.</summary>
     private sealed class RoleHandler : IRespHandler<Role?>
     {
         internal static readonly RoleHandler Instance = new();

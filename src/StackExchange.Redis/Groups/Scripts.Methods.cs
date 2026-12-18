@@ -132,8 +132,8 @@ public static partial class Scripts
     /// <para>
     /// <b>A belief about a server's script cache can always be wrong.</b> <c>SCRIPT FLUSH</c>, a restart,
     /// or a failover to a replica that never saw the load all leave the endpoint believing a script is
-    /// present when it is not - and the reply is <c>NOSCRIPT</c>. The shipped surface repairs this in
-    /// <c>ResultProcessor</c> and re-issues with the body; without the same repair the new surface turns
+    /// present when it is not - and the reply is <c>NOSCRIPT</c>. v3 repaired this in
+    /// <c>ResultProcessor</c> and re-issued with the body; without the same repair this surface would turn
     /// an ordinary, expected event into an exception the caller has to handle.
     /// </para>
     /// <para>

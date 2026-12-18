@@ -224,8 +224,7 @@ namespace StackExchange.Redis.Protocol
         /// <summary>Tokenize literal text into a command and/or arguments.</summary>
         /// <remarks>
         /// Separate and not inlined: this is the uncommon path, and inlining a loop plus an encoder into
-        /// <see cref="AppendLiteral"/> would change codegen for the fast one - the same split, for the same
-        /// reason, as the fallbacks in <c>MessageWriter</c>.
+        /// <see cref="AppendLiteral"/> would change codegen for the fast one.
         /// </remarks>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void AppendLiteralSlow(string value)

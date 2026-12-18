@@ -1267,7 +1267,7 @@ public static partial class SortedSets
         return sortedSets.Context.SendAsync(ref frame, flags, RespHandlers.Inbuilt<TResult>.Require(), cancellationToken);
     }
 
-    /// <summary>A lexical bound, shared with the MessageWriter path.</summary>
+    /// <summary>A lexical bound, spelled as Redis expects it.</summary>
     private static RedisValue Lex(in RedisValue value, Exclude exclude, bool isStart, Order order = Order.Ascending)
         => LexBound(value, exclude, isStart, order);
 

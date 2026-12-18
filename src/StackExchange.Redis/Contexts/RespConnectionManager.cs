@@ -1045,7 +1045,7 @@ namespace StackExchange.Redis
                 reconfigure: true,
                 physicalName: null);
 
-        /// <summary>Open a socket, hand it to the new stack, and bring it up.</summary>
+        /// <summary>Open a socket, hand it to the connection, and bring it up.</summary>
         /// <remarks>
         /// <b>The handshake sets the topology before this returns</b>, which is what keeps the ordering
         /// invariant structural: the endpoint executor publishes the connection and drains its backlog the

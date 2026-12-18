@@ -252,7 +252,7 @@ public static partial class Strings
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
     /// <para>
-    /// Deliberately the <b>most complicated</b> command in the spike, because it is the one that tests
+    /// Deliberately the <b>most complicated</b> of the string commands, because it is the one that tests
     /// the design rather than demonstrating it: between them <paramref name="expiry"/> and
     /// <paramref name="when"/> render anywhere from zero to five extra arguments, so the command's
     /// arity is not known until run time.

@@ -12,8 +12,7 @@ public readonly partial struct GeoRadiusResult
     /// <param name="options">The options the request was made with; they decide the reply's shape.</param>
     /// <remarks>
     /// <para>
-    /// Shared by both readers - the <c>ResultProcessor</c> path and the interpolated surface's handler -
-    /// rather than restated in each. This one earns it twice over: the reply is a flat array of names
+    /// On the type rather than in a handler, because the shape is the hard part: the reply is a flat array of names
     /// with no options at all, and an array of arrays with any of them, in a fixed order that is not the
     /// order the options are declared in.
     /// </para>

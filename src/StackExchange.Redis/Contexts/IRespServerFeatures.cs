@@ -50,8 +50,7 @@
         /// Both halves are useful, which is why this is not simply <c>RedisFeatures GetFeatures(...)</c>.
         /// Choosing between two spellings of a command wants the <see langword="bool"/> - guessing wrong
         /// costs an error, so "not sure" should mean "use the old one". Anything merely sizing a request
-        /// can take <paramref name="features"/> and ignore the return, which is what the
-        /// <c>MessageWriter</c> path does today.
+        /// can take <paramref name="features"/> and ignore the return.
         /// </para>
         /// <para>
         /// <b>The key arrives fully composed.</b> It is used to pick an endpoint, so in a cluster it decides

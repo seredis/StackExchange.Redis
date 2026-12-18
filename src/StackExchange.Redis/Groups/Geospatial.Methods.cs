@@ -540,7 +540,7 @@ public static partial class Geospatial
     /// </summary>
     /// <remarks>
     /// Eight possible option sets, so eight cached instances - the same trick, and the same table
-    /// size, as <c>ResultProcessor.GeoRadiusArray</c>. The projection is built once per instance
+    /// size, as v3's <c>ResultProcessor.GeoRadiusArray</c>. The projection is built once per instance
     /// rather than per call, which is the whole reason this is a class and not a closure.
     /// </remarks>
     private sealed class GeoResultHandler : IRespHandler<ReadOnlyLease<GeoRadiusResult>>, IRespHandler<GeoRadiusResult[]>

@@ -12,9 +12,8 @@ public readonly partial struct LCSMatchResult
     /// <param name="result">The parsed result, when this returns <see langword="true"/>.</param>
     /// <remarks>
     /// <para>
-    /// Shared by both readers - the <c>ResultProcessor</c> path and the interpolated surface's handler -
-    /// rather than restated in each, for the same reason <see cref="Expiration"/> shares its operand
-    /// switch between the two writers: this is the whole of the shape knowledge, and it is exactly the
+    /// On the type rather than in a handler, for the same reason <see cref="Expiration"/> keeps its operand
+    /// switch: this is the whole of the shape knowledge, and it is exactly the
     /// part that would silently diverge if either kept its own copy.
     /// </para>
     /// <para>

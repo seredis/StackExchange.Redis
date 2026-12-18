@@ -256,13 +256,7 @@ public class ArrayGrepRequest
     {
         internal virtual int ArgCount => 2;
 
-        /// <summary>The same predicate, written through the interpolated builder.</summary>
-        /// <remarks>
-        /// A second spelling rather than a shared one, because the two writers have no common interface -
-        /// <c>MessageWriter</c> is a class the classic pipeline owns and
-        /// <see cref="RespRequestBuilder"/> is a <c>ref struct</c>. Two lines each, and
-        /// <c>RespSurfaceArraysParityTests</c> is what keeps them agreeing.
-        /// </remarks>
+        /// <summary>Write this predicate through the interpolated builder.</summary>
         internal abstract void WriteTo(scoped ref RespRequestBuilder handler);
 
         private protected Predicate() { }
@@ -342,9 +336,7 @@ public class ArrayGrepRequest
 
     /// <summary>How many arguments this request renders, including the key.</summary>
     /// <remarks>
-    /// On the request rather than on the message, because both writers need it: the classic one for its
-    /// header and the interpolated one to size the buffer. One count means the two cannot disagree about
-    /// how many tokens they are about to write, which leaves only their order to drift.
+    /// On the request, so <c>ARGREP</c> can declare its argument count up front when it composes the command.
     /// </remarks>
     internal int ArgCount
     {
@@ -367,10 +359,9 @@ public class ArrayGrepRequest
 
     /// <summary>Write everything after the key, through the interpolated builder.</summary>
     /// <remarks>
-    /// <b>The token order is <c>ArrayGrepMessage.WriteImpl</c>'s, and must stay so</b>: the bounds
-    /// swap when the request is reversed, the predicates follow in the order they were added, and the
-    /// three switches then <c>LIMIT</c> come last. <c>ArgCount</c> is shared between the two writers, so
-    /// only the order can drift - which is what the parity test compares.
+    /// <b>The token order is v3's, and must stay so</b>: the bounds swap when the request is reversed,
+    /// the predicates follow in the order they were added, and the three switches then <c>LIMIT</c> come
+    /// last. <see cref="ArgCount"/> must agree with what this writes.
     /// </remarks>
     internal void WriteTail(scoped ref RespRequestBuilder handler)
     {
