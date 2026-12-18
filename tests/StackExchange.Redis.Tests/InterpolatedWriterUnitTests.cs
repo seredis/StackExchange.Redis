@@ -353,12 +353,12 @@ public class InterpolatedWriterUnitTests
         var handler = new RespRequestBuilder(0, 1, ctx, RedisCommand.GET);
         handler.AppendFormatted((RedisKey)"k");
 
-        NotImplementedException? caught = null;
+        NotSupportedException? caught = null;
         try
         {
             _ = ctx.SendAsync<bool>(ref handler, CommandFlags.None, null, cts.Token);
         }
-        catch (NotImplementedException ex)
+        catch (NotSupportedException ex)
         {
             caught = ex;
         }

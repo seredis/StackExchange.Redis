@@ -44,11 +44,15 @@ public class RespTargetSplitTests
         Assert.True(typeof(IRespTarget).IsAssignableFrom(typeof(IServer)));
     }
 
+    /// <summary>A subscriber is not a target at all.</summary>
+    /// <remarks>
+    /// Pub/sub is its own surface, and has no use for composing arbitrary commands; it carried a context that
+    /// threw on every subscriber but none, so it was dropped rather than wired.
+    /// </remarks>
     [Fact]
-    public void ASubscriberKeepsAContextButNoKeyspaceGroups()
+    public void ASubscriberIsNotATarget()
     {
-        Assert.True(typeof(IRespTarget).IsAssignableFrom(typeof(ISubscriber)));
-        Assert.False(typeof(IRespKeyspaceTarget).IsAssignableFrom(typeof(ISubscriber)));
+        Assert.False(typeof(IRespTarget).IsAssignableFrom(typeof(ISubscriber)));
     }
 
     /// <summary>
@@ -56,7 +60,7 @@ public class RespTargetSplitTests
     /// </summary>
     /// <remarks>
     /// The rule this file exists to keep: binding a new group to <see cref="IRespTarget"/> would quietly
-    /// put it back on <c>IServer</c> and <c>ISubscriber</c>, which is the exact regression being prevented
+    /// put it back on <c>IServer</c>, which is the exact regression being prevented
     /// and is a one-word mistake to make.
     /// </remarks>
     [Fact]
@@ -73,6 +77,6 @@ public class RespTargetSplitTests
 
         Assert.True(
             offenders.Length == 0,
-            "these groups bind to IRespTarget, so IServer and ISubscriber offer them: " + string.Join(", ", offenders));
+            "these groups bind to IRespTarget, so IServer offers them: " + string.Join(", ", offenders));
     }
 }
