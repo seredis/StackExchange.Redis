@@ -8,6 +8,15 @@ catalogued in `notes/v3-v4-behaviour-audit.md`.
 
 Last updated: 2026-12-18.
 
+## Release order (decided 2026-12-18)
+
+1. **4.0.0-rc1:** `v4` is squash-merged into `main`, which builds as `4.0.0-rc1` (`version.json` is `4.0-rc1` with
+   `versionHeightOffset: -1`), and is released from `main`. `main`'s own history is already recorded by the merge
+   93bc1eda (`main` at 3.6.0), so the squash applies cleanly.
+2. **NRedisStack on the RC:** its v4 PR (redis/NRedisStack#577) retargets `4.0.0-rc1` and migrates *everything*
+   onto the 4.0 surface, to prove the surface works for a real extension library.
+3. **GA after that migration**, with anything it turns up fixed in 4.0 first, while the API is still unshipped.
+
 ## Decisions waiting on Marc
 
 None open.
@@ -29,7 +38,7 @@ Closed since the last update:
 
 ## Pending work (no decision needed)
 
-- **Absorb `main` by merging**, little and often; resolve each conflict by re-expressing the change in v4
+- **Absorb `main` by merging** (absorbed through 3.6.0 on 2026-12-18, recorded by the merge 93bc1eda), little and often; resolve each conflict by re-expressing the change in v4
   terms and say how in the merge message. **The drift-check command is now misleading:** #3298 and #3355 were
   intent-ports squash-merged onto v4, so ancestry is not joined and `git rev-list --count v4..origin/main`
   overstates. Measure drift from the newest `main` commit the last port covered: the 3.5.0 absorption
@@ -187,6 +196,24 @@ Closed since the last update:
 ## Status
 
 Newest first; closed entries are deleted (this file's git history holds them).
+
+- **2026-12-18: ready for the RC.**
+  - `main` absorbed up to 3.6.0:
+    - #3524: `CommandFlags.PreferAny`, declared last for .NET Framework's enum formatting;
+    - #3525: tests for #3506;
+    - #3527: `VectorSetRange` is never null;
+    - #3528: #3253, #3471, #3241 and #3258, and the #3510 API promotion, so the shipped API matches `main`'s;
+    - the merge 93bc1eda.
+  - #3526: `RespBatch`/`RespTransaction.ExecuteAsync` return `ValueTask`, and `AppendFormatted(double)` is added.
+  - `version.json` is `4.0-rc1` (db7ce214). The docs site carries a pre-release banner, `prerelease_banner` in
+    `docs/_config.yml`, cleared at GA (fc8c1708). `CONTRIBUTING.md` documents the branches: `main` is 4.x, `v3`
+    and `v2` are maintenance, and `v1.2.x` is reference only. `AGENTS.md` describes the v4 architecture.
+  - The alpha packages are unlisted and deprecated on NuGet.
+  - Open:
+    - #3529 and #3531, comments that still described the v3 pipeline as live, and dead code;
+    - #3530, which removes the unused public `RespFrameWriter` and `RespHandlers.NullableValueLease`;
+    - #3532, which rewrites the command skills for the group surface: new commands go on the command groups only,
+      not on `IDatabase`/`IServer` unless that is explicitly asked for.
 
 - **2026-12-18: `preventthreadtheft` works again** (#3517). v4 kept the flag, and its automatic setting under classic
   ASP.NET, but nothing read it, so an awaited operation under a context whose `Post` runs inline resumed on the reader.
