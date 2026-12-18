@@ -155,6 +155,9 @@ namespace StackExchange.Redis
 
         internal System.Net.EndPoint? SlotOwnerForTest(int slot) => _topology.SlotOwner(slot);
 
+        /// <summary>Point a slot at a node, as a <c>MOVED</c> would: a client that has not yet seen a reshard.</summary>
+        internal void MoveSlotForTest(int slot, System.Net.EndPoint endpoint) => _topology.OnSlotMoved(slot, endpoint);
+
         internal EndPoint[] SlotReplicasForTest(int slot)
             => _topology.Owners(slot)?.Replicas ?? Array.Empty<EndPoint>();
 
@@ -1743,6 +1746,19 @@ namespace StackExchange.Redis
         /// </remarks>
         private bool Follow(EndPoint from, in RespRedirect redirect, RespPayloadOperation operation)
         {
+            // Refused while being queued inside MULTI (see RespClientConnection.TryHandOff): never followed, because
+            // a transaction runs on one node and the server will discard it at EXEC. Only the map learns - the
+            // server just said where the slot went - so a retry of the transaction goes to the new owner.
+            if (operation.ExpectsQueuedReceipt)
+            {
+                if (redirect.IsMoved && redirect.Endpoint is { } moved && !Equals(moved, from))
+                {
+                    OnSlotMoved(redirect.Slot, moved);
+                }
+
+                return false;
+            }
+
             if (redirect.IsMoved && redirect.Endpoint is { } target && Equals(target, from))
             {
                 ReconnectAndResend(from, operation);

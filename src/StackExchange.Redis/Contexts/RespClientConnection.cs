@@ -491,6 +491,17 @@ namespace StackExchange.Redis
                 // the hand-off hook is for, and why this needs nothing from RESPite.
                 if (answered.ExpectsQueuedReceipt)
                 {
+                    // ...unless the server refused to queue it because its slot has moved. Never followed: the
+                    // whole transaction runs on one node, and EXEC will answer EXECABORT. But the reason is kept for
+                    // that EXECABORT, and the router is told while the receipt is still expected, so the slot map
+                    // learns where the slot went without the command being re-sent - and a retry reaches the owner.
+                    if (RespRedirect.TryParse(frame, out var refused) && refused.IsMoved)
+                    {
+                        var reader = new RespReader(frame);
+                        answered.MovedWhileQueued = reader.TryMoveNext(checkError: false) ? reader.ReadString() : null;
+                        router(in refused, answered);
+                    }
+
                     answered.ExpectsQueuedReceipt = false;
                     return true;
                 }
