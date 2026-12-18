@@ -64,6 +64,98 @@ await options.ConfigureForAzureWithUserAssignedManagedIdentityAsync(managedIdent
 
 For details and samples see [https://github.com/Azure/Microsoft.Azure.StackExchangeRedis](https://github.com/Azure/Microsoft.Azure.StackExchangeRedis)
 
+## Rotating credentials on a live connection
+
+Token-based authentication (such as Entra ID) means credentials that *expire*; some servers (Azure Managed Redis,
+for example) retire the authentication of long-lived connections unless they re-authenticate in time. Two things
+are needed to keep a multiplexer healthy across rotation:
+
+1. Update `User` / `Password` on the same `ConfigurationOptions` instance that was used to connect; the multiplexer
+   reads it live, so any later *reconnect* automatically authenticates with the current values.
+2. Call `ReauthenticateAsync()` on the multiplexer, which re-issues `AUTH` with those credentials on every
+   *established* connection - including dedicated subscription connections, which cannot be reached via
+   `IServer` commands (those always target the interactive connection):
+
+``` csharp
+options.Password = await GetFreshTokenAsync();
+await muxer.ReauthenticateAsync();
+```
+
+`ReauthenticateAsync` is an extension method on `IConnectionMultiplexer`; it works with the multiplexers this
+library creates (including multi-group connections), and throws `NotSupportedException` for a custom
+implementation or decorator of that interface.
+
+This is best effort: every established connection is attempted, and one that fails (rejects the credentials, or
+drops mid-flight) does not stop or hide the others. The result is the number of connections refreshed; each
+failure is logged as a warning (event id 142) via `ConfigurationOptions.LoggerFactory`, and that connection
+authenticates with the configured credentials when it next reconnects. The returned task only faults if
+connections were attempted and none succeeded (for example, because the server rejects the credentials
+everywhere). Connections that are not currently established are skipped; they pick up the new credentials when
+they connect.
+
+### RESP2 subscription connections
+
+A RESP2 connection with active subscriptions is in subscriber mode, which rejects `AUTH`. By default such
+connections are skipped, and instead rely on the server disconnecting them when their authentication lapses (the
+automatic reconnect then picks up the updated credentials). Under RESP3 - the default where supported -
+subscription connections are re-authenticated in place, avoiding that gap.
+
+Note that on RESP2 the library itself subscribes to the configuration channel
+(`ConfigurationOptions.ConfigurationChannel`, `__Booksleeve_MasterChanged` by default) to hear about primary
+changes. So with the default settings, every RESP2 subscription connection is in subscriber mode, even if the
+application never subscribes to anything. RESP2 subscription connections are only re-authenticated in place if
+that channel is disabled (set to `""`), as the Azure Managed Redis, Redis Cloud and Redis Enterprise defaults do,
+and the application has no active subscriptions on that connection.
+
+If the server *enforces* credential expiry on established connections (vanilla Redis password rotation does
+not; token-enforcing services do), waiting for that disconnect means losing publications at a moment of the
+server's choosing. `ReauthenticateOptions.AllowReconnect` opts into recycling such connections proactively
+instead - an immediate reconnect that authenticates with the fresh credentials and restores the subscriptions,
+trading a brief, *controlled* interruption for the uncontrolled one:
+
+``` csharp
+await muxer.ReauthenticateAsync(ReauthenticateOptions.AllowReconnect);
+```
+
+A connection recycled this way raises `ConnectionFailed` with `FailureType == ConnectionFailureType.Reauthentication`.
+That is expected and does not indicate a fault; if you alert on `ConnectionFailed`, filter it out.
+
+Whether a RESP2 subscription connection is in subscriber mode is judged from the subscription counts the server
+last reported, so it can briefly be wrong - for example while a `SUBSCRIBE` is still in flight, or when the
+connection holds only sharded (`SSUBSCRIBE`) subscriptions, which the server counts separately. A connection
+misjudged as interactive is sent an in-place `AUTH`, which the server rejects; that is logged as a warning (event id 142)
+and the connection is *not* recycled, even with `AllowReconnect`, so it keeps its old credentials until it next
+reconnects. If that matters, call `ReauthenticateAsync` again: the counts will by then have caught up.
+
+### Multi-group connections
+
+For a multi-group connection (`ConnectGroupAsync`), `ReauthenticateAsync` refreshes every member, not just the
+active one, so that a standby does not fail over unauthenticated. Each member reads its credentials from its own
+`ConfigurationOptions` (the one passed in its `ConnectionGroupMember`), so update the credentials on *each*
+member's options before calling it. As for a single multiplexer, this is best effort: a member that fails (for
+example, one with no credentials configured) is logged and skipped, and the call only faults if no member could
+be refreshed at all.
+
+### Existing ad-hoc `AUTH` callers
+
+Code written before this API typically rotates credentials with an ad-hoc command per server -
+`server.Execute("AUTH", user, password)` - which only ever reaches the interactive connection. The library now
+recognises an ad-hoc `AUTH` issued against an `IServer` and automatically shadows it onto that server's
+dedicated subscription connection wherever `ReauthenticateAsync` would have re-authenticated it in place
+(RESP3, or RESP2 without active subscriptions), so such callers get the subscription-connection refresh without
+code changes.
+
+A few things to be aware of:
+
+- The shadow is best-effort: the caller's result reflects only their own command. If the shadow fails, a warning
+  is logged (event id 141) via `ConfigurationOptions.LoggerFactory`, and the subscription connection will
+  authenticate with the configured credentials when it next reconnects.
+- The RESP2 subscriber-mode gap above still applies; `ReauthenticateAsync` with `AllowReconnect` remains the
+  complete answer.
+- *Every* ad-hoc `AUTH` against an `IServer` is shadowed, including one used to switch to a different user; the
+  subscription connection then also runs as that user until it next reconnects (when it reverts to the
+  configured credentials).
+
 ## Client certificates
 
 If the server is configured to require a client certificate, this can be supplied in multiple ways.
@@ -91,6 +183,64 @@ Alternatively, in advanced scenarios: to provide your own custom client-certific
 can be used; this uses the normal
 [`LocalCertificateSelectionCallback`](https://learn.microsoft.com/dotnet/api/system.net.security.remotecertificatevalidationcallback)
 API.
+
+If you rotate client certificates and need to know whether a particular certificate worked (for example, to fall back to a
+known-good certificate), subscribe to `options.ConnectionAttemptCompleted` *before* connecting. It is raised once for every
+physical connection attempt, including every failed reconnect (unlike `ConnectionFailed`, which is raised once until the
+connection is restored), and identifies the client certificate used for that attempt by subject, issuer and thumbprint:
+
+``` csharp
+options.ConnectionAttemptCompleted += (sender, e) =>
+{
+    if (e.ClientCertificateThumbprintSha256 is not { } thumbprint) return; // no client certificate involved
+
+    if (e.IsSuccess) RecordSuccess(thumbprint, e.SequenceNumber);
+    else if (IsLikelyClientCertificateRejection(e)) RecordSuspectedRejection(thumbprint, e.SequenceNumber);
+    // anything else (socket connect, server certificate, a wrong password, ...) says nothing about the client certificate
+};
+
+static bool IsLikelyClientCertificateRejection(ConnectionAttemptCompletedEventArgs e)
+    => !e.IsSuccess
+    && e.ServerCertificateAccepted == true // the server certificate was fine...
+    && ((e.Stage == ConnectionAttemptStage.Tls && e.FailureType == ConnectionFailureType.AuthenticationFailure) // TLS 1.2
+        || (e.Stage == ConnectionAttemptStage.Handshake // TLS 1.3
+            && e.FailureType is ConnectionFailureType.SocketClosed or ConnectionFailureType.SocketFailure));
+```
+
+`e.Stage` says how far the attempt got: `Connect`, `Tunnel`, `Tls`, `Handshake`, or `Established` on success. Telling a rejected
+client certificate apart from other failures needs both the stage and the failure type:
+
+- With TLS 1.2, the server rejects the certificate during the TLS handshake: `Tls` + `AuthenticationFailure`.
+- With TLS 1.3, the client's TLS handshake completes *before* the server rejects the certificate, so the rejection surfaces
+  during the Redis handshake that follows. How it surfaces depends on the platform's TLS stack: as the server hanging up,
+  `Handshake` + `SocketClosed` (seen on Linux), or as a failed read, `Handshake` + `SocketFailure`, whose exception describes
+  the server's TLS alert (seen on Windows).
+- A wrong password or ACL problem is the server *replying* with an error during the Redis handshake: `Handshake` +
+  `AuthenticationFailure`. That says nothing about the certificate, and must not count against it.
+- An attempt that the library abandons itself, for example to retry the initial connect, reports `ConnectionDisposed` at
+  whatever stage it had reached. That also says nothing about the certificate.
+
+Treat the classification as a lower bound: if the library abandons an attempt at the same moment the server rejects the
+certificate, the attempt is reported as abandoned, and the rejection is not seen.
+
+Even so, `SocketClosed` and `SocketFailure` are weak signals: server restarts, connection resets, `maxclients` and network
+interruptions look the same. If you act on it, for example by falling back to an older certificate:
+
+- **require corroboration**, such as several consecutive suspected rejections of the same certificate, rather than reacting to
+  one;
+- **keep retrying the primary certificate** periodically, so that a fallback is never permanent;
+- **check the fallback certificate's expiry** before using it, and consider whether falling back is acceptable at all: certificates
+  are often rotated because the old one is expiring or compromised;
+- **don't assume ordering**: handlers run on worker threads, so outcomes can arrive out of order, concurrently, or after the next
+  attempt has already selected its certificate. Use `e.SequenceNumber` (or `e.CompletedTimeUtc`) to order them.
+
+The same event also describes the server side of TLS: `e.TlsHostName` is the host name sent as SNI (which can differ from
+`e.EndPoint`), and `e.ServerCertificatePolicyErrors`, `e.ServerCertificateChainStatus` and `e.ServerCertificateAccepted` report
+what the platform found when validating the server certificate, and what was decided.
+
+Two cautions: the SHA-1 `e.ClientCertificateThumbprint` identifies a certificate but is not a basis for trust decisions (prefer
+`e.ClientCertificateThumbprintSha256`), and certificate subjects can contain tenant or personal identifiers, so consider that
+before logging them.
 
 ## User certificates with implicit user authentication
 

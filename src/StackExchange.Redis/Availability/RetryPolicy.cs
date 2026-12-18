@@ -166,6 +166,13 @@ public class RetryPolicy
             return result;
         }
 
+        if (fault.IsMovedTransaction)
+        {
+            // a transient routing fault rather than a server failure (the breaker sees EXECABORT, and ignores
+            // it); the new owner of the slot is in the same deployment, so there is nowhere to fail over to
+            return RetryResult.SameServer;
+        }
+
         // do not retry
         return RetryResult.None;
     }

@@ -5,7 +5,7 @@ services:
     build:
       context: .docker/Redis
       args:
-        CLIENT_LIBS_TEST_IMAGE: ${CLIENT_LIBS_TEST_IMAGE:-redislabs/client-libs-test:custom-30445126297-debian}
+        CLIENT_LIBS_TEST_IMAGE: ${CLIENT_LIBS_TEST_IMAGE:-redislabs/client-libs-test:8.12.2}
       additional_contexts:
          configs: .
     platform: linux
@@ -28,3 +28,12 @@ services:
     ports:
       - 7015:7015 # Cluster
       - 8001:8001 # Admin
+  twemproxy:
+    build:
+      context: .docker/Twemproxy
+    platform: linux
+    depends_on:
+      redis:
+        condition: service_started
+    ports:
+      - 7016:7016 # twemproxy, in front of 6379

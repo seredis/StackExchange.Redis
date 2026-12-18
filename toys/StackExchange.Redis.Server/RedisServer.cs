@@ -149,6 +149,39 @@ namespace StackExchange.Redis.Server
             Log($"failover: {Format.ToString(replica)} promoted, {demoted.Host}:{demoted.Port} demoted");
         }
 
+        /// <summary>
+        /// Makes <paramref name="node"/> replicate <paramref name="primary"/> - or a primary again, when <paramref name="primary"/>
+        /// is <c>null</c> - as <c>REPLICAOF</c> does on a standalone server. Nothing is announced and no connection is dropped;
+        /// a client finds out from <c>ROLE</c> or <c>INFO replication</c>, or not at all. Both nodes are left serving
+        /// the whole keyspace, as every standalone node does - including one added by <see cref="AddEmptyNode(EndPoint, NodeFlags)"/>,
+        /// which otherwise owns no slots and would redirect every key.
+        /// </summary>
+        public void SetReplicaOf(EndPoint node, EndPoint primary)
+        {
+            if (ServerType == ServerType.Cluster) throw new InvalidOperationException($"Server mode is {ServerType}; use {nameof(Failover)}");
+            if (!TryGetNode(node ?? throw new ArgumentNullException(nameof(node)), out var target)) throw new KeyNotFoundException($"Node not found: {Format.ToString(node)}");
+            Node primaryNode = null;
+            if (primary is not null)
+            {
+                if (!TryGetNode(primary, out primaryNode)) throw new KeyNotFoundException($"Node not found: {Format.ToString(primary)}");
+                if (ReferenceEquals(primaryNode, target)) throw new ArgumentException("A node cannot replicate itself", nameof(primary));
+            }
+
+            target.UpdateSlots(null);
+            if (primaryNode is null)
+            {
+                target.PrimaryId = null;
+                target.Flags &= ~NodeFlags.Replica;
+            }
+            else
+            {
+                primaryNode.UpdateSlots(null);
+                target.PrimaryId = primaryNode.Id;
+                target.Flags |= NodeFlags.Replica;
+            }
+            Log($"replicaof: {Format.ToString(node)} now replicates {(primary is null ? "no one" : Format.ToString(primary))}");
+        }
+
         public bool Migrate(Span<byte> key, EndPoint to) => Migrate(ServerSelectionStrategy.GetClusterSlot(key), to);
         public bool Migrate(in RedisKey key, EndPoint to) => Migrate(GetHashSlot(key), to);
 
@@ -511,14 +544,55 @@ namespace StackExchange.Redis.Server
         public string Password { get; set; } = "";
 
         /// <summary>
-        /// When set, every command is rejected with a <c>LOADING</c> error, mimicking a server that is
-        /// still loading its dataset into memory.
+        /// When set, commands are rejected with <c>LOADING</c>, mimicking a server that is still loading
+        /// its dataset into memory. The commands Redis still answers in that state are allowed through;
+        /// see <see cref="IsAllowedWhileLoading"/>. Applies to every node. A single node can be loading
+        /// on its own via <see cref="Node.IsLoading"/>.
         /// </summary>
         public bool IsLoading { get; set; }
 
+        /// <summary>
+        /// Commands Redis accepts while loading the dataset (<c>LOADING</c> / <c>CMD_LOADING</c> in
+        /// upstream <c>src/commands/*.json</c>). <c>PING</c> is deliberately absent: Redis refuses it
+        /// while loading, and the client uses it as a keepalive/tracer that surfaces <c>LOADING</c>.
+        /// </summary>
+        internal static bool IsAllowedWhileLoading(RedisCommand command) => command is
+            RedisCommand.AUTH
+            or RedisCommand.HELLO
+            or RedisCommand.INFO
+            or RedisCommand.CONFIG
+            or RedisCommand.REPLICAOF
+            or RedisCommand.SLAVEOF
+            or RedisCommand.COMMAND
+            or RedisCommand.SHUTDOWN
+            or RedisCommand.DEBUG
+            or RedisCommand.ECHO
+            or RedisCommand.SELECT
+            or RedisCommand.SUBSCRIBE
+            or RedisCommand.PSUBSCRIBE
+            or RedisCommand.SSUBSCRIBE
+            or RedisCommand.UNSUBSCRIBE
+            or RedisCommand.PUNSUBSCRIBE
+            or RedisCommand.SUNSUBSCRIBE
+            or RedisCommand.PUBLISH
+            or RedisCommand.SPUBLISH
+            or RedisCommand.CLIENT
+            or RedisCommand.ROLE
+            or RedisCommand.CLUSTER
+            or RedisCommand.TIME
+            or RedisCommand.READONLY
+            or RedisCommand.MULTI
+            or RedisCommand.EXEC
+            or RedisCommand.DISCARD
+            or RedisCommand.WATCH
+            or RedisCommand.UNWATCH
+            or RedisCommand.QUIT
+            or RedisCommand.LATENCY
+            or RedisCommand.SLOWLOG;
+
         public override TypedRedisValue Execute(RedisClient client, in RedisRequest request)
         {
-            if (IsLoading)
+            if ((IsLoading || client.Node is { IsLoading: true }) && !IsAllowedWhileLoading(request.KnownCommand))
             {
                 return TypedRedisValue.Error("LOADING");
             }
@@ -625,23 +699,52 @@ namespace StackExchange.Redis.Server
             client.IsAuthenticated = isAuthed;
             client.Name = name;
 
-            var reply = TypedRedisValue.Rent(14, out var span, RespPrefix.Map);
+            var extras = HelloExtraFields;
+            var reply = TypedRedisValue.Rent(14 + (2 * extras.Count), out var span, RespPrefix.Map);
             span[0] = TypedRedisValue.BulkString("server");
-            span[1] = TypedRedisValue.BulkString("redis");
+            span[1] = TypedRedisValue.BulkString(HelloServerName);
             span[2] = TypedRedisValue.BulkString("version");
-            span[3] = TypedRedisValue.BulkString(VersionString);
-            span[4] = TypedRedisValue.BulkString("proto");
-            span[5] = TypedRedisValue.Integer(proto32);
-            span[6] = TypedRedisValue.BulkString("id");
-            span[7] = TypedRedisValue.Integer(client.Id);
-            span[8] = TypedRedisValue.BulkString("mode");
-            span[9] = TypedRedisValue.BulkString(ServerModeValue);
-            span[10] = TypedRedisValue.BulkString("role");
-            span[11] = TypedRedisValue.BulkString(GetPrimaryOf(client?.Node) is null ? "master" : "replica");
-            span[12] = TypedRedisValue.BulkString("modules");
-            span[13] = TypedRedisValue.EmptyArray(RespPrefix.Array);
+            span[3] = TypedRedisValue.BulkString(HelloVersionString);
+            int index = 4;
+            foreach (var pair in extras)
+            {
+                span[index++] = TypedRedisValue.BulkString(pair.Key);
+                span[index++] = TypedRedisValue.BulkString(pair.Value);
+            }
+            span[index++] = TypedRedisValue.BulkString("proto");
+            span[index++] = TypedRedisValue.Integer(proto32);
+            span[index++] = TypedRedisValue.BulkString("id");
+            span[index++] = TypedRedisValue.Integer(client.Id);
+            span[index++] = TypedRedisValue.BulkString("mode");
+            span[index++] = TypedRedisValue.BulkString(HelloModeValue);
+            span[index++] = TypedRedisValue.BulkString("role");
+            span[index++] = TypedRedisValue.BulkString(GetPrimaryOf(client?.Node) is null ? "master" : "replica");
+            span[index++] = TypedRedisValue.BulkString("modules");
+            span[index] = TypedRedisValue.EmptyArray(RespPrefix.Array);
             return reply;
         }
+
+        /// <summary>
+        /// The <c>server</c> reported by <c>HELLO</c>; Redis (and Garnet) report <c>redis</c>, Valkey reports <c>valkey</c>.
+        /// </summary>
+        protected virtual string HelloServerName => "redis";
+
+        /// <summary>
+        /// The <c>version</c> reported by <c>HELLO</c>; this is the Redis API version when <see cref="HelloServerName"/>
+        /// is <c>redis</c>, but Valkey reports its own version here.
+        /// </summary>
+        protected virtual string HelloVersionString => VersionString;
+
+        /// <summary>
+        /// Additional fields reported by <c>HELLO</c> (Garnet adds <c>garnet_version</c>, for example).
+        /// </summary>
+        protected virtual IReadOnlyList<KeyValuePair<string, string>> HelloExtraFields => [];
+
+        /// <summary>
+        /// The <c>mode</c> reported by <c>HELLO</c>; by default the same as <c>INFO</c>'s <c>redis_mode</c>, but a
+        /// proxy can disagree with itself (see #3284), so tests can override this independently.
+        /// </summary>
+        protected virtual string HelloModeValue => ServerModeValue;
 
         [RedisCommand(-3)]
         protected virtual TypedRedisValue Sadd(RedisClient client, in RedisRequest request)
@@ -1019,22 +1122,27 @@ namespace StackExchange.Redis.Server
         {
             if (!IsClusterEnabled(out TypedRedisValue fault)) return fault;
 
+            // Lock-free, so the topology can change under us (e.g. Migrate from a test while the client's own
+            // reconfigure asks). Read each node's ranges exactly once and size the reply from that snapshot:
+            // counting from one read and filling from another leaves the array too long when two ranges merge,
+            // and a nil element faults the writer - and with it the client's connection.
+            var snapshot = new List<(Node Node, SlotRange[] Ranges)>();
             int count = 0, index = 0;
-            foreach (var pair in _nodes)
+            foreach (var pair in _nodes.OrderBy(x => x.Key, EndPointComparer.Instance))
             {
-                count += pair.Value.Slots.Length;
+                var ranges = pair.Value.Slots.ToArray();
+                snapshot.Add((pair.Value, ranges));
+                count += ranges.Length;
             }
             var perspective = client?.Node ?? (TryGetNode(DefaultEndPoint, out var fallback) ? fallback : null);
             var slots = TypedRedisValue.Rent(count, out var slotsSpan, RespPrefix.Array);
-            foreach (var pair in _nodes.OrderBy(x => x.Key, EndPointComparer.Instance))
+            foreach (var (node, ranges) in snapshot)
             {
-                var node = pair.Value;
                 // a slot range names its primary first and then every replica of that primary; a replica
                 // serves no ranges itself, so it is reported here or not at all
                 var replicas = GetReplicasOf(node);
-                foreach (var range in node.Slots)
+                foreach (var range in ranges)
                 {
-                    if (index >= count) break; // someone changed things while we were working
                     slotsSpan[index++] = TypedRedisValue.Rent(3 + replicas.Count, out var slotSpan, RespPrefix.Array);
                     slotSpan[0] = TypedRedisValue.Integer(range.From);
                     slotSpan[1] = TypedRedisValue.Integer(range.To);
@@ -1266,6 +1374,13 @@ namespace StackExchange.Redis.Server
             private readonly RedisServer _server;
             public RedisServer Server => _server;
             public NodeFlags Flags { get; internal set; }
+
+            /// <summary>
+            /// When set, this node rejects commands with <c>LOADING</c>, except the ones Redis still answers
+            /// while it is loading the dataset. Independent of <see cref="RedisServer.IsLoading"/>, which
+            /// applies to every node.
+            /// </summary>
+            public bool IsLoading { get; set; }
             public Node(RedisServer server, EndPoint endpoint, NodeFlags flags)
             {
                 Host = GetHost(endpoint, out var port);

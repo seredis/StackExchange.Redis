@@ -102,7 +102,16 @@ jobs:
         run: |
           apt-get update
           apt-get install curl gpg lsb-release libgomp1 jq -y
-          curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg
+          # Redis replaced their package signing key on 2026-12-16 (the old one was compromised). Check the
+          # fingerprint, so that another change of key fails here and gets looked at; the published value is at
+          # https://redis.io/docs/latest/operate/oss_and_stack/install/install-stack/apt/
+          REDIS_KEY_FPR=7D18B3118601AE8E7164060C1DAFBC586C45B649
+          curl -fsSL https://packages.redis.io/keys/deb -o /tmp/redis-signing-key.asc
+          ACTUAL_FPR=$(gpg --show-keys --with-colons /tmp/redis-signing-key.asc | awk -F: '$1 == "fpr" { print $10 }')
+          if [ "$ACTUAL_FPR" != "$REDIS_KEY_FPR" ]; then
+            echo "unexpected Redis signing key: $ACTUAL_FPR" >&2; exit 1
+          fi
+          gpg --dearmor --yes -o /usr/share/keyrings/redis-archive-keyring.gpg /tmp/redis-signing-key.asc
           chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/redis.list
           apt-get update
@@ -225,7 +234,10 @@ jobs:
         run: |
           $exitCode = 0
           foreach ($tfm in @("net10.0", "net481")) {
-            dotnet test tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj --no-build -c Release -f $tfm --logger trx --logger GitHubActions --results-directory ./test-results/ /p:CI=true
+            # Microsoft.Testing.Platform `dotnet test` (selected in global.json); the GitHub Actions reporter is a platform
+            # extension that is off by default, and the TRX report feeds dorny/test-reporter below (the platform's
+            # reporter, not xunit's --report-xunit-trx, which truncated the file in 4.0.2)
+            dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj --no-build -c Release -f $tfm --results-directory ./test-results/ --report-trx --report-github --report-github-summary-include-passed false --report-github-summary-include-skipped false
             if ($LASTEXITCODE -ne 0) {
               $exitCode = $LASTEXITCODE
             }

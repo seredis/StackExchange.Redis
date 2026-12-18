@@ -95,6 +95,85 @@ namespace StackExchange.Redis
 
         private int failureReported;
 
+        // one terminal outcome per physical attempt (see ConfigurationOptions.ConnectionAttemptCompleted); deliberately
+        // separate from failureReported, which only fires for the bridge's *current* connection
+        private int _attemptOutcomeReported;
+        private X509Certificate? _clientCertificate; // only captured when someone is listening for attempt outcomes
+        private string? _tlsHostName; // the host we asked TLS to authenticate (and send as SNI), if we performed TLS
+        private ServerCertificateCheck? _serverCertificateCheck; // only captured when someone is listening for attempt outcomes
+        private volatile ConnectionAttemptStage _attemptStage = ConnectionAttemptStage.Connect;
+
+        internal void ReportAttemptOutcome(bool isSuccess, ConnectionFailureType failureType, Exception? exception)
+        {
+            if (Interlocked.CompareExchange(ref _attemptOutcomeReported, 1, 0) != 0) return;
+            var clientCertificate = Interlocked.Exchange(ref _clientCertificate, null); // nothing to gain from keeping it
+            // This runs on the connection's own path (including establishing a healthy connection), so nothing that merely
+            // *observes* the attempt may be allowed to throw into it.
+            try
+            {
+                ReportAttemptOutcomeCore(isSuccess, failureType, exception, clientCertificate);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex.Message);
+            }
+        }
+
+        private void ReportAttemptOutcomeCore(bool isSuccess, ConnectionFailureType failureType, Exception? exception, X509Certificate? clientCertificate)
+        {
+            if (BridgeCouldBeNull is { } bridge)
+            {
+                var stage = isSuccess ? ConnectionAttemptStage.Established : _attemptStage;
+                bridge.Multiplexer.OnConnectionAttemptCompleted(
+                    bridge.ServerEndPoint.EndPoint,
+                    connectionType,
+                    isSuccess,
+                    stage,
+                    failureType,
+                    exception,
+                    clientCertificate,
+                    _tlsHostName,
+                    Volatile.Read(ref _serverCertificateCheck),
+                    _physicalName);
+            }
+        }
+
+        // capture what was selected, so that a failed handshake can still say which certificate it used
+        private LocalCertificateSelectionCallback ObserveClientCertificate(LocalCertificateSelectionCallback selector)
+            => (sender, targetHost, localCertificates, remoteCertificate, acceptableIssuers) =>
+            {
+                var selected = selector(sender, targetHost, localCertificates, remoteCertificate, acceptableIssuers);
+                _clientCertificate = selected;
+                return selected;
+            };
+
+        // capture what the platform thought of the server certificate, and what was decided; SslStream does not expose
+        // this afterwards, and an AuthenticationException only describes it in (TFM-specific) message text
+        private RemoteCertificateValidationCallback ObserveServerCertificate(RemoteCertificateValidationCallback? validator)
+            => (sender, certificate, chain, sslPolicyErrors) =>
+            {
+                var chainStatus = X509ChainStatusFlags.NoError;
+                if (chain is not null)
+                {
+                    foreach (var status in chain.ChainStatus)
+                    {
+                        chainStatus |= status.Status;
+                    }
+                }
+
+                // with no callback configured, this is the platform default: accept only a certificate without errors
+                var accepted = validator is null ? sslPolicyErrors == SslPolicyErrors.None : validator(sender, certificate, chain, sslPolicyErrors);
+                Volatile.Write(ref _serverCertificateCheck, new ServerCertificateCheck(sslPolicyErrors, chainStatus, accepted));
+                return accepted;
+            };
+
+        private static void OnTlsFault(PhysicalBridge bridge, Exception ex)
+        {
+            Debug.WriteLine(ex.Message);
+            bridge.Multiplexer.SetAuthSuspect(ex);
+            bridge.Multiplexer.Logger?.LogErrorConnectionIssue(ex, ex.Message);
+        }
+
         private int clientSentQuit;
 
         private int lastWriteTickCount, lastReadTickCount, lastBeatTickCount;
@@ -115,8 +194,47 @@ namespace StackExchange.Redis
         /// </summary>
         private Stream? _ioStream;
 
+        // Set when a stream is adopted (InitOutput) and never cleared, mirroring _transportAdopted:
+        // Shutdown nulls _ioStream, and RecordConnectionFailed needs to know a stream existed to
+        // attribute the failure.
+        private bool _streamAdopted;
+
         private Socket? _socket;
+
+        /// <summary>
+        /// Where this connection is for, as decided when it started: the endpoint, or a <c>MOVING</c>'s named
+        /// replacement. Read once, because the handoff target expires, and a tunnel is told it twice.
+        /// </summary>
+        private EndPoint? _connectTo;
         internal Socket? VolatileSocket => Volatile.Read(ref _socket);
+
+        /// <summary>
+        /// The endpoint this connection actually reached: the socket's, or what a tunnel-supplied transport reports.
+        /// </summary>
+        internal EndPoint? RemoteEndPoint => VolatileSocket?.RemoteEndPoint ?? TransportRemoteEndPoint(Volatile.Read(ref _transport));
+
+        /// <summary>
+        /// What a tunnel-supplied transport reports as its remote endpoint. That is user code, read during the
+        /// handshake and on the read loop, so a failure reads as unknown (null) rather than failing the connection.
+        /// An IPv4-mapped IPv6 address is reported as the IPv4 address it maps, so it compares equal to what an
+        /// IPv4 host name resolves to.
+        /// </summary>
+        private static EndPoint? TransportRemoteEndPoint(RESPite.Transports.DuplexTransport? transport)
+        {
+            if (transport is null) return null;
+            EndPoint? reported;
+            try
+            {
+                reported = transport.RemoteEndPoint;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+            return reported is IPEndPoint { Address.IsIPv4MappedToIPv6: true } mapped
+                ? new IPEndPoint(mapped.Address.MapToIPv4(), mapped.Port)
+                : reported;
+        }
 
         /// <summary>
         /// Whether this connection is encrypted, however that came about.
@@ -160,6 +278,7 @@ namespace StackExchange.Redis
             // resolved once here rather than per frame: readers are created for every reply, and the
             // route to the multiplexer is a weak reference plus two hops
             _readerServices = bridge.Multiplexer.ReaderServices;
+            _maxReplySize = bridge.Multiplexer.RawConfig.MaxReplySize;
             ChannelPrefix = bridge.Multiplexer.ChannelPrefix;
             if (ChannelPrefix?.Length == 0) ChannelPrefix = null; // null tests are easier than null+empty
             var endpoint = bridge.ServerEndPoint.EndPoint;
@@ -238,6 +357,7 @@ namespace StackExchange.Redis
                 Trace($"handoff: connecting to {Format.ToString(handoffTarget)} in place of {Format.ToString(endpoint)}");
                 connectTo = handoffTarget;
             }
+            _connectTo = connectTo;
             if (tunnel is not null)
             {
                 // A transport tunnel replaces the socket outright (the widest form of the existing
@@ -247,7 +367,8 @@ namespace StackExchange.Redis
                 RESPite.Transports.DuplexTransport? transport;
                 try
                 {
-                    transport = await tunnel.ConnectTransportAsync(endpoint, bridge.ConnectionType, new(rawConfig), CancellationToken.None).ForAwait();
+                    // told the handoff target too, so a transport can follow a MOVING as the socket path does
+                    transport = await tunnel.ConnectTransportAsync(endpoint, connectTo, bridge.ConnectionType, new(rawConfig), CancellationToken.None).ForAwait();
                 }
                 catch (Exception ex)
                 {
@@ -268,7 +389,8 @@ namespace StackExchange.Redis
                 }
                 else
                 {
-                    connectTo = await tunnel.GetSocketConnectEndpointAsync(endpoint, CancellationToken.None).ForAwait();
+                    // told where we would dial: a pass-through tunnel then dials it, and a proxy dials itself
+                    connectTo = await tunnel.GetSocketConnectEndpointAsync(endpoint, connectTo, CancellationToken.None).ForAwait();
                 }
             }
             if (connectTo is not null)
@@ -341,7 +463,7 @@ namespace StackExchange.Redis
                 catch (ObjectDisposedException ex)
                 {
                     log?.LogErrorSocketShutdown(ex, new(endpoint));
-                    try { RecordConnectionFailed(ConnectionFailureType.UnableToConnect, isInitialConnect: true); }
+                    try { RecordConnectionFailed(ConnectionFailureType.UnableToConnect, ex, isInitialConnect: true); }
                     catch (Exception inner)
                     {
                         ConnectionMultiplexer.TraceWithoutContext(inner.Message);
@@ -350,7 +472,7 @@ namespace StackExchange.Redis
                 catch (Exception outer)
                 {
                     ConnectionMultiplexer.TraceWithoutContext(outer.Message);
-                    try { RecordConnectionFailed(ConnectionFailureType.UnableToConnect, isInitialConnect: true); }
+                    try { RecordConnectionFailed(ConnectionFailureType.UnableToConnect, outer, isInitialConnect: true); }
                     catch (Exception inner)
                     {
                         ConnectionMultiplexer.TraceWithoutContext(inner.Message);
@@ -405,6 +527,7 @@ namespace StackExchange.Redis
             var output = Interlocked.Exchange(ref _output, null); // compare to the critical read
             var socket = Interlocked.Exchange(ref _socket, null);
             var transport = Interlocked.Exchange(ref _transport, null);
+            var ioStream = Interlocked.Exchange(ref _ioStream, null);
 
             if (output != null)
             {
@@ -424,6 +547,16 @@ namespace StackExchange.Redis
             {
                 try { transport.DisposeAsync().AsTask().RedisFireAndForget(); } catch { }
             }
+
+            // A socketless tunnel stream (GetSocketConnectEndpointAsync -> null, BeforeAuthenticateAsync
+            // -> Stream) has no socket whose disposal tears it down: the stream IS the connection, so it
+            // must be disposed here or the tunnel's transport leaks. For socket-backed streams this is
+            // belt-and-braces beside the socket disposal above. _streamAdopted stays true for failure
+            // attribution; the read loops observe the null as EOF (Stream.Null).
+            if (ioStream != null)
+            {
+                try { ioStream.Dispose(); } catch { }
+            }
         }
 
         public void Dispose()
@@ -435,6 +568,7 @@ namespace StackExchange.Redis
                 Trace("Disconnected");
                 RecordConnectionFailed(ConnectionFailureType.ConnectionDisposed);
             }
+            ReportAttemptOutcome(isSuccess: false, ConnectionFailureType.ConnectionDisposed, null); // backstop for attempts abandoned without a recorded failure
             OnCloseEcho();
             // ReSharper disable once GCSuppressFinalizeForTypeWithoutDestructor
             GC.SuppressFinalize(this);
@@ -484,10 +618,11 @@ namespace StackExchange.Redis
 
             Exception? outerException = innerException;
             IdentifyFailureType(innerException, ref failureType);
+            ReportAttemptOutcome(isSuccess: false, failureType, innerException); // no-op if already established (or already reported)
             var bridge = BridgeCouldBeNull;
             Message? nextMessage;
 
-            if (_ioStream is not null || isInitialConnect) // if *we* didn't burn the pipe: flag it
+            if (_streamAdopted || _transportAdopted || isInitialConnect) // if *we* didn't burn the pipe: flag it
             {
                 if (failureType == ConnectionFailureType.InternalFailure && innerException is not null)
                 {
@@ -615,6 +750,14 @@ namespace StackExchange.Redis
             }
 
             var ex = innerException is RedisException ? innerException : outerException;
+            if (ex is not RedisException)
+            {
+                // the detailed exception above is built once, for the bridge's *current* connection; a repeat
+                // report for the same connection, or one the bridge has already replaced, must still fail
+                // whatever is queued - and with a RedisConnectionException, not the raw transport fault, nor
+                // (when there is no exception at all, e.g. EOF) a TaskCanceledException nobody asked for (#3283)
+                ex = new RedisConnectionException(failureType, CommandFlags.None, failureType + " on " + ToString(), innerException);
+            }
 
             nextMessage = Interlocked.Exchange(ref _awaitingToken, null);
             if (nextMessage is not null)
@@ -924,6 +1067,7 @@ namespace StackExchange.Redis
             syncTimeoutDetected = 0;
             var now = Environment.TickCount;
             Interlocked.Exchange(ref lastBeatTickCount, now);
+            bool handshakeTimedOut = false;
 
             lock (_writtenAwaitingResponse)
             {
@@ -961,8 +1105,9 @@ namespace StackExchange.Redis
                                 if (msg.IsHandshakeCompletion)
                                 {
                                     // Critical handshake validation timed out; note that this doesn't have a result-box,
-                                    // so doesn't get timed out via the async path above.
-                                    Shutdown(ConnectionFailureType.UnableToConnect);
+                                    // so doesn't get timed out via the async path above. Defer Shutdown() until after
+                                    // releasing _writtenAwaitingResponse to avoid lock-order inversion with servers.
+                                    handshakeTimedOut = true;
                                 }
                             }
                         }
@@ -977,6 +1122,11 @@ namespace StackExchange.Redis
                         // perspective, and set a flag on the message so we don't keep doing it
                     }
                 }
+            }
+
+            if (handshakeTimedOut)
+            {
+                Shutdown(ConnectionFailureType.UnableToConnect);
             }
 
             // backstop for a tripped circuit-breaker: normally the trip worker actuates the teardown, but
@@ -1210,6 +1360,7 @@ namespace StackExchange.Redis
                     StartTransportReading(transport);
 
                     log?.LogInformationTransportConnected(bridge.Name, transport.IsEncrypted);
+                    _attemptStage = ConnectionAttemptStage.Handshake;
                     await bridge.OnConnectedAsync(this, log).ForAwait();
                     return true;
                 }
@@ -1217,7 +1368,9 @@ namespace StackExchange.Redis
                 var tunnel = config.Tunnel;
                 if (tunnel is not null)
                 {
-                    stream = await tunnel.BeforeAuthenticateAsync(bridge.ServerEndPoint.EndPoint, bridge.ConnectionType, socket, CancellationToken.None).ForAwait();
+                    _attemptStage = ConnectionAttemptStage.Tunnel;
+                    var logical = bridge.ServerEndPoint.EndPoint;
+                    stream = await tunnel.BeforeAuthenticateAsync(logical, _connectTo ?? logical, bridge.ConnectionType, socket, CancellationToken.None).ForAwait();
                 }
 
                 static Stream DemandSocketStream(Socket? socket)
@@ -1225,22 +1378,53 @@ namespace StackExchange.Redis
 
                 if (config.Ssl)
                 {
+                    _attemptStage = ConnectionAttemptStage.Tls;
                     log?.LogInformationConfiguringTLS();
-                    var host = config.ResolveTlsHostName(bridge.ServerEndPoint.EndPoint);
+                    var host = _tlsHostName = config.ResolveTlsHostName(bridge.ServerEndPoint.EndPoint);
 
                     stream ??= DemandSocketStream(socket);
+                    var certificateValidation = config.CertificateValidationCallback ?? GetAmbientIssuerCertificateCallback();
+                    var certificateSelection = config.CertificateSelectionCallback ?? GetAmbientClientCertificateCallback();
+                    bool optionsValidate = false, optionsSelect = false;
+#if NET
+                    SslClientAuthenticationOptions? configOptions;
+                    try
+                    {
+                        configOptions = config.SslClientAuthenticationOptions?.Invoke(host);
+                    }
+                    catch (Exception ex)
+                    {
+                        OnTlsFault(bridge, ex);
+                        throw;
+                    }
+                    if (configOptions is not null)
+                    {
+                        _tlsHostName = configOptions.TargetHost; // the caller's options decide what is actually sent
+                        optionsValidate = configOptions.RemoteCertificateValidationCallback is not null;
+                        optionsSelect = configOptions.LocalCertificateSelectionCallback is not null;
+                    }
+#endif
+                    var observeAttempt = config.ConnectionAttemptCompletedHandler is not null;
+                    var observingDefaultValidation = false; // i.e. we supplied the only validation callback
+                    if (observeAttempt)
+                    {
+                        observingDefaultValidation = !optionsValidate && certificateValidation is null;
+                        // SslStream refuses a constructor callback that differs from one also supplied via the options, so we
+                        // only observe through the callbacks that the options leave to us
+                        if (!optionsValidate) certificateValidation = ObserveServerCertificate(certificateValidation);
+                        if (!optionsSelect && certificateSelection is not null) certificateSelection = ObserveClientCertificate(certificateSelection);
+                    }
                     var ssl = new SslStream(
                         innerStream: stream,
                         leaveInnerStreamOpen: false,
-                        userCertificateValidationCallback: config.CertificateValidationCallback ?? GetAmbientIssuerCertificateCallback(),
-                        userCertificateSelectionCallback: config.CertificateSelectionCallback ?? GetAmbientClientCertificateCallback(),
+                        userCertificateValidationCallback: certificateValidation,
+                        userCertificateSelectionCallback: certificateSelection,
                         encryptionPolicy: EncryptionPolicy.RequireEncryption);
                     try
                     {
                         try
                         {
 #if NET
-                            var configOptions = config.SslClientAuthenticationOptions?.Invoke(host);
                             if (configOptions is not null)
                             {
                                 await ssl.AuthenticateAsClientAsync(configOptions).ForAwait();
@@ -1255,10 +1439,20 @@ namespace StackExchange.Redis
                         }
                         catch (Exception ex)
                         {
-                            Debug.WriteLine(ex.Message);
-                            bridge.Multiplexer.SetAuthSuspect(ex);
-                            bridge.Multiplexer.Logger?.LogErrorConnectionIssue(ex, ex.Message);
+                            OnTlsFault(bridge, ex);
                             throw;
+                        }
+                        if (observeAttempt)
+                        {
+                            // after a successful handshake, the stream knows the certificate actually *sent*, which supersedes
+                            // what the callback selected: the callback can run even when the server never asks for a certificate,
+                            // in which case this is null. It also covers certificates supplied via SslClientAuthenticationOptions,
+                            // which never pass through our callback.
+                            try
+                            {
+                                _clientCertificate = ssl.LocalCertificate;
+                            }
+                            catch { /* best effort only */ }
                         }
                         // Note on the "assert ssl.IsEncrypted after the handshake" advice: on every TFM we
                         // target, SslStream.IsEncrypted (and IsSigned) is literally an alias for
@@ -1277,6 +1471,14 @@ namespace StackExchange.Redis
                     }
                     catch (AuthenticationException authexception)
                     {
+                        if (observingDefaultValidation && Volatile.Read(ref _serverCertificateCheck) is { Accepted: false } check)
+                        {
+                            // Supplying a callback (only to observe) changes the platform's message from describing the errors to
+                            // "rejected by the provided callback"; restore that detail, rather than lose it by observing.
+                            authexception = new AuthenticationException(
+                                $"The remote certificate is invalid: {check.PolicyErrors} (chain status: {check.ChainStatus}).",
+                                authexception);
+                        }
                         RecordConnectionFailed(ConnectionFailureType.AuthenticationFailure, authexception, isInitialConnect: true);
                         bridge.Multiplexer.Trace("Encryption failure");
                         return false;
@@ -1291,6 +1493,7 @@ namespace StackExchange.Redis
 
                 log?.LogInformationConnected(bridge.Name);
 
+                _attemptStage = ConnectionAttemptStage.Handshake;
                 await bridge.OnConnectedAsync(this, log).ForAwait();
                 return true;
             }

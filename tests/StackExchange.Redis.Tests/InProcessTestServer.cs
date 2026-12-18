@@ -59,6 +59,14 @@ public class InProcessTestServer : MemoryCacheRedisServer
     /// </summary>
     public RedisProtocol MaxProtocolVersion { get; set; } = RedisProtocol.Resp3;
 
+#if !NETFRAMEWORK
+    /// <summary>
+    /// When set (and TLS is enabled), the server requires a client certificate, and accepts the handshake only if
+    /// this returns <c>true</c> for the certificate presented (which is <c>null</c> if the client sent none).
+    /// </summary>
+    public Func<X509Certificate?, bool>? ClientCertificateValidator { get; set; }
+#endif
+
     protected override RedisProtocol MaxProtocol => MaxProtocolVersion;
 
     public Task<ConnectionMultiplexer> ConnectAsync(bool withPubSub = true, bool defaultOnly = false, WriteMode writeMode = WriteMode.Default, TextWriter? log = null)
@@ -94,7 +102,12 @@ public class InProcessTestServer : MemoryCacheRedisServer
         return result;
     }
 
-    public ConfigurationOptions GetClientConfig(bool withPubSub = true, bool defaultOnly = false, WriteMode writeMode = WriteMode.Default)
+    /// <param name="withPubSub">Whether to enable the pub/sub commands.</param>
+    /// <param name="defaultOnly">Whether to connect only to the default endpoint.</param>
+    /// <param name="writeMode">The write mode to use.</param>
+    /// <param name="validateServerCertificate">When using TLS, whether to configure a validation callback that trusts this server's
+    /// (self-signed) certificate; when false, the platform default applies, which rejects it.</param>
+    public ConfigurationOptions GetClientConfig(bool withPubSub = true, bool defaultOnly = false, WriteMode writeMode = WriteMode.Default, bool validateServerCertificate = true)
     {
         var commands = GetCommands();
         if (!withPubSub)
@@ -127,7 +140,7 @@ public class InProcessTestServer : MemoryCacheRedisServer
         TestConfig.ApplyMaintenanceDefault(config);
         if (!string.IsNullOrEmpty(Password)) config.Password = Password;
         config.Ssl = UseSsl; // explicitly, ignore provider defaults
-        if (UseSsl)
+        if (UseSsl && validateServerCertificate)
         {
 #if !NETFRAMEWORK
             config.CertificateValidation += _certificateValidationCallback;
@@ -168,7 +181,14 @@ public class InProcessTestServer : MemoryCacheRedisServer
 
     public override void Log(string message)
     {
-        _log?.WriteLine(message);
+        // the server's own background work (write loops, delayed closes after MOVING) can outlive the test that
+        // created it; xunit v3 throws on output with no active test, and from a fire-and-forget task that only
+        // surfaces as an unobserved exception at the end of the run
+        try
+        {
+            _log?.WriteLine(message);
+        }
+        catch (InvalidOperationException) { }
         base.Log(message);
     }
 
@@ -394,11 +414,27 @@ public class InProcessTestServer : MemoryCacheRedisServer
                         async () =>
                         {
                             using var ssl = new SslStream(serverTransport, leaveInnerStreamOpen: false);
-                            await ssl.AuthenticateAsServerAsync(
-                                server.GetServerCertificate(),
-                                clientCertificateRequired: false,
-                                enabledSslProtocols: SslProtocols.None,
-                                checkCertificateRevocation: false).ConfigureAwait(false);
+                            if (server.ClientCertificateValidator is { } validator)
+                            {
+                                await ssl.AuthenticateAsServerAsync(
+                                    new SslServerAuthenticationOptions
+                                    {
+                                        ServerCertificate = server.GetServerCertificate(),
+                                        ClientCertificateRequired = true,
+                                        EnabledSslProtocols = SslProtocols.None,
+                                        CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                                        RemoteCertificateValidationCallback = (_, certificate, _, _) => validator(certificate),
+                                    },
+                                    cancellationToken).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                await ssl.AuthenticateAsServerAsync(
+                                    server.GetServerCertificate(),
+                                    clientCertificateRequired: false,
+                                    enabledSslProtocols: SslProtocols.None,
+                                    checkCertificateRevocation: false).ConfigureAwait(false);
+                            }
                             var serverSide = new StreamDuplexPipe(ssl);
                             await server.RunClientAsync(serverSide, node: node, state: null).ConfigureAwait(false);
                         },
@@ -465,14 +501,33 @@ public class InProcessTestServer : MemoryCacheRedisServer
     */
     // written by the test thread, read by the server's own thread(s): store as ticks so the read/write can
     // be made explicitly visible (a plain TimeSpan field can be missed indefinitely)
-    public void SetLatency(TimeSpan latency) => Volatile.Write(ref _latencyTicks, latency.Ticks);
+    public void SetLatency(TimeSpan latency)
+    {
+        Volatile.Write(ref _latencyCommand, AllCommands);
+        Volatile.Write(ref _latencyTicks, latency.Ticks);
+    }
+
+    /// <summary>
+    /// Holds the response to <paramref name="onlyFor"/> alone, so a test that needs exactly one slow command is not
+    /// thrown by the client's own background traffic (an <c>INFO</c>, a keep-alive): this server answers one request
+    /// at a time, so each delayed extra would push the command under test back by the full latency as well.
+    /// </summary>
+    internal void SetLatency(TimeSpan latency, RedisCommand onlyFor)
+    {
+        Volatile.Write(ref _latencyCommand, (int)onlyFor);
+        Volatile.Write(ref _latencyTicks, latency.Ticks);
+    }
 
     private long _latencyTicks;
+    private const int AllCommands = -1;
+    private int _latencyCommand = AllCommands;
 
     protected override ValueTask ClientPauseAsync(RedisClient client, in RedisRequest request)
     {
         var latency = TimeSpan.FromTicks(Volatile.Read(ref _latencyTicks));
-        if (latency > TimeSpan.Zero & request.KnownCommand != RedisCommand.QUIT)
+        var only = Volatile.Read(ref _latencyCommand);
+        if (latency > TimeSpan.Zero & request.KnownCommand != RedisCommand.QUIT
+            & (only == AllCommands | (int)request.KnownCommand == only))
         {
             Log($"[{client}] holding {request.Command} response by {latency.TotalMilliseconds}ms");
             return new(Task.Delay(latency));

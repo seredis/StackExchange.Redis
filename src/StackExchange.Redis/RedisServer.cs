@@ -416,6 +416,20 @@ namespace StackExchange.Redis
             return CursorEnumerable<RedisKey>.From(this, server, ExecuteAsync(msg, ResultProcessor.RedisKeyArray, defaultValue: Array.Empty<RedisKey>()), pageOffset);
         }
 
+        IEnumerable<RedisKey> IServer.BlessedKeys(BlessFlags bless, int database, int pageSize, long cursor, int pageOffset, CommandFlags flags)
+            => BlessedKeysAsync(bless, database, pageSize, cursor, pageOffset, flags);
+
+        IAsyncEnumerable<RedisKey> IServer.BlessedKeysAsync(BlessFlags bless, int database, int pageSize, long cursor, int pageOffset, CommandFlags flags)
+            => BlessedKeysAsync(bless, database, pageSize, cursor, pageOffset, flags);
+
+        private CursorEnumerable<RedisKey> BlessedKeysAsync(BlessFlags bless, int database, int pageSize, long cursor, int pageOffset, CommandFlags flags)
+        {
+            database = multiplexer.ApplyDefaultDatabase(database);
+            if (pageSize <= 0) throw new ArgumentOutOfRangeException(nameof(pageSize));
+            RedisDatabase.BlessTokenCount(bless, nameof(bless)); // validate eagerly, not on first MoveNext
+            return new BlessScanEnumerable(this, database, bless, pageSize, cursor, pageOffset, flags);
+        }
+
         public DateTime LastSave(CommandFlags flags = CommandFlags.None)
         {
             var msg = Message.Create(-1, flags, RedisCommand.LASTSAVE);
@@ -587,14 +601,16 @@ namespace StackExchange.Redis
 
         public RedisChannel[] SubscriptionChannels(RedisChannel pattern = default, CommandFlags flags = CommandFlags.None)
         {
-            var msg = pattern.IsNullOrEmpty ? Message.Create(-1, flags, RedisCommand.PUBSUB, RedisLiterals.CHANNELS)
+            var msg = pattern.IsNullOrEmpty
+                ? Message.Create(-1, flags, RedisCommand.PUBSUB, RedisLiterals.CHANNELS)
                 : Message.Create(-1, flags, RedisCommand.PUBSUB, RedisLiterals.CHANNELS, pattern);
             return ExecuteSync(msg, ResultProcessor.RedisChannelArrayLiteral, defaultValue: Array.Empty<RedisChannel>());
         }
 
         public Task<RedisChannel[]> SubscriptionChannelsAsync(RedisChannel pattern = default, CommandFlags flags = CommandFlags.None)
         {
-            var msg = pattern.IsNullOrEmpty ? Message.Create(-1, flags, RedisCommand.PUBSUB, RedisLiterals.CHANNELS)
+            var msg = pattern.IsNullOrEmpty
+                ? Message.Create(-1, flags, RedisCommand.PUBSUB, RedisLiterals.CHANNELS)
                 : Message.Create(-1, flags, RedisCommand.PUBSUB, RedisLiterals.CHANNELS, pattern);
             return ExecuteAsync(msg, ResultProcessor.RedisChannelArrayLiteral, defaultValue: Array.Empty<RedisChannel>());
         }
@@ -832,6 +848,13 @@ namespace StackExchange.Redis
                 return;
             }
 
+            // the caller named this endpoint, so the answer must come from it: a LOADING replica must not have
+            // the command quietly re-issued to another node (ResultProcessor.CanReissueAfterLoading). This is
+            // not NoRedirect: a keyed command should still follow MOVED, since then the key really has moved.
+            // The other reader of this flag is RetryPolicy (no failover to another member), which IServer is
+            // not reachable from - WithRetry wraps IDatabaseAsync only - and would be the right call anyway.
+            message.Flags |= Message.CommandServerSpecific;
+
             // since the server is specified explicitly, we don't want defaults
             // to make the "non-preferred-endpoint" counters look artificially
             // inflated; note we only change *prefer* options
@@ -978,6 +1001,53 @@ namespace StackExchange.Redis
             }
         }
 
+        private sealed class BlessScanEnumerable : CursorEnumerable<RedisKey>
+        {
+            private readonly BlessFlags bless;
+
+            public BlessScanEnumerable(RedisServer server, int db, BlessFlags bless, int pageSize, in RedisValue cursor, int pageOffset, CommandFlags flags)
+                : base(server, server.server, db, pageSize, cursor, pageOffset, flags)
+            {
+                this.bless = bless;
+            }
+
+            // the server's own default COUNT (1024) differs from SCAN's, so always send ours
+            private protected override Message CreateMessage(in RedisValue cursor)
+                => new BlessScanMessage(db, flags.WithScanCursorCategory(cursor), cursor, bless, pageSize);
+
+            // same [cursor, [keys...]] shape as SCAN
+            private protected override ResultProcessor<ScanResult> Processor => KeysScanEnumerable.processor;
+        }
+
+        // BLESS SCAN cursor flag [flag ...] COUNT count
+        internal sealed class BlessScanMessage : Message
+        {
+            private readonly RedisValue cursor;
+            private readonly BlessFlags bless;
+            private readonly int tokenCount, count;
+
+            public BlessScanMessage(int db, CommandFlags flags, in RedisValue cursor, BlessFlags bless, int count)
+                : base(db, flags, RedisCommand.BLESS)
+            {
+                tokenCount = RedisDatabase.BlessTokenCount(bless, nameof(bless));
+                this.cursor = cursor;
+                this.bless = bless;
+                this.count = count;
+            }
+
+            protected override void WriteImpl(in MessageWriter writer)
+            {
+                writer.WriteHeader(Command, ArgCount);
+                writer.WriteBulkString(RedisLiterals.SCAN);
+                writer.WriteBulkString(cursor);
+                RedisDatabase.WriteBlessTokens(writer, bless);
+                writer.WriteBulkString(RedisLiterals.COUNT);
+                writer.WriteBulkString(count);
+            }
+
+            public override int ArgCount => 4 + tokenCount;
+        }
+
         public EndPoint? SentinelGetMasterAddressByName(string serviceName, CommandFlags flags = CommandFlags.None)
         {
             var msg = Message.Create(-1, flags.WithCategory(NodeLocalRead), RedisCommand.SENTINEL, RedisLiterals.GETMASTERADDRBYNAME, serviceName.AsRedisValue());
@@ -1087,6 +1157,7 @@ namespace StackExchange.Redis
         public RedisResult Execute(string command, ICollection<object> args, CommandFlags flags = CommandFlags.None)
         {
             var msg = new RedisDatabase.ExecuteMessage(multiplexer?.CommandMap, DatabaseForAdHoc(command), flags, command, args);
+            MirrorAuthToSubscriptionConnection(msg, command, args, flags);
             return ExecuteSync(msg, ResultProcessor.ScriptResult, defaultValue: RedisResult.NullSingle);
         }
 
@@ -1095,7 +1166,61 @@ namespace StackExchange.Redis
         public Task<RedisResult> ExecuteAsync(string command, ICollection<object> args, CommandFlags flags = CommandFlags.None)
         {
             var msg = new RedisDatabase.ExecuteMessage(multiplexer?.CommandMap, DatabaseForAdHoc(command), flags, command, args);
+            MirrorAuthToSubscriptionConnection(msg, command, args, flags);
             return ExecuteAsync(msg, ResultProcessor.ScriptResult, defaultValue: RedisResult.NullSingle);
+        }
+
+        /// <summary>
+        /// An ad-hoc <c>AUTH</c> against this server (how existing credential-rotation callers such as the
+        /// Microsoft.Azure.StackExchangeRedis extension refresh an Entra ID token) only reaches the interactive
+        /// connection, silently leaving a dedicated subscription connection on the old credentials. Shadow the
+        /// same command onto that connection where one exists and can accept it - RESP3, or RESP2 not yet in
+        /// subscriber mode - so rotation isn't limited to callers that know about
+        /// <see cref="ConnectionMultiplexer.ReauthenticateAsync"/>. Best-effort by design: the caller's result
+        /// reflects only their own command, and a RESP2 connection with active subscriptions is left for the
+        /// server to retire, exactly as <see cref="ConnectionMultiplexer.ReauthenticateAsync"/> defaults to.
+        /// </summary>
+        private void MirrorAuthToSubscriptionConnection(Message msg, string command, ICollection<object>? args, CommandFlags flags)
+        {
+            if (msg.Command == RedisCommand.AUTH
+                && !server.SharesSubscriptionConnection()
+                && server.GetBridge(ConnectionType.Subscription, create: false) is { IsConnected: true } subscription
+                && (subscription.Physical?.Protocol is >= RedisProtocol.Resp3 || subscription.SubscriptionCount == 0))
+            {
+                // copy the arguments rather than sharing the caller's collection: the shadow can be written after
+                // Execute returns, when the caller is free to clear or reuse it - and ExecuteMessage writes the
+                // RESP header from Count before enumerating, so a late change would desync the connection
+                object[] snapshot;
+                if (args is null || args.Count == 0)
+                {
+                    snapshot = Array.Empty<object>();
+                }
+                else
+                {
+                    snapshot = new object[args.Count];
+                    args.CopyTo(snapshot, 0);
+                }
+                var shadow = new RedisDatabase.ExecuteMessage(multiplexer.CommandMap, -1, flags, command, snapshot);
+                shadow.SetInternalCall();
+                shadow.SetForSubscriptionBridge();
+                var pending = multiplexer.ExecuteAsyncImpl(shadow, ResultProcessor.DemandOK, state: null, server, defaultValue: false);
+                if (multiplexer.Logger is not null)
+                {
+                    // the caller only sees the interactive connection's reply, so make a failure here visible somewhere
+                    pending.ContinueWith(
+                        static (t, s) =>
+                        {
+                            var ep = (ServerEndPoint)s!;
+                            ep.Multiplexer.Logger?.LogWarningMirroredAuthFailed(t.Exception!.InnerException ?? t.Exception, new(ep));
+                        },
+                        server,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                }
+                else
+                {
+                    pending.ObserveErrors();
+                }
+            }
         }
 
         /// <summary>
@@ -1127,6 +1252,7 @@ namespace StackExchange.Redis
         {
             var db = multiplexer.ApplyDefaultDatabase(database ?? -1);
             var msg = new RedisDatabase.ExecuteMessage(multiplexer?.CommandMap, db, flags, command, args);
+            MirrorAuthToSubscriptionConnection(msg, command, args, flags);
             return ExecuteSync(msg, ResultProcessor.ScriptResult, defaultValue: RedisResult.NullSingle);
         }
 
@@ -1134,6 +1260,7 @@ namespace StackExchange.Redis
         {
             var db = multiplexer.ApplyDefaultDatabase(database ?? -1);
             var msg = new RedisDatabase.ExecuteMessage(multiplexer?.CommandMap, db, flags, command, args);
+            MirrorAuthToSubscriptionConnection(msg, command, args, flags);
             return ExecuteAsync(msg, ResultProcessor.ScriptResult, defaultValue: RedisResult.NullSingle);
         }
 

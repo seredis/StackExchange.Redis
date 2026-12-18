@@ -344,12 +344,17 @@ public abstract class LoggingTunnel : Tunnel
     }
 
     /// <inheritdoc/>
-    public override async ValueTask<Stream?> BeforeAuthenticateAsync(EndPoint endpoint, ConnectionType connectionType, Socket? socket, CancellationToken cancellationToken)
+    public override ValueTask<Stream?> BeforeAuthenticateAsync(EndPoint endpoint, ConnectionType connectionType, Socket? socket, CancellationToken cancellationToken)
+        => BeforeAuthenticateAsync(endpoint, endpoint, connectionType, socket, cancellationToken);
+
+    /// <inheritdoc/>
+    public override async ValueTask<Stream?> BeforeAuthenticateAsync(EndPoint endpoint, EndPoint connectTo, ConnectionType connectionType, Socket? socket, CancellationToken cancellationToken)
     {
         Stream? stream = null;
         if (_tail is not null)
         {
-            stream = await _tail.BeforeAuthenticateAsync(endpoint, connectionType, socket, cancellationToken).ForAwait();
+            // the tail gets connectTo too: a proxy behind us has to ask for the right address
+            stream = await _tail.BeforeAuthenticateAsync(endpoint, connectTo, connectionType, socket, cancellationToken).ForAwait();
         }
         stream ??= new NetworkStream(socket ?? throw new InvalidOperationException("No stream or socket available"));
         if (_ssl)
@@ -365,7 +370,13 @@ public abstract class LoggingTunnel : Tunnel
     protected abstract Stream Log(Stream stream, EndPoint endpoint, ConnectionType connectionType);
 
     /// <inheritdoc/>
-    public override async ValueTask<DuplexTransport?> ConnectTransportAsync(EndPoint endpoint, ConnectionType connectionType, TlsOptions tls, CancellationToken cancellationToken)
+    // A caller that has no dial target of its own dials the endpoint itself: forward to the overload that carries
+    // one, so the tail is always reached through the same (new) overload.
+    public override ValueTask<DuplexTransport?> ConnectTransportAsync(EndPoint endpoint, ConnectionType connectionType, TlsOptions tls, CancellationToken cancellationToken)
+        => ConnectTransportAsync(endpoint, endpoint, connectionType, tls, cancellationToken);
+
+    /// <inheritdoc/>
+    public override async ValueTask<DuplexTransport?> ConnectTransportAsync(EndPoint endpoint, EndPoint connectTo, ConnectionType connectionType, TlsOptions tls, CancellationToken cancellationToken)
     {
         if (_tail is null) return null; // nothing to wrap; the socket path applies
 
@@ -375,7 +386,7 @@ public abstract class LoggingTunnel : Tunnel
         // therefore the plaintext RESP either way: we sit above the tail's own encryption.
         if (_ssl) tls = tls.WithTls();
 
-        var transport = await _tail.ConnectTransportAsync(endpoint, connectionType, tls, cancellationToken).ForAwait();
+        var transport = await _tail.ConnectTransportAsync(endpoint, connectTo, connectionType, tls, cancellationToken).ForAwait();
         return transport is null ? null : Log(transport, endpoint, connectionType);
     }
 
@@ -391,15 +402,26 @@ public abstract class LoggingTunnel : Tunnel
     /// <inheritdoc/>
     public override ValueTask BeforeSocketConnectAsync(EndPoint endPoint, ConnectionType connectionType, Socket? socket, CancellationToken cancellationToken)
     {
-        return _tail is null ? base.BeforeSocketConnectAsync(endPoint, connectionType, socket, cancellationToken)
+        return _tail is null
+            ? base.BeforeSocketConnectAsync(endPoint, connectionType, socket, cancellationToken)
             : _tail.BeforeSocketConnectAsync(endPoint, connectionType, socket, cancellationToken);
     }
 
     /// <inheritdoc/>
     public override ValueTask<EndPoint?> GetSocketConnectEndpointAsync(EndPoint endpoint, CancellationToken cancellationToken)
     {
-        return _tail is null ? base.GetSocketConnectEndpointAsync(endpoint, cancellationToken)
+        return _tail is null
+            ? base.GetSocketConnectEndpointAsync(endpoint, cancellationToken)
             : _tail.GetSocketConnectEndpointAsync(endpoint, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public override ValueTask<EndPoint?> GetSocketConnectEndpointAsync(EndPoint endpoint, EndPoint connectTo, CancellationToken cancellationToken)
+    {
+        // without a tail, the base decides: "dial the endpoint" becomes "dial connectTo", as with no tunnel at all
+        return _tail is null
+            ? base.GetSocketConnectEndpointAsync(endpoint, connectTo, cancellationToken)
+            : _tail.GetSocketConnectEndpointAsync(endpoint, connectTo, cancellationToken);
     }
 
 #pragma warning disable CS1998 // Async method lacks 'await' operators and will run synchronously - netfx back-compat mode
@@ -541,6 +563,8 @@ public abstract class LoggingTunnel : Tunnel
         // the wrapper adds capture, not encryption; whether the bytes are encrypted is the inner
         // transport's assertion to make
         public override bool IsEncrypted => _inner.IsEncrypted;
+
+        public override EndPoint? RemoteEndPoint => _inner.RemoteEndPoint;
 
         public override Memory<byte> GetMemory(int sizeHint = 0) => _pending = _inner.GetMemory(sizeHint);
 

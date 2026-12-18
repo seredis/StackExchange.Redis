@@ -108,12 +108,13 @@ namespace StackExchange.Redis
         /// <param name="channel">The <see cref="RedisChannel"/> to determine a slot ID for.</param>
         public int HashSlot(in RedisChannel channel)
         {
-            if (ServerType == ServerType.Standalone || channel.IsNull) return NoSlot;
+            if (ServerType == ServerType.Standalone || channel.IsNull || channel.IsMultiNode) return NoSlot;
 
             ReadOnlySpan<byte> routingSpan = channel.RoutingSpan;
             byte[] prefix;
             return channel.IgnoreChannelPrefix || (prefix = ChannelPrefix).Length == 0
-                ? GetClusterSlot(routingSpan) : GetClusterSlotWithPrefix(prefix, routingSpan);
+                ? GetClusterSlot(routingSpan)
+                : GetClusterSlotWithPrefix(prefix, routingSpan);
 
             static int GetClusterSlotWithPrefix(byte[] prefixRaw, ReadOnlySpan<byte> routingSpan)
             {
@@ -189,12 +190,14 @@ namespace StackExchange.Redis
 
         public ServerEndPoint? Select(RedisCommand command, in RedisKey key, CommandFlags flags, bool allowDisconnected = false)
         {
+            Message.ThrowIfPreferAnyCombined(flags); // raw caller flags; a Message validates its own in the constructor
             int slot = ServerType == ServerType.Cluster ? HashSlot(key) : NoSlot;
             return Select(slot, command, flags, allowDisconnected);
         }
 
         public ServerEndPoint? Select(RedisCommand command, in RedisChannel channel, CommandFlags flags, bool allowDisconnected = false)
         {
+            Message.ThrowIfPreferAnyCombined(flags); // raw caller flags; a Message validates its own in the constructor
             int slot = ServerType == ServerType.Cluster ? HashSlot(channel) : NoSlot;
             return Select(slot, command, flags, allowDisconnected);
         }
@@ -237,6 +240,7 @@ namespace StackExchange.Redis
                                 resendVia = server.IsSelectable(command, isMoved) ? server : null;
                                 break;
                             case CommandFlags.PreferMaster:
+                            case CommandFlags.PreferAny:
                                 resendVia = server.IsSelectable(command, isMoved) ? server : FindReplica(server, command);
                                 break;
                             case CommandFlags.PreferReplica:
@@ -322,6 +326,18 @@ namespace StackExchange.Redis
             return false;
         }
 
+        /// <summary>
+        /// Whether no slot has an owner, i.e. we hold no cluster topology to route by.
+        /// </summary>
+        /// <remarks>
+        /// Derived from the map rather than tracked separately, which is sound because the map is allocated only by
+        /// <see cref="MapForMutation"/>, immediately before a write; the writers never store <c>null</c> and refuse
+        /// empty ranges (see <see cref="UpdateClusterRange(int, int, ServerEndPoint)"/>); and nothing ever clears an entry -
+        /// retirement declines to drop a server the map still references (<see cref="OwnsAnySlot"/>). So a non-null
+        /// map always covers at least one slot. O(1); <see cref="CountCoveredSlots"/> is the scan, for logging.
+        /// </remarks>
+        internal bool IsSlotMapEmpty => map is null;
+
         internal int CountCoveredSlots()
         {
             var arr = map;
@@ -334,6 +350,11 @@ namespace StackExchange.Redis
 
         internal void UpdateClusterRange(int fromInclusive, int toInclusive, ServerEndPoint server)
         {
+            // never allocate without writing (see IsSlotMapEmpty): SlotRange does not validate ordering, and the
+            // reply-driven paths build ranges straight from what the server sent - an inverted or out-of-range
+            // range is garbage, so ignore it rather than guess at what was meant (or index out of bounds)
+            if (fromInclusive < 0 || toInclusive >= RedisClusterSlotCount || fromInclusive > toInclusive) return;
+
             var arr = MapForMutation();
             for (int i = fromInclusive; i <= toInclusive; i++)
             {
@@ -380,6 +401,21 @@ namespace StackExchange.Redis
             return null;
         }
 
+        private static ServerEndPoint? FindAny(ServerEndPoint primary, RedisCommand command)
+        {
+            // round-robin over the primary and its replicas, treating the primary as one more candidate
+            var replicas = primary.Replicas;
+            var len = replicas.Length + 1;
+            uint startOffset = len <= 1 ? 0 : primary.NextReplicaOffset();
+            for (int i = 0; i < len; i++)
+            {
+                int index = (int)(((uint)i + startOffset) % len);
+                var endpoint = index == 0 ? primary : replicas[index - 1];
+                if ((index == 0 || endpoint.IsReplica) && endpoint.IsSelectable(command)) return endpoint;
+            }
+            return null;
+        }
+
         private ServerEndPoint[] MapForMutation()
         {
             var arr = map;
@@ -419,6 +455,10 @@ namespace StackExchange.Redis
                         return FindPrimary(endpoint, command) ?? Any(command, flags, allowDisconnected);
                     case CommandFlags.PreferMaster:
                         testing = FindPrimary(endpoint, command);
+                        if (testing is not null) return testing;
+                        break;
+                    case CommandFlags.PreferAny:
+                        testing = FindAny(endpoint, command);
                         if (testing is not null) return testing;
                         break;
                 }

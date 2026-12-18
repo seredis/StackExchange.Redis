@@ -32,6 +32,8 @@ public readonly struct FaultContext
             case RedisServerException server:
                 kind = server.Kind;
                 flags = server.Flags;
+                IsMovedTransaction = kind is RedisErrorKind.ExecAbort
+                    && server.InnerException is RedisServerException { Kind: RedisErrorKind.Moved };
                 break;
             case RedisConnectionException connection:
                 _connectionFailureType = connection.FailureType;
@@ -53,7 +55,7 @@ public readonly struct FaultContext
 
         NotApplied = IsKnownNotApplied(kind, status);
 
-        if (kind is not RedisErrorKind.None & _connectionFailureType is ConnectionFailureType.None)
+        if ((kind is not RedisErrorKind.None) & (_connectionFailureType is ConnectionFailureType.None))
         {
             // fill in some blanks
             switch (kind)
@@ -115,6 +117,13 @@ public readonly struct FaultContext
     public bool NotApplied { get; }
 
     /// <summary>
+    /// A transaction was refused (<c>EXECABORT</c>) because a command in it addressed a slot that has moved to
+    /// another node. Nothing ran, and the refusal has already corrected the slot map, so running the
+    /// transaction again routes it to the new owner.
+    /// </summary>
+    internal bool IsMovedTransaction { get; }
+
+    /// <summary>
     /// The connection failure type associated with the fault, if any.
     /// </summary>
     public ConnectionFailureType ConnectionFailureType => _connectionFailureType;
@@ -128,7 +137,6 @@ public readonly struct FaultContext
     /// was for. Left to policy rather than acted on here, since "ignore faults during maintenance" is a
     /// judgement about the deployment, not about the protocol.
     /// </remarks>
-    [Experimental(Experiments.MaintenanceNotifications, UrlFormat = Experiments.UrlFormat)]
     public Maintenance.MaintenanceNotificationType MaintenanceType { get; }
 
     private static bool IsKnownNotApplied(RedisErrorKind kind, CommandStatus status)
@@ -149,6 +157,7 @@ public readonly struct FaultContext
             case RedisErrorKind.Moved: // wrong node; this one did not run it
             case RedisErrorKind.Ask: // ditto, mid-migration
             case RedisErrorKind.UnknownRedirectTarget: // a redirect we could not follow, so still not run
+            case RedisErrorKind.ExecAbort: // the transaction was discarded before any of it ran
             case RedisErrorKind.ReadOnly: // writes refused by a replica
             case RedisErrorKind.Misconfigured: // e.g. persistence failing, so writes are refused
             case RedisErrorKind.NoReplicas: // not enough replicas to accept the write

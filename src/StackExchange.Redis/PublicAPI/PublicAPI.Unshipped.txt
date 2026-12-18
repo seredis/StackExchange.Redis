@@ -1,4 +1,5 @@
 ﻿#nullable enable
 StackExchange.Redis.Availability.ConnectionGroupExtensions
 StackExchange.Redis.Availability.ConnectionGroupMember.IsSenderOf(object? sender) -> bool
+StackExchange.Redis.CommandFlags.PreferAny = 16 -> StackExchange.Redis.CommandFlags
 static StackExchange.Redis.Availability.ConnectionGroupExtensions.FindMember(this StackExchange.Redis.Availability.IConnectionGroup! group, object? sender) -> StackExchange.Redis.Availability.ConnectionGroupMember?

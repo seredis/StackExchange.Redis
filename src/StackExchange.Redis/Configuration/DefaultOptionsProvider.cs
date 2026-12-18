@@ -185,6 +185,12 @@ namespace StackExchange.Redis.Configuration
         public virtual bool HighIntegrity => false;
 
         /// <summary>
+        /// A Boolean value that specifies whether, under RESP3, pub/sub should share the interactive connection rather than
+        /// using a dedicated subscription connection; see <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>.
+        /// </summary>
+        public virtual bool SharedSubscriptionConnection => false;
+
+        /// <summary>
         /// The number of times to repeat the initial connect cycle if no servers respond promptly.
         /// </summary>
         public virtual int ConnectRetry => 3;
@@ -221,6 +227,19 @@ namespace StackExchange.Redis.Configuration
         /// </summary>
         /// <remarks>Be aware setting this very low incurs additional overhead of evaluating the above more often.</remarks>
         public virtual TimeSpan HeartbeatInterval => TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// The default <see cref="ConfigurationOptions.MaxReplySize"/>: 2 GiB. That is above anything a default-configured
+        /// server sends in a single bulk string (<c>proto-max-bulk-len</c> is 512 MiB) with room for large aggregates;
+        /// callers can lower it to be more cautious.
+        /// </summary>
+        internal const long DefaultMaxReplySize = 2L * 1024 * 1024 * 1024;
+
+        /// <summary>
+        /// The maximum size, in bytes, of a single reply from the server; see <see cref="ConfigurationOptions.MaxReplySize"/>.
+        /// Zero or negative means no limit.
+        /// </summary>
+        public virtual long MaxReplySize => DefaultMaxReplySize;
 
         /// <summary>
         /// Whether to enable ECHO checks on every heartbeat to ensure network stream consistency.
@@ -362,7 +381,6 @@ namespace StackExchange.Redis.Configuration
         /// <c>CLIENT</c> subcommand is not guaranteed to be answered as politely as a server would. A provider
         /// that recognizes a deployment which supports the feature should override this.
         /// </remarks>
-        [Experimental(Experiments.MaintenanceNotifications, UrlFormat = Experiments.UrlFormat)]
         public virtual MaintenanceNotificationMode MaintenanceNotifications => MaintenanceNotificationMode.Disabled;
 
         /// <summary>
@@ -381,14 +399,12 @@ namespace StackExchange.Redis.Configuration
         /// fall back to a bare opt-in; nothing observed so far needs it.
         /// </para>
         /// </remarks>
-        [Experimental(Experiments.MaintenanceNotifications, UrlFormat = Experiments.UrlFormat)]
         public virtual MaintenanceEndpointType MaintenanceMovingEndpointType => MaintenanceEndpointType.Auto;
 
         /// <summary>
         /// Gets the value command timeouts are relaxed to during an announced disruption; 10 seconds, as the
         /// notification contract prescribes.
         /// </summary>
-        [Experimental(Experiments.MaintenanceNotifications, UrlFormat = Experiments.UrlFormat)]
         public virtual TimeSpan MaintenanceRelaxedTimeout => TimeSpan.FromSeconds(10);
 
         /// <summary>
@@ -402,7 +418,6 @@ namespace StackExchange.Redis.Configuration
         /// there is ample room for a legitimate window while a stuck one is bounded to half a minute. Return a
         /// value here to pin it regardless of the relaxed timeout.
         /// </remarks>
-        [Experimental(Experiments.MaintenanceNotifications, UrlFormat = Experiments.UrlFormat)]
         public virtual TimeSpan? MaintenanceRelaxedWindowMax => null;
 
         /// <summary>
@@ -420,7 +435,6 @@ namespace StackExchange.Redis.Configuration
         /// to <see cref="TimeSpan.Zero"/> for that behaviour.
         /// </para>
         /// </remarks>
-        [Experimental(Experiments.MaintenanceNotifications, UrlFormat = Experiments.UrlFormat)]
         public virtual TimeSpan? MaintenancePostEventRelaxedDuration => null;
 
         /// <summary>
@@ -455,7 +469,9 @@ namespace StackExchange.Redis.Configuration
                 var currentRoleInstanceId = currentRoleInstanceProp?.GetValue(null, null);
 
                 var roleInstanceType = Type.GetType("Microsoft.WindowsAzure.ServiceRuntime.RoleInstance, Microsoft.WindowsAzure.ServiceRuntime", throwOnError: false);
-                roleInstanceId = roleInstanceType?.GetProperty("Id")?.GetValue(currentRoleInstanceId, null)?.ToString();
+                // Id is a string; "as string" rather than ToString() because CodeQL assumes ToString() on an unknown object
+                // could be ConfigurationOptions.ToString(), and so reports the client name as containing the password
+                roleInstanceId = roleInstanceType?.GetProperty("Id")?.GetValue(currentRoleInstanceId, null) as string;
 
                 if (roleInstanceId.IsNullOrEmpty())
                 {
@@ -486,13 +502,14 @@ namespace StackExchange.Redis.Configuration
         public virtual bool GetDefaultSsl(EndPointCollection endPoints) => false;
 
         /// <summary>
-        /// Gets the SSL host to infer when <see cref="ConfigurationOptions.SslHost"/> is not explicitly set, for
-        /// endpoints that don't already carry their own host name (customizable in case of internal certificate shenanigans).
+        /// Gets the SSL host to infer when <see cref="ConfigurationOptions.SslHost"/> is not explicitly set (customizable in
+        /// case of internal certificate shenanigans); this is also what the <see cref="ConfigurationOptions.SslHost"/> getter
+        /// reports in that case.
         /// </summary>
         /// <remarks>
-        /// Only consulted for non-<see cref="DnsEndPoint"/> connections - a <see cref="DnsEndPoint"/> always uses its
-        /// own <see cref="DnsEndPoint.Host"/> instead, so in practice this applies to IP endpoints, such as ones
-        /// discovered via cluster topology.
+        /// Used for connections to the configured endpoints, and to any endpoint known only by its address (such as one
+        /// discovered via cluster topology). An endpoint discovered at runtime and advertised by host name uses its own
+        /// <see cref="DnsEndPoint.Host"/> instead.
         /// </remarks>
         /// <param name="endPoints">The configured endpoints to determine SSL host from (e.g. from the port).</param>
         /// <returns>The common host, if any, detected from the endpoint collection.</returns>

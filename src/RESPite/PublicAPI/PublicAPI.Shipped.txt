@@ -9,7 +9,7 @@
 [SER004]static RESPite.AsciiHash.CaseInsensitiveEqualityComparer.get -> System.Collections.Generic.IEqualityComparer<RESPite.AsciiHash>!
 [SER004]static RESPite.AsciiHash.CaseSensitiveEqualityComparer.get -> System.Collections.Generic.IEqualityComparer<RESPite.AsciiHash>!
 [SER004]RESPite.AsciiHash.Equals(in RESPite.AsciiHash other) -> bool
-[SER004]override RESPite.AsciiHash.Equals(object? other) -> bool
+[SER004]override RESPite.AsciiHash.Equals(object? obj) -> bool
 [SER004]static RESPite.AsciiHash.EqualsCI(System.ReadOnlySpan<byte> first, System.ReadOnlySpan<byte> second) -> bool
 [SER004]static RESPite.AsciiHash.EqualsCI(System.ReadOnlySpan<byte> first, System.ReadOnlySpan<char> second) -> bool
 [SER004]static RESPite.AsciiHash.EqualsCI(System.ReadOnlySpan<char> first, System.ReadOnlySpan<byte> second) -> bool
@@ -229,6 +229,7 @@ RESPite.RespException.RespException(string! message) -> void
 [SER009]abstract RESPite.Transports.DuplexTransport.GetMemory(int sizeHint = 0) -> System.Memory<byte>
 [SER009]virtual RESPite.Transports.DuplexTransport.GetSpan(int sizeHint = 0) -> System.Span<byte>
 [SER009]virtual RESPite.Transports.DuplexTransport.IsEncrypted.get -> bool
+[SER009]virtual RESPite.Transports.DuplexTransport.RemoteEndPoint.get -> System.Net.EndPoint?
 [SER009]abstract RESPite.Transports.DuplexTransport.Start(RESPite.Transports.TransportReceiver! receiver) -> void
 [SER009]RESPite.Transports.TransportReceiver
 [SER009]virtual RESPite.Transports.TransportReceiver.OnBatchEnd() -> void

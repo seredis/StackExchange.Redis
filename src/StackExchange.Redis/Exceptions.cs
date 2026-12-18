@@ -238,6 +238,12 @@ namespace StackExchange.Redis
             Flags = flags;
         }
 
+        internal RedisServerException(RedisErrorKind kind, CommandFlags flags, string message, Exception? innerException) : base(message, innerException)
+        {
+            Kind = kind;
+            Flags = flags;
+        }
+
 #if NET8_0_OR_GREATER
         [Obsolete(Obsoletions.LegacyFormatterImplMessage, DiagnosticId = Obsoletions.LegacyFormatterImplDiagId)]
 #endif

@@ -83,6 +83,7 @@ Because the policies are immutable, there is no question of whether a change "ta
 | `RetryPolicy` | `MultiGroupOptions.RetryPolicy` | *(none; retry is applied per-database via `WithRetry`)* |
 | `HealthCheckInterval` | `MultiGroupOptions.HealthCheckInterval` | *(none; it is the group's re-evaluation cadence)* |
 | `FailbackDelay` | `MultiGroupOptions.FailbackDelay` | `ConnectionGroupMember.FailbackDelay` |
+| `FailbackHealthCheck` | `MultiGroupOptions.FailbackHealthCheck` | `ConnectionGroupMember.FailbackHealthCheck` |
 | `Weight` | *(none)* | `ConnectionGroupMember.Weight` |
 | `SkipInitialHealthCheck` | *(none)* | `ConnectionGroupMember.SkipInitialHealthCheck` |
 
@@ -400,7 +401,7 @@ ConnectionGroupMember[] members = [
 ];
 ```
 
-To disable periodic checking for the whole group, set `MultiGroupOptions.HealthCheckInterval` to `TimeSpan.MaxValue`; the group is then only re-evaluated in response to connection events (such as a tripped circuit-breaker).
+To disable periodic checking for the whole group, set `MultiGroupOptions.HealthCheckInterval` to `TimeSpan.MaxValue`; the group is then only re-evaluated in response to connection events (a tripped circuit-breaker, or a member answering `LOADING`).
 
 ### Built-in Probes
 
@@ -451,7 +452,7 @@ The probe policy determines how multiple probe results are evaluated to determin
 
 #### HealthCheckProbePolicy.AnySuccess
 
-The health check passes if **any** probe succeeds. This provides the most lenient evaluation:
+The health check passes if **any** probe succeeds, and fails only if at least one probe failed and none succeeded. This provides the most lenient evaluation. A run in which every probe was `Inconclusive` reports `Inconclusive`, not `Unhealthy`:
 
 ```csharp
 HealthCheck healthCheck = new HealthCheck.Builder
@@ -464,7 +465,7 @@ HealthCheck healthCheck = new HealthCheck.Builder
 
 #### HealthCheckProbePolicy.AllSuccess (Default)
 
-The health check passes only if **all** probes succeed. This provides the strictest evaluation:
+The health check passes only if **no** probe fails and at least one succeeds. This provides the strictest evaluation. A run in which every probe was `Inconclusive` (the probe could not tell) reports `Inconclusive`, not `Healthy`:
 
 ```csharp
 HealthCheck healthCheck = new HealthCheck.Builder
@@ -514,6 +515,8 @@ Where health checks *actively* probe each member on a timer, a **circuit breaker
 
 When a circuit breaker trips, it shuts the underlying physical connection down with `ConnectionFailureType.CircuitBreaker`. The connection then reconnects as usual, and - in a connection group - the health check and member-selection logic route traffic to other members until the affected member recovers. A circuit breaker is evaluated **per connection**, so
 its state is scoped to exactly the connection whose health it is measuring; a reconnect starts from a clean slate - but breaking the connection is sufficient for the group to notice non-availability.
+
+A member that answers `-LOADING` (a server still loading its dataset after a restart) is treated the same way by a connection group: the connection is dropped with `ConnectionFailureType.Loading`, the group re-probes and re-selects immediately, and traffic moves to another member rather than queuing against one whose every reconnect will fail with the same error until the load completes. The health check brings the member back once it passes.
 
 ### Configuring a Circuit Breaker for a Group
 
@@ -599,7 +602,7 @@ IDatabaseAsync db = conn.GetDatabase().WithRetry();
 var value = await db.StringGetAsync("mykey");
 ```
 
-> You can call `WithRetry` on any database (`IDatabase` or `IDatabaseAsync`), but the wrapper it returns exposes only the **async** API — there is no synchronous form, since retrying may inherently have delays. It cannot wrap a batch or an existing transaction, nor an already-retrying database.
+> You can call `WithRetry` on any database (`IDatabase` or `IDatabaseAsync`), but the wrapper it returns exposes only the **async** API — there is no synchronous form, since retrying may inherently have delays. It cannot wrap a batch or an existing transaction, nor an already-retrying database (see [Batches](#batches) for what to do instead).
 
 > **`asyncState` is not respected.** A database's `asyncState` is stamped onto the task produced by a single dispatch, but a retrying database hands back its own task spanning however many attempts the operation takes, and the per-operation tasks from `retryDb.CreateTransaction()` are durable proxies that outlive any single attempt. Neither can carry it. Rather than dropping the state silently, both refuse it: `conn.GetDatabase(0, asyncState).WithRetry(policy)` throws `InvalidOperationException`, as does `retryDb.CreateTransaction(asyncState)`. Wrap a database obtained without an `asyncState` - note that a key-prefixed view of a state-carrying database is refused too, since it inherits the inner state.
 
@@ -616,9 +619,33 @@ Note that only *other connections* can cause this. Your own writes on this conne
 
 The second case is the one Redis's `WATCH`/`MULTI`/`EXEC` idiom expects you to retry, so a retrying transaction does exactly that, bounded by `MaxAttemptsOnWatchConflict` (default 3). Each re-attempt re-issues the constraints, so a transaction whose condition has genuinely stopped holding (because the concurrent writer left a value you were not expecting) converges on an ordinary elective abort rather than looping. Because it is contention rather than a fault it gets its own budget: `MaxAttempts` is untouched, `RetryDelay` is not applied (only `JitterMax`), no failover is attempted, and `MaxCommandRetryCategory` does not apply - nothing happened, so there is nothing to double-apply. Set `MaxAttemptsOnWatchConflict = 1` to restore the plain "report `false` and let me deal with it" behaviour. On a retrying transaction, `WasWatchConflict` describes the *final* attempt: `false` if it eventually committed, `true` if it ran out of attempts still losing the race.
 
+In a cluster, a transaction can also be refused because a slot has moved: a reshard has given one of its keys to another node, and the client has not caught up yet. Inside `MULTI` each queued command is refused with `MOVED` (redirects are not followed there, as the whole transaction must run on one node), and the server then answers `EXEC` with `EXECABORT`, so nothing ran. The `MOVED` replies have already corrected the client's slot map, so a retrying transaction runs it again, on the new owner. The exception a plain transaction throws in this case has `Kind` `ExecAbort`, with the queued command's `MOVED` error (`Kind` `Moved`) as its `InnerException`. Any other `EXECABORT`, such as one caused by a malformed command, is not retried, because it would fail the same way again.
+
 In either case every per-operation task is cancelled, so `await`ing one throws `OperationCanceledException` rather than hanging.
 
 How likely is this in practice? Much less so than in `redis-cli`-style usage, where a `WATCH` can sit open for as long as the application takes to think. SE.Redis buffers the whole transaction and sends the `WATCH`, the condition reads, the `MULTI`, the queued commands and the `EXEC` as a single dispatch on a multiplexed connection, so a competing writer has only the gap between the condition reads and the `EXEC` landing to squeeze into. Small - but not zero, and on a busy key it will happen.
+
+#### Batches
+
+There is no retrying batch: a retrying database has no `CreateBatch()`, and `WithRetry` refuses a batch. A batch guarantees one thing beyond a series of commands: they are written as one uninterrupted run, with nothing from other callers interleaved. Retrying would break that. A batch cannot be replayed as a unit the way a transaction can, because some of its commands may already have been applied. And re-issuing just the element that failed would run it *after* the commands that followed it, so a batch whose commands depend on each other, or on their order, could end up somewhere a single run never would. The batch itself is not what makes a round trip cheap, either: the multiplexer pipelines everything it is given, so commands issued together share round trips whether or not they are batched.
+
+So pick by what the commands need from each other:
+
+- **Independent commands** (for example, several reads issued together): issue them on the retrying database without awaiting each one in turn. They are pipelined just as a batch's would be, and each is retried, or not, according to its own [retry category](#which-operations-are-safe-to-retry).
+
+  ```csharp
+  IDatabaseAsync db = conn.GetDatabase().WithRetry();
+
+  // not awaited one by one, so these are pipelined; each is retried on its own
+  var a = db.StringGetAsync("key-a");
+  var b = db.StringGetAsync("key-b");
+  var c = db.HashGetAllAsync("hash-c");
+  await Task.WhenAll(a, b, c);
+  ```
+
+  This applies equally to a module wrapper that issues its commands through an `IDatabaseAsync` (NRedisStack's search and JSON commands, for example): hand it the retrying database rather than a batch.
+- **Commands that must apply together, or not at all:** use `retryDb.CreateTransaction()`, described above. It is retried as a single unit, replayed against a fresh `MULTI`/`EXEC`. A transaction with no conditions is the nearest thing to a retryable batch. In a cluster, as with any transaction, its keys must all hash to the same slot.
+- **Commands that need a batch's uninterrupted run, but not atomicity:** use a batch on the plain (non-retrying) database, and handle faults yourself.
 
 ### Configuring the retry policy
 
@@ -680,7 +707,7 @@ Note that the category describes the effect on the *keyspace*, not on the reply.
 The category prices the *ambiguity* of a replay, not the write itself. If we know the operation never took effect, re-issuing it is a first attempt rather than a repeat: it cannot double-apply anything, so the category is not consulted at all and even an `INCR` is retried under the default policy. Two things give us that certainty:
 
 - **the client never wrote it** - the message was still waiting to be sent, or sitting in the backlog, when the connection failed.
-- **the server explicitly rejected it because of its own state** - `LOADING`, `CLUSTERDOWN`, `MASTERDOWN`, `TRYAGAIN`, `MOVED`, `ASK`, `READONLY`, `MISCONF`, `NOREPLICAS`, `BUSY`, `max clients`. The server can only report these *before* running anything.
+- **the server explicitly rejected it because of its own state** - `LOADING`, `CLUSTERDOWN`, `MASTERDOWN`, `TRYAGAIN`, `MOVED`, `ASK`, `READONLY`, `MISCONF`, `NOREPLICAS`, `BUSY`, `max clients`, and `EXECABORT` (a transaction discarded before any of it ran). The server can only report these *before* running anything.
 
 `FaultContext.NotApplied` exposes this to custom policies. It is deliberately conservative, and in particular a bare error reply is *not* enough on its own: a Lua script can fail part-way through having already written something, and it propagates the inner error (`WRONGTYPE`, `OOM`, ...) verbatim, so those kinds stay ambiguous. Timeouts, and connection loss after the request was sent, are always ambiguous - which is exactly where `MaxCommandRetryCategory` earns its keep.
 
@@ -774,7 +801,88 @@ ConnectionGroupMember[] members = [
 
 This guards against **flapping**: a member that is intermittently failing will keep pushing its "last failure" time forward, so it never satisfies the delay and stays out of rotation until it is genuinely stable.
 
-> Implementation note: the failback check is pure tick math on the wall clock — the last-failure time and the cutoff (`UtcNow - FailbackDelay`) are both compared as raw `long` UTC ticks, so `DateTimeKind` never enters into it. (`DateTime.Ticks` and `TimeSpan.Ticks` share the same 100 ns unit.)
+> Implementation note: the `FailbackDelay` comparison is pure tick math on the wall clock — the last-failure time and the cutoff (`UtcNow - FailbackDelay`) are both compared as raw `long` UTC ticks, so `DateTimeKind` never enters into it. (`DateTime.Ticks` and `TimeSpan.Ticks` share the same 100 ns unit.)
+
+### Failback health checks
+
+`HealthCheck` answers "is this member alive". Some deployments need a second question answered before traffic
+moves *to* a member: "has it caught up". In an Active-Active deployment, a region that has just come back can be
+reachable but stale, and failing back onto it reads (and builds on) data that is behind.
+`ConnectionGroupMember.FailbackHealthCheck` (or the group default, `MultiGroupOptions.FailbackHealthCheck`) is
+that second question:
+
+```csharp
+ConnectionGroupMember member = new("us-west.redis.example.com:6379", name: "US West")
+{
+    Weight = 10,
+    // CaughtUpProbe stands for a probe of your own; see "Custom Health Check Probes"
+    FailbackHealthCheck = new HealthCheck.Builder { Probe = new CaughtUpProbe(), ProbeCount = 1 },
+};
+```
+
+The rules:
+
+- **It never removes the active member.** It is consulted only for members that are not active, and only
+  decides whether they may *become* active. Liveness stays with `HealthCheck`.
+- **Only `Healthy` makes a member eligible.** `Inconclusive` (for example, the probe could not reach whatever
+  it asks) leaves the member ineligible, as does `Unhealthy`; neither marks it unhealthy.
+- **A verdict is not kept while it cannot be acted on.** A member that is active, or not connected, is checked
+  afresh before it is next eligible.
+- **If no connected member is eligible, selection falls back to liveness alone.** In a partition between
+  regions every member can be behind at once, and a group that refused to serve from any of them would turn a
+  consistency precaution into an outage. When the active member is lost, the best eligible survivor is
+  preferred, then the best live one.
+- **A member chosen that way is provisional.** It is left for an eligible member as soon as one is
+  available, whatever their weights, and becomes an ordinary active member once it passes its own failback
+  check. Other clients never select a member that fails its lag check at all; this is the nearest
+  equivalent that still serves when every member is behind.
+- **An explicit `TryFailoverTo(member)` overrides it**, as it does `IsUnhealthy`.
+
+A probe that asks about the database as a whole, rather than one endpoint, can set
+`HealthCheckProbe.Scope` to `HealthCheckProbeScope.Member`, so that it runs once per member per pass rather than
+once per endpoint.
+
+#### Redis Enterprise: lag-aware availability
+
+For Redis Enterprise Active-Active deployments, `HealthCheck.LagAware(...)` asks the cluster's own
+[database availability API](https://redis.io/docs/latest/operate/rs/monitoring/db-availability/) whether a
+member is available and caught up. The only thing it needs is the cluster's management credentials:
+
+```csharp
+ConnectionGroupMember member = new("redis-14460.us-west.example.com:14460,password=...", name: "US West")
+{
+    Weight = 10,
+    FailbackHealthCheck = HealthCheck.LagAware(new LagAwareOptions
+    {
+        Credentials = _ => new(new NetworkCredential("probe@example.com", secrets.Get("us-west-mgmt"))),
+    }),
+};
+```
+
+What it does by default, and why:
+
+- **The REST endpoint is derived** from the member's first configured endpoint: a database named
+  `redis-{port}.{cluster}` (the form Redis Enterprise assigns) is asked via `https://{cluster}:9443/`. The
+  cluster name matters, because only the cluster's master answers every route the check uses; other nodes
+  redirect to its internal address, which is usually unreachable from outside the cluster's network.
+  Redirects are never followed. Set `RestEndpoint` if the database is reached through a name of your own.
+- **The database is found** by matching that endpoint against the cluster's databases, using only filtered
+  requests (unfiltered database listings include database passwords, even for read-only roles); set
+  `DatabaseId` to skip this.
+- **The lag question is only asked of Active-Active databases** (`LagCheck = LagCheckMode.Auto`). Asked of
+  any other database, the server reports it unavailable regardless of tolerance.
+- **No tolerance is sent**, so the cluster's own `availability_lag_tolerance_ms` applies; set `LagTolerance`
+  to override it. (Other clients default to 5000 ms; the server's default is 100 ms.)
+- **"Could not ask" is `Inconclusive`, not `Unhealthy`.** A management-plane problem (REST API unreachable,
+  credentials rejected) never fails anything over; as a failback check it simply leaves the member
+  ineligible. A role with `management: db_viewer` is sufficient.
+- **The management certificate is usually self-signed by the cluster**, so it will not validate against the
+  platform trust store; `options.TrustIssuer(path)` with the cluster's own certificate (or its issuer) works,
+  as it does for the data plane, but it is a separate setting from the database's TLS trust.
+
+One limitation to plan around: measured on Redis Enterprise 8.0, when the link between regions breaks, the
+lag check keeps reporting "caught up" for roughly a minute before it notices. A failback in that window is not
+protected by it; a `FailbackDelay` of at least that long closes the gap.
 
 ### Anti-flap tiebreak in selection
 
@@ -1124,9 +1232,14 @@ public sealed class ReadOnlyOnlyRetryPolicy : RetryPolicy
 {
     public override RetryResult CanRetry(in FaultContext fault)
     {
-        // only ever retry pure reads, and only on the same server
+        // only ever retry read-only (or safer) commands, and only on the same server;
+        // the retry category is a small numeric field inside CommandFlags, not a set of
+        // independent bits, so mask the whole field (CommandRetryNever spans it) and
+        // compare, rather than testing a single category value with "& != 0"
+        var category = fault.Flags & CommandFlags.CommandRetryNever;
         if (fault.ErrorKind == RedisErrorKind.Loading
-            && (fault.Flags & CommandFlags.CommandRetryReadOnly) != 0)
+            && category != 0 // uncategorised commands are never retried
+            && category <= CommandFlags.CommandRetryReadOnly)
         {
             return RetryResult.SameServer;
         }

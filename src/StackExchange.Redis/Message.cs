@@ -77,7 +77,8 @@ namespace StackExchange.Redis
         private const CommandFlags MaskPrimaryServerPreference = CommandFlags.DemandMaster
                                                                  | CommandFlags.DemandReplica
                                                                  | CommandFlags.PreferMaster
-                                                                 | CommandFlags.PreferReplica;
+                                                                 | CommandFlags.PreferReplica
+                                                                 | CommandFlags.PreferAny;
 
         // the 5-bit retry-category severity region (bits 13-17); numerically equal to CommandRetryNever.
         // deliberately excludes CommandServerSpecific (bit 18), which is an orthogonal flag, not part of
@@ -89,6 +90,7 @@ namespace StackExchange.Redis
                                                          | CommandFlags.DemandReplica
                                                          | CommandFlags.PreferMaster
                                                          | CommandFlags.PreferReplica
+                                                         | CommandFlags.PreferAny
                                                          | (CommandFlags)1 // CommandFlags.HighPriority; obsolete-as-error, but still tolerated from callers
                                                          | CommandFlags.FireAndForget
                                                          | CommandFlags.NoRedirect
@@ -142,6 +144,7 @@ namespace StackExchange.Redis
             // apply the user-selectable flags, then fill in the default retry-category for this command
             // (WithDefaultCategory is a no-op if the caller already specified a CommandRetry* category)
             Flags = (flags & UserSelectableFlags).WithDefaultCategory(command);
+            ThrowIfPreferAnyCombined(Flags);
             if (primaryOnly) SetPrimaryOnly();
 
             CreatedDateTime = DateTime.UtcNow;
@@ -160,6 +163,7 @@ namespace StackExchange.Redis
                     break;
                 case CommandFlags.PreferMaster:
                 case CommandFlags.PreferReplica:
+                case CommandFlags.PreferAny:
                 default: // we will run this on the primary, then
                     Flags = SetPrimaryReplicaFlags(Flags, CommandFlags.DemandMaster);
                     break;
@@ -679,9 +683,18 @@ namespace StackExchange.Redis
             return new CommandKeyValuesKeyMessage(db, flags, command, key0, values, key1);
         }
 
+        internal static void ThrowIfPreferAnyCombined(CommandFlags flags)
+        {
+            var preference = flags & MaskPrimaryServerPreference;
+            if ((preference & CommandFlags.PreferAny) != 0 && (preference & ~CommandFlags.PreferAny) != 0)
+            {
+                throw new ArgumentException("PreferAny cannot be combined with DemandMaster, PreferReplica or DemandReplica.", nameof(flags));
+            }
+        }
+
         internal static CommandFlags GetPrimaryReplicaFlags(CommandFlags flags)
         {
-            // for the purposes of the switch, we only care about two bits
+            // for the purposes of the switch, we only care about these bits
             return flags & MaskPrimaryServerPreference;
         }
 
@@ -746,10 +759,8 @@ namespace StackExchange.Redis
 
         internal static CommandFlags SetPrimaryReplicaFlags(CommandFlags everything, CommandFlags primaryReplica)
         {
-            // take away the two flags we don't want, and add back the ones we care about
-            return (everything & ~(CommandFlags.DemandMaster | CommandFlags.DemandReplica | CommandFlags.PreferMaster |
-                                   CommandFlags.PreferReplica))
-                   | primaryReplica;
+            // take away the flags we don't want, and add back the ones we care about
+            return (everything & ~MaskPrimaryServerPreference) | primaryReplica;
         }
 
         internal void Cancel() => resultBox?.Cancel();
@@ -800,6 +811,13 @@ namespace StackExchange.Redis
             PhysicalConnection.IdentifyFailureType(innerException, ref failure);
             resultProcessor?.ConnectionFail(this, failure, innerException, annotation, muxer);
         }
+
+        /// <summary>
+        /// Create the exception for an error reply to this message; a transaction overrides this to attach the
+        /// reason for an <c>EXECABORT</c>.
+        /// </summary>
+        internal virtual RedisServerException CreateServerException(RedisErrorKind kind, string errorMessage)
+            => new(kind, Flags, errorMessage);
 
         internal virtual void SetExceptionAndComplete(Exception exception, PhysicalConnection? connection)
         {
@@ -886,6 +904,13 @@ namespace StackExchange.Redis
                 Environment
                     .TickCount; // note this might be reset if we resend a message, cluster-moved etc; I'm OK with that
         }
+
+        /// <summary>
+        /// Sub-commands of an <see cref="IMultiMessage"/> are written inside the lock without passing through
+        /// <see cref="SetEnqueued"/>; they take the parent's write time, so that they share its timeout budget
+        /// (including any time it spent in the backlog) rather than looking overdue by the process uptime.
+        /// </summary>
+        internal void InheritWriteTime(Message parent) => _writeTickCount = parent._writeTickCount;
 
         private int _writeTickCount;
 
