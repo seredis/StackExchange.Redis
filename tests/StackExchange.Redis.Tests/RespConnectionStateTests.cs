@@ -111,7 +111,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
 
         var core = ((ConnectionMultiplexer)conn).Connections;
         Assert.True(core.RoutesBySlotForTest, "the cluster was not detected");
-        Assert.True(core.HasSlotMapForTest, "the new core did not fill a slot map of its own");
+        Assert.True(core.HasSlotMapForTest, "the core did not fill a slot map of its own");
 
         var config = conn.GetServer(conn.GetEndPoints()[0]).ClusterConfiguration;
         Assert.NotNull(config);
@@ -158,7 +158,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
         await db.PingAsync();
 
         var core = ((ConnectionMultiplexer)conn).Connections;
-        Assert.True(core.HasSlotMapForTest, "the new core did not fill a slot map of its own");
+        Assert.True(core.HasSlotMapForTest, "the core did not fill a slot map of its own");
 
         var config = conn.GetServer(conn.GetEndPoints()[0]).ClusterConfiguration;
         Assert.NotNull(config);

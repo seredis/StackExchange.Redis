@@ -155,7 +155,7 @@ public class RespSubscriptionConnectionTests(ITestOutputHelper output, SharedCon
         Assert.Equal(1, await conn.GetSubscriber().PublishAsync(channel, "delivered"));
 
         var done = await Task.WhenAny(delivered.Task, Task.Delay(TimeSpan.FromSeconds(10)));
-        Assert.True(ReferenceEquals(done, delivered.Task), "nothing was delivered on the new core's connection");
+        Assert.True(ReferenceEquals(done, delivered.Task), "nothing was delivered on the subscription connection");
         Assert.Equal("delivered", await delivered.Task);
     }
 
