@@ -18,7 +18,6 @@ namespace RESPite;
     AllowMultiple = false,
     Inherited = false)]
 [Conditional("DEBUG")] // evaporate in release
-[Experimental(Experiments.Respite, UrlFormat = Experiments.UrlFormat)]
 public sealed partial class AsciiHashAttribute(string token = "") : Attribute
 {
     /// <summary>
@@ -37,7 +36,6 @@ public sealed partial class AsciiHashAttribute(string token = "") : Attribute
 }
 
 // note: instance members are in AsciiHash.Instance.cs.
-[Experimental(Experiments.Respite, UrlFormat = Experiments.UrlFormat)]
 public readonly partial struct AsciiHash
 {
     /// <summary>
