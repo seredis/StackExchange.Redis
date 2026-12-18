@@ -1,4 +1,6 @@
-﻿namespace StackExchange.Redis;
+﻿using System;
+
+namespace StackExchange.Redis;
 
 /// <summary>
 /// The library's own <see cref="CommandFlags"/> bits, masks and routing rules - the ones that are not public members.
@@ -36,7 +38,8 @@ internal static class CommandFlagsInternal
     internal const CommandFlags MaskPrimaryServerPreference = CommandFlags.DemandMaster
                                                              | CommandFlags.DemandReplica
                                                              | CommandFlags.PreferMaster
-                                                             | CommandFlags.PreferReplica;
+                                                             | CommandFlags.PreferReplica
+                                                             | CommandFlags.PreferAny;
 
     // the 5-bit retry-category severity region (bits 13-17); numerically equal to CommandRetryNever.
     // deliberately excludes CommandServerSpecific (bit 18), which is an orthogonal flag, not part of
@@ -48,6 +51,7 @@ internal static class CommandFlagsInternal
                                                      | CommandFlags.DemandReplica
                                                      | CommandFlags.PreferMaster
                                                      | CommandFlags.PreferReplica
+                                                     | CommandFlags.PreferAny
                                                      | (CommandFlags)1 // CommandFlags.HighPriority; obsolete-as-error, but still tolerated from callers
                                                      | CommandFlags.FireAndForget
                                                      | CommandFlags.NoRedirect
@@ -89,14 +93,32 @@ internal static class CommandFlagsInternal
                 return flags;
             case CommandFlags.PreferMaster:
             case CommandFlags.PreferReplica:
+            case CommandFlags.PreferAny:
             default: // we will run this on the primary, then
                 return SetPrimaryReplicaFlags(flags, CommandFlags.DemandMaster);
         }
     }
 
+    /// <summary>
+    /// Refuse <see cref="CommandFlags.PreferAny"/> combined with any other primary/replica option (main #3390).
+    /// </summary>
+    /// <remarks>
+    /// Those combinations are documented as unsupported, so that they stay free for later meaning. v3 checks in the
+    /// <c>Message</c> constructor; here it is checked where a command is routed, and where a caller asks which server
+    /// would take one (<c>ServerSelectionStrategy.Select</c>, used by <c>GetServer(key, flags)</c>).
+    /// </remarks>
+    internal static void ThrowIfPreferAnyCombined(CommandFlags flags)
+    {
+        var preference = flags & MaskPrimaryServerPreference;
+        if ((preference & CommandFlags.PreferAny) != 0 && (preference & ~CommandFlags.PreferAny) != 0)
+        {
+            throw new ArgumentException("PreferAny cannot be combined with DemandMaster, PreferReplica or DemandReplica.", nameof(flags));
+        }
+    }
+
     internal static CommandFlags GetPrimaryReplicaFlags(CommandFlags flags)
     {
-        // for the purposes of the switch, we only care about two bits
+        // for the purposes of the switch, we only care about these bits
         return flags & MaskPrimaryServerPreference;
     }
 
@@ -161,9 +183,7 @@ internal static class CommandFlagsInternal
 
     internal static CommandFlags SetPrimaryReplicaFlags(CommandFlags everything, CommandFlags primaryReplica)
     {
-        // take away the two flags we don't want, and add back the ones we care about
-        return (everything & ~(CommandFlags.DemandMaster | CommandFlags.DemandReplica | CommandFlags.PreferMaster |
-                               CommandFlags.PreferReplica))
-               | primaryReplica;
+        // take away the flags we don't want, and add back the ones we care about
+        return (everything & ~MaskPrimaryServerPreference) | primaryReplica;
     }
 }
