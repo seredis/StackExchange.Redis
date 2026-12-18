@@ -182,6 +182,134 @@ The replica's own view has no such floor, which is one reason the proposal uses 
 This is also the vocabulary we already use. `LagAwareOptions.LagTolerance` is a `TimeSpan`, and the
 Enterprise setting behind it is `availability_lag_tolerance_ms`.
 
+## Prior art
+
+Surveyed in December 2026 from source: shallow clones of each project's default branch, checked with
+searches for offset, lag, staleness, `ROLE`, `INFO replication` and link status. Docs were used where
+noted. The issue searches hit GitHub's rate limits, so "no issue found" is indicative, not exhaustive.
+
+### Redis clients: nobody does this
+
+No mainstream Redis client filters or ranks replicas by replication lag.
+
+| Client | Replica read options | Anything lag-related |
+|---|---|---|
+| Jedis | cluster: random replica, else primary | none |
+| Lettuce | `ReadFrom`: `REPLICA_PREFERRED`, `LOWEST_LATENCY`, `ANY`, subnet, regex... | skips a replica whose offset is 0, i.e. one that has received nothing yet |
+| Redisson | `ReadMode` + balancers (random, round-robin, static weights) | optional `master_link_status:down` filter: on by default with sentinel, off in cluster |
+| redis-py | `load_balancing_strategy` (round-robin, random) | none |
+| node-redis | `useReplicas` (rotates over the primary and replicas) | none |
+| ioredis | `scaleReads` (`master`, `slave`, `all`, or a function) | none built in. A `preferredSlaves` function receives sentinel's raw fields, including `slave-repl-offset`, so users *could* roll their own |
+| go-redis | `ReadOnly`, `RouteByLatency`, `RouteRandomly` | drops nodes whose `CLUSTER SHARDS` health is not `online` |
+| rueidis | `ReadNodeSelector` / `SendToReplicas` callbacks | drops nodes whose `CLUSTER SHARDS` health is not `online` |
+| redis-rs | pluggable `ReadRoutingStrategy` | none |
+| Valkey GLIDE | `ReadFrom`: `PreferReplica`, AZ affinity variants | none |
+| phpredis, predis, redis-rb | random, or round-trip latency (redis-rb) | none |
+
+Sentinel-based clients (redis-py, node-redis, ioredis, go-redis, rueidis, redis-rs) filter replicas
+only by sentinel's down/disconnected flags. They ignore the `master-link-down-time` and
+`slave-repl-offset` fields that sentinel returns.
+
+Points that bear on this design:
+
+- **Latency is not lag.** Several clients route by round-trip time: Lettuce `LOWEST_LATENCY`, go-redis
+  `RouteByLatency`, redis-rb `:latency`. Lettuce renamed `NEAREST` to `LOWEST_LATENCY` (lettuce #1997)
+  precisely so it would not be mistaken for freshness. Our naming should be just as unambiguous:
+  `MaxReplicaLag` is about *data age*.
+- **Discovering standalone replicas from the primary has precedent.**
+  - Lettuce (`MasterReplica`), predis (`discoverFromMaster`) and GLIDE (standalone) all parse the `slaveN:`
+    lines of the primary's `INFO replication`.
+  - All three use the announced `ip`/`port` as given, which supports keeping `DiscoverReplicas` opt-in
+    (decision 12).
+  - All three also discard the `offset=` and `lag=` fields on those same lines. The data is fetched and
+    thrown away.
+- **"Lag-aware" exists, but means something else.** Jedis, Lettuce, redis-py, node-redis and go-redis
+  each have a multi-database health check that calls the Enterprise REST availability API with
+  `extend_check=lag`. That is our `HealthCheckProbe.LagAware`, not replica routing: it is in milliseconds,
+  defaults to 5000 ms in all of them, and is used to gate fail-back.
+- **Nobody has asked.** None of the repos surveyed has an issue requesting lag-aware replica reads. The
+  nearest is a Redisson question about monitoring lag (#5204).
+
+So this would be new among Redis clients, and there is no existing convention to align with.
+
+### Redis infrastructure
+
+- **Envoy `redis_proxy`** has `read_policy` (`PREFER_REPLICA`, `ANY`, zone affinity...) with no lag
+  check. Its docs simply warn that non-primary reads "may return stale data". Predixy (static read
+  priorities), Twemproxy, Redis Cluster Proxy and hiredis-cluster (none of which read from replicas)
+  have nothing either.
+- **Sentinel's choice of replica to promote** (`sentinelSelectSlave` in `src/sentinel.c`) is the closest
+  Redis precedent, and it has the same two-stage shape as this design:
+  1. It discards replicas that are down, unresponsive, priority 0, or have stale `INFO`. It also discards
+     those whose `master_link_down_time` exceeds a **time** cutoff (the source calls the cutoff "pretty
+     much black magic").
+  2. It ranks the survivors by priority, then by **largest replication offset**.
+
+### Databases: where this is established
+
+| System | Setting | Unit | Measured by | Minimum | No replica qualifies |
+|---|---|---|---|---|---|
+| MongoDB drivers | `maxStalenessSeconds` | seconds | heartbeat timestamps (below) | 90 s, enforced | `secondaryPreferred`: primary. `secondary`: error |
+| ProxySQL | `max_replication_lag` | seconds | `Seconds_Behind_Master`, polled every 10 s | none | no automatic fallback (operators add the writer to the reader group) |
+| pgpool-II | `delay_threshold_by_time` | ms | `pg_stat_replication.replay_lag` | none | primary. Or, with `prefer_lower_delay_standby`, the least-delayed standby first |
+| pgpool-II | `delay_threshold` | WAL bytes | primary vs standby position | none | as above. Superseded by the time setting where available |
+| AWS RDS Proxy | (none exposed) | internal | internal | n/a | waits, then errors; never the writer |
+
+**MongoDB** has the closest design, and is documented in `mongodb/specifications` (server-selection,
+max-staleness).
+
+- **Formula:** `staleness = (S.lastUpdateTime - S.lastWriteDate) - (P.lastUpdateTime - P.lastWriteDate) + heartbeatFrequencyMS`.
+  Pairing server time with client time cancels clock skew. We avoid clocks altogether: our timestamps
+  are all the client's, and the server only supplies offsets.
+- **The 90 s minimum** has two parts:
+  - **A hard part.** It must be at least `heartbeatFrequencyMS + idleWritePeriodMS`. MongoDB measures
+    the *time of the last write*, so an idle primary (one no-op write every 10 s) looks stale.
+  - **A deliberate part.** The spec chose 90 s "to emphasize that maxStalenessSeconds is a low-precision
+    heuristic", and to have one figure that is easy to document across every topology.
+- **What applies to us:**
+  - We compare *offsets*, so an idle primary reads 0 and the idle-write term does not apply.
+  - Our floor is the heartbeat interval. Measured, a healthy replica reads 0–1 s.
+  - We document a minimum of about two heartbeats, and do not enforce 90 s.
+  - The spirit holds, though: this is a coarse, periodic estimate, and the docs should say so.
+
+**pgpool-II moved from bytes to time.** `delay_threshold` (WAL bytes) came first.
+`delay_threshold_by_time` was added later and overrides it when set. That is the same conclusion as
+decision 3. pgpool also accepts an external command that reports delay per replica, for platforms that
+measure it themselves.
+
+**ProxySQL:**
+
+- **A replica that reports no lag at all counts as lagging.** When replication has stopped and
+  `Seconds_Behind_Master` is NULL, it treats that as `monitor_slave_lag_when_null` (default 60 s).
+  That matches our rule that a replica not in the `connected` state, or not answering, counts as
+  lagging.
+- **Damping:** it can require N consecutive readings over the threshold before shunning a replica. We
+  use a hysteresis threshold instead (flagged above the limit, cleared below ~75%).
+
+**RDS Proxy does one thing we do not.** When it moves a connection from one reader to another, it
+compares their lag, so the application never sees time go backwards.
+
+### What this means for the design
+
+1. **Time, not bytes:** the unanimous choice where this is established. pgpool started with bytes and
+   added time later.
+2. **Periodic and coarse, with a documented minimum:** the same as every system above. Our minimum is
+   far smaller than MongoDB's, for the reason given above.
+3. **Off by default:** the same as all of them (null, or 0, disables it).
+4. **What happens when no replica is in date: we differ from the databases, on purpose.**
+   - MongoDB `secondaryPreferred` and pgpool fall back to the primary. pgpool's
+     `prefer_lower_delay_standby` is closest to our default (least-lagged replica first).
+   - Our default, a null cutoff, never moves reads to the primary. Redis replica reads are mostly about
+     taking load *off* the primary, and moving reads to it under lag is the feedback loop described in
+     decision 8.
+   - `MaxReplicaFallbackLag` gives the database behaviour to anyone who wants it.
+   - For a *demand*, MongoDB's `secondary` fails when nothing qualifies, and AWS errors. We serve the
+     least-lagged replica (decision 7), the more available choice.
+5. **Reads can go backwards in time, as in every Redis client today.** Rotating among in-date replicas
+   can serve a read from a replica slightly behind the one used before, within `MaxReplicaLag`. This
+   design does not try to prevent that, unlike RDS Proxy. It should say so in the docs. Doing better
+   would need per-caller state, which is out of scope.
+
 ## Proposal
 
 ### Configuration
