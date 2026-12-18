@@ -128,7 +128,6 @@ public static partial class Bitmaps
     /// The offsets are always bit offsets, whichever <paramref name="indexType"/> the range was given in.
     /// A missing key is an empty string, so it has no set bits - and, for the same reason, no clear ones.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<long>> PositionsAsync(
         this RedisBitmaps bitmaps,
         RedisKey key,
@@ -149,7 +148,6 @@ public static partial class Bitmaps
     /// Internal sibling of <c>Positions</c>, for the reason <c>Hashes.ExpireArray</c> gives: <c>IDatabase</c>
     /// promises an array the caller owns, so going via the lease would rent only to copy out of it.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<long[]> PositionsArray(
         this RedisBitmaps bitmaps,
         RedisKey key,

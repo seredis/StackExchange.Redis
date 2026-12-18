@@ -604,7 +604,6 @@ public static partial class Keys
     /// Always sent to the primary, whatever <paramref name="flags"/> prefers: the command is a write, but
     /// shares its name with the <c>GET</c> and <c>SCAN</c> reads, so only the subcommand says so.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<bool> BlessAsync(this RedisKeys keys, RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         ValidateBless(bless, nameof(bless));
@@ -621,7 +620,6 @@ public static partial class Keys
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks><inheritdoc cref="BlessAsync" path="/remarks"/></remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<bool> UnblessAsync(this RedisKeys keys, RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         ValidateBless(bless, nameof(bless));
@@ -640,7 +638,6 @@ public static partial class Keys
     /// <see cref="BlessFlags.None"/> for a key with none, and for a key that does not exist. Flag names
     /// from a newer server that this library does not model are ignored rather than fatal.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<BlessFlags> BlessFlagsAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keys.Context.SendAsync<BlessFlags>(
             $"{RedisCommand.BLESS}{RespLiterals.Get}{key}",

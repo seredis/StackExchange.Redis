@@ -21,11 +21,9 @@ public partial interface IServer
     /// cluster. <c>key-count</c> is always collected; the other metrics appear only when enabled via the
     /// <c>cluster-slot-stats-enabled</c> server configuration - see <see cref="ClusterSlotStatsEntry"/>.
     /// </remarks>
-    [Experimental(Experiments.ClusterSlotStats, UrlFormat = Experiments.UrlFormat)]
     ClusterSlotStatsResult? ClusterSlotStatsBySlotRange(int startSlot, int endSlot, CommandFlags flags = CommandFlags.None);
 
     /// <inheritdoc cref="ClusterSlotStatsBySlotRange(int, int, CommandFlags)"/>
-    [Experimental(Experiments.ClusterSlotStats, UrlFormat = Experiments.UrlFormat)]
     Task<ClusterSlotStatsResult?> ClusterSlotStatsBySlotRangeAsync(int startSlot, int endSlot, CommandFlags flags = CommandFlags.None);
 
     /// <summary>
@@ -40,18 +38,15 @@ public partial interface IServer
     /// which puts the busiest slots first.</param>
     /// <param name="flags">The command flags to use.</param>
     /// <remarks><inheritdoc cref="ClusterSlotStatsBySlotRange(int, int, CommandFlags)" path="/remarks"/></remarks>
-    [Experimental(Experiments.ClusterSlotStats, UrlFormat = Experiments.UrlFormat)]
     ClusterSlotStatsResult? ClusterSlotStatsOrderBy(ClusterSlotStatsMetric metric, long limit = 0, Order order = Order.Descending, CommandFlags flags = CommandFlags.None);
 
     /// <inheritdoc cref="ClusterSlotStatsOrderBy(ClusterSlotStatsMetric, long, Order, CommandFlags)"/>
-    [Experimental(Experiments.ClusterSlotStats, UrlFormat = Experiments.UrlFormat)]
     Task<ClusterSlotStatsResult?> ClusterSlotStatsOrderByAsync(ClusterSlotStatsMetric metric, long limit = 0, Order order = Order.Descending, CommandFlags flags = CommandFlags.None);
 }
 
 /// <summary>
 /// A metric tracked per slot by <c>CLUSTER SLOT-STATS</c>.
 /// </summary>
-[Experimental(Experiments.ClusterSlotStats, UrlFormat = Experiments.UrlFormat)]
 public enum ClusterSlotStatsMetric
 {
     /// <summary>The number of keys in the slot (<c>key-count</c>); always collected.</summary>
@@ -74,7 +69,6 @@ public enum ClusterSlotStatsMetric
 /// <summary>
 /// The per-slot usage statistics reported by <c>CLUSTER SLOT-STATS</c>, as described by the node that answered.
 /// </summary>
-[Experimental(Experiments.ClusterSlotStats, UrlFormat = Experiments.UrlFormat)]
 public sealed partial class ClusterSlotStatsResult
 {
     internal ClusterSlotStatsResult(IReadOnlyList<ClusterSlotStatsEntry> slots) => Slots = slots;
@@ -94,7 +88,6 @@ public sealed partial class ClusterSlotStatsResult
 /// collecting it (the <c>cluster-slot-stats-enabled</c> configuration), which is deliberately distinct from a
 /// collected zero.
 /// </remarks>
-[Experimental(Experiments.ClusterSlotStats, UrlFormat = Experiments.UrlFormat)]
 public sealed class ClusterSlotStatsEntry
 {
     internal ClusterSlotStatsEntry(

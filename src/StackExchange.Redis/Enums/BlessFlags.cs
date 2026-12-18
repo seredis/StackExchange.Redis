@@ -9,7 +9,6 @@ namespace StackExchange.Redis
     /// </summary>
     /// <remarks><seealso href="https://redis.io/commands/bless"/></remarks>
     [Flags]
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public enum BlessFlags
     {
         /// <summary>

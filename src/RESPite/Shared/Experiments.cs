@@ -18,6 +18,8 @@
         //   SER007 = GeoRedundantFailover (multi-group connections, health checks, retry)
         //   SER008 = Server_8_10 (Redis 8.10 features)
         //   SER010 = MaintenanceNotifications (server-native maintenance notifications / smart client handoffs)
+        //   SER011 = Server_8_12 (Redis 8.12 features)
+        //   SER012 = ClusterSlotStats (the IServer.ClusterSlotStats* methods)
         //   SER013 = InterpolatedWriter - the RespContext surface and the command groups, which
         //            ARE the 4.0 API rather than a preview of one. It was gated while the shape was
         //            being argued with; the documentation now teaches it, so the gate was the only
@@ -30,8 +32,6 @@
         public const string Respite = "SER004";
         public const string UnitTesting = "SER005";
         public const string Transport = "SER009";
-        public const string Server_8_12 = "SER011";
-        public const string ClusterSlotStats = "SER012";
 
         // Numbering convention: the 3.x line allocates SER0xx as features release there, and those
         // numbers ship - so this branch can never claim the next free SER0xx without racing it (the

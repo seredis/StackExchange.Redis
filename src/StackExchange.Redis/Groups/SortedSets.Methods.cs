@@ -1458,7 +1458,6 @@ public static partial class SortedSets
     /// <paramref name="count"/> passes through untouched: <c>COUNT</c> is sent if and only if one is given,
     /// including values the server rejects, so that the server's error is what the caller sees.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveAsync(
         this RedisSortedSets sortedSets,
         RedisKey source,
@@ -1477,7 +1476,6 @@ public static partial class SortedSets
     /// Internal sibling of <c>Move</c>, for the reason <c>PopArray</c> gives: <c>IDatabase</c> promises an
     /// array the caller owns, so going via the lease would rent only to copy out of it.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<SortedSetEntry[]?> MoveArray(
         this RedisSortedSets sortedSets,
         RedisKey source,
@@ -1506,7 +1504,6 @@ public static partial class SortedSets
     /// No <c>COUNT</c> means the whole range, which is a different command to <c>COUNT 1</c> - so, as for
     /// <c>Move</c>, it is never defaulted.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveByScoreAsync(
         this RedisSortedSets sortedSets,
         RedisKey source,
@@ -1524,7 +1521,6 @@ public static partial class SortedSets
 
     /// <summary>MoveByScore, as an array, for the old <c>IDatabase</c> surface.</summary>
     /// <remarks><inheritdoc cref="MoveArray" path="/remarks"/></remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<SortedSetEntry[]?> MoveByScoreArray(
         this RedisSortedSets sortedSets,
         RedisKey source,
@@ -1554,7 +1550,6 @@ public static partial class SortedSets
     /// server reads the next n arguments as data, so a member called <c>NX</c> or <c>MEMBERS</c> is safe.
     /// An empty list is sent as <c>MEMBERS 0</c> and left for the server to reject.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<SortedSetEntry>?> MoveMembersAsync(
         this RedisSortedSets sortedSets,
         RedisKey source,
@@ -1570,7 +1565,6 @@ public static partial class SortedSets
 
     /// <summary>MoveMembers, as an array, for the old <c>IDatabase</c> surface.</summary>
     /// <remarks><inheritdoc cref="MoveArray" path="/remarks"/></remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<SortedSetEntry[]?> MoveMembersArray(
         this RedisSortedSets sortedSets,
         RedisKey source,

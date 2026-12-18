@@ -6,8 +6,7 @@ memory and network metrics - so you can see *where* in the keyspace a cluster's 
 slots would be worth migrating. It is available in Redis 8.2 and later, on cluster-enabled servers
 only (a standalone server answers with an error).
 
-This command is available via the `IServer.ClusterSlotStats*` methods, which are
-[experimental (`SER012`)](exp/SER012) while the API shape settles:
+This command is available via the `IServer.ClusterSlotStats*` methods:
 
 ``` c#
 // Get a server instance; each node reports only the slots its own shard serves,

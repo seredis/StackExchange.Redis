@@ -19,9 +19,7 @@ namespace StackExchange.Redis
             // So 1 microsecond = 10 ticks
             Duration = TimeSpan.FromTicks(duration * 10);
             Arguments = arguments;
-#pragma warning disable SER011 // assigning the experimental property
             CpuTime = cpuTimeMicroseconds < 0 ? null : TimeSpan.FromTicks(cpuTimeMicroseconds * 10);
-#pragma warning restore SER011
         }
 
         /// <summary>
@@ -47,7 +45,6 @@ namespace StackExchange.Redis
         /// <see cref="TimeSpan.Zero"/> when the time was not measured: a command that was blocked, one
         /// shorter than 10 milliseconds, or <c>off-cpu-tracking</c> disabled.
         /// </summary>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         public TimeSpan? CpuTime { get; }
 
         /// <summary>

@@ -452,7 +452,6 @@ public static partial class Sets
     /// <c>Persist</c> - and <c>ENX</c> is not a <c>SADDEX</c> token.
     /// </para>
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<bool> AddWithExpiryAsync(
         this RedisSets sets,
         RedisKey key,
@@ -481,7 +480,6 @@ public static partial class Sets
     /// One member that fails <paramref name="when"/> vetoes the whole batch. An empty list is sent as
     /// <c>MEMBERS 0</c> and left for the server to reject.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<bool> AddWithExpiryAsync(
         this RedisSets sets,
         RedisKey key,
@@ -512,7 +510,6 @@ public static partial class Sets
     /// <c>IDatabase</c> overloads are one method. <see cref="Expiration.KeepTtl"/> and
     /// <see cref="Expiration.Persist"/> are not deadlines, and are refused.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<ExpireResult>> ExpireAsync(
         this RedisSets sets,
         RedisKey key,
@@ -531,7 +528,6 @@ public static partial class Sets
     /// Internal sibling of <c>Expire</c>, for the reason <c>Hashes.ExpireArray</c> gives: <c>IDatabase</c>
     /// promises an array the caller owns, so going via the lease would rent only to copy out of it.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<ExpireResult[]> ExpireArray(
         this RedisSets sets,
         RedisKey key,
@@ -551,7 +547,6 @@ public static partial class Sets
     /// <param name="members">The members to persist.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<PersistResult>> PersistAsync(this RedisSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = MembersCommand(sets.Context, RedisCommand.SPERSIST, key, members);
@@ -560,7 +555,6 @@ public static partial class Sets
 
     /// <summary>Persist, as an array, for the old <c>IDatabase</c> surface.</summary>
     /// <remarks><inheritdoc cref="ExpireArray" path="/remarks"/></remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<PersistResult[]> PersistArray(this RedisSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = MembersCommand(sets.Context, RedisCommand.SPERSIST, key, members);
@@ -577,7 +571,6 @@ public static partial class Sets
     /// Always the millisecond command, as for <c>Hashes.GetTimeToLive</c>; and never cached, because a
     /// countdown is stale the moment it is stored.
     /// </remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<long>> GetTimeToLiveAsync(this RedisSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = MembersCommand(sets.Context, RedisCommand.SPTTL, key, members);
@@ -586,7 +579,6 @@ public static partial class Sets
 
     /// <summary>GetTimeToLive, as an array, for the old <c>IDatabase</c> surface.</summary>
     /// <remarks><inheritdoc cref="ExpireArray" path="/remarks"/></remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<long[]> GetTimeToLiveArray(this RedisSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = MembersCommand(sets.Context, RedisCommand.SPTTL, key, members);
@@ -600,7 +592,6 @@ public static partial class Sets
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>Cacheable, where <c>GetTimeToLive</c> is not, for the reason <c>Hashes.GetExpireDateTime</c> gives: a fixed instant does not drift.</remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     public static ValueTask<ReadOnlyLease<long>> GetExpireDateTimeAsync(this RedisSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = MembersCommand(sets.Context, RedisCommand.SPEXPIRETIME, key, members);
@@ -609,7 +600,6 @@ public static partial class Sets
 
     /// <summary>GetExpireDateTime, as an array, for the old <c>IDatabase</c> surface.</summary>
     /// <remarks><inheritdoc cref="ExpireArray" path="/remarks"/></remarks>
-    [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
     internal static ValueTask<long[]> GetExpireDateTimeArray(this RedisSets sets, RedisKey key, ReadOnlySpan<RedisValue> members, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         var cmd = MembersCommand(sets.Context, RedisCommand.SPEXPIRETIME, key, members);
