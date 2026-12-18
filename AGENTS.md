@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository. Claude Code reads this
 
 ## What this is
 
-StackExchange.Redis — a high-performance .NET client for RESP servers (Redis, Valkey, Garnet, Azure Managed Redis, AWS ElastiCache, etc.). This is the **v3** line (`VersionPrefix` 3.0, current branch work on `marc/agents`), whose defining change is that the low-level IO core has been extracted into a separate **RESPite** library that StackExchange.Redis now sits on top of.
+StackExchange.Redis — a high-performance .NET client for RESP servers (Redis, Valkey, Garnet, Azure Managed Redis, AWS ElastiCache, etc.). This is the **v4** line, developed on `main`; `v3` and `v2` are maintenance branches (see [CONTRIBUTING.md](CONTRIBUTING.md#branches)). Since v3, the low-level IO core has been extracted into a separate **RESPite** library that StackExchange.Redis sits on top of.
 
 ## Solution layout
 

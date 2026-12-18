@@ -5,6 +5,8 @@ StackExchange.Redis is a .NET client for communicating with RESP servers such as
 
 For all documentation, [see here](https://seredis.dev/).
 
+`main` is the active 4.x line; `v3` and `v2` are maintenance branches. See [CONTRIBUTING.md](CONTRIBUTING.md#branches) for where to target changes.
+
 #### Build Status
 
 [![CI](https://github.com/seredis/StackExchange.Redis/actions/workflows/CI.yml/badge.svg)](https://github.com/seredis/StackExchange.Redis/actions/workflows/CI.yml)
