@@ -337,7 +337,6 @@ static StackExchange.Redis.Protocol.RespHandlers.Double.get -> StackExchange.Red
 static StackExchange.Redis.Protocol.RespHandlers.Int64.get -> StackExchange.Redis.Protocol.IRespHandler<long>!
 static StackExchange.Redis.Protocol.RespHandlers.Int64OrMinusOne.get -> StackExchange.Redis.Protocol.IRespHandler<long>!
 static StackExchange.Redis.Protocol.RespHandlers.NullableInt64.get -> StackExchange.Redis.Protocol.IRespHandler<long?>!
-static StackExchange.Redis.Protocol.RespHandlers.NullableValueLease.get -> StackExchange.Redis.Protocol.IRespHandler<StackExchange.Redis.ReadOnlyLease<StackExchange.Redis.RedisValue>?>!
 static StackExchange.Redis.Protocol.RespHandlers.ReadOnlyLease.get -> StackExchange.Redis.Protocol.IRespHandler<StackExchange.Redis.ReadOnlyLease<byte>?>!
 static StackExchange.Redis.Protocol.RespHandlers.Result.get -> StackExchange.Redis.Protocol.IRespHandler<StackExchange.Redis.RespResult!>!
 static StackExchange.Redis.Protocol.RespHandlers.SingletonReadOnlyLease.get -> StackExchange.Redis.Protocol.IRespHandler<StackExchange.Redis.ReadOnlyLease<byte>?>!

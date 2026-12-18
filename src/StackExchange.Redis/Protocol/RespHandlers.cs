@@ -102,19 +102,6 @@ namespace StackExchange.Redis.Protocol
         /// <remarks><inheritdoc cref="Lease" path="/remarks"/></remarks>
         internal static IRespHandler<Lease<byte>?> SingletonLease { get; } = new SingletonLeaseHandler();
 
-        /// <summary>
-        /// Reads an array reply as <see cref="RedisValue"/>s, keeping nil distinct from empty.
-        /// </summary>
-        /// <remarks>
-        /// <b>The one array shape where nil and empty are different answers.</b> <c>LMOVEM</c> replies nil
-        /// when nothing moved, and that is worth telling apart from "moved, but nothing was there".
-        /// Everywhere else a nil aggregate collapses to empty, because every caller of an array reply
-        /// wants to iterate it. A separate handler rather than another interface on the shared one:
-        /// nullability of a reference type does not make a distinct interface, so the two cannot coexist
-        /// on one class (CS8645).
-        /// </remarks>
-        public static IRespHandler<ReadOnlyLease<RedisValue>?> NullableValueLease { get; } = new NullableValueLeaseHandler();
-
         /// <summary>Reads an integer reply, reporting -1 where the server replies nil.</summary>
         /// <remarks>
         /// <c>LPOS</c>'s "not found", which the old surface has always reported as -1 rather than as a
@@ -123,10 +110,14 @@ namespace StackExchange.Redis.Protocol
         /// </remarks>
         public static IRespHandler<long> Int64OrMinusOne { get; } = new Int64OrMinusOneHandler();
 
-        /// <inheritdoc cref="NullableValueLease"/>
+        /// <summary>
+        /// Reads an array reply as <see cref="RedisValue"/>s, keeping nil distinct from empty.
+        /// </summary>
         /// <remarks>
-        /// The array flavour, for the <c>IDatabase</c> signature that promises a nullable array; internal
-        /// for the reason every other array shape is.
+        /// For <c>LMOVEM</c>, which replies nil when nothing moved: worth telling apart from "moved, but
+        /// nothing was there". Everywhere else a nil aggregate collapses to empty, because every caller of an
+        /// array reply wants to iterate it. This is for the <c>IDatabase</c> signature that promises a nullable
+        /// array; internal for the reason every other array shape is.
         /// </remarks>
         internal static IRespHandler<RedisValue[]?> NullableValues { get; } = new NullableValuesHandler();
 
@@ -1020,13 +1011,6 @@ namespace StackExchange.Redis.Protocol
                 // strict, unlike Values: v3's NullableRedisValueArray rejected a scalar, and LMOVEM's array is
                 // never a bare value - so the reader's own aggregate demand is the check
                 => reader.IsNull ? null : reader.ReadPastRedisValues() ?? Array.Empty<RedisValue>();
-        }
-
-        /// <inheritdoc cref="NullableValueLease"/>
-        private sealed class NullableValueLeaseHandler : IRespHandler<ReadOnlyLease<RedisValue>?>
-        {
-            public ReadOnlyLease<RedisValue>? Parse(ref RespReader reader)
-                => reader.IsNull ? null : RespHandlers.ValueLease.Parse(ref reader);
         }
 
         /// <inheritdoc cref="SingletonLeaseHandler"/>

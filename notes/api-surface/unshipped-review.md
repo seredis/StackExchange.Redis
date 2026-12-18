@@ -26,7 +26,7 @@ as async. Where a name has both forms, the synchronous one is marked `(sync)`.
 
 | package | API lines | command groups | group signatures | new types | shipped types touched | shipped-surface lines | experimental lines | removed |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
-| StackExchange.Redis | 863 | 17 | 286 | 95 | 13 | 25 | SER101: 1 | 1 |
+| StackExchange.Redis | 862 | 17 | 286 | 95 | 13 | 25 | SER101: 1 | 1 |
 | RESPite | 54 | 0 | 0 | 7 | 1 | 2 | SER102: 50 | 0 |
 
 ## Exceptions to the conventions
@@ -929,7 +929,6 @@ RespHandlers
     static Int64: IRespHandler<long> { get }
     static Int64OrMinusOne: IRespHandler<long> { get }
     static NullableInt64: IRespHandler<long?> { get }
-    static NullableValueLease: IRespHandler<ReadOnlyLease<RedisValue>?> { get }
     static ReadOnlyLease: IRespHandler<ReadOnlyLease<byte>?> { get }
     static Result: IRespHandler<RespResult> { get }
     static SingletonReadOnlyLease: IRespHandler<ReadOnlyLease<byte>?> { get }
