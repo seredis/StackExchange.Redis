@@ -69,11 +69,6 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
-- **`NotImplementedException` sweep.** Three remain: `RespExecutor.ThrowCannotCancel` (now reached only by
-  executors that genuinely cannot cancel, so it should be `NotSupportedException`), and
-  `IRespTarget.Context` on subscribers (`MultiGroupSubscriber`, and `RedisBase.GetContext` for every subscriber
-  but `RedisServer`). Plan: drop `IRespTarget` from `ISubscriber` (new in v4, unshipped; pub/sub does not need
-  bespoke commands), make `GetContext` honest, and look for other "not yet" / "not wired" refusals.
 - **Replica lag (#3470).** Spec on v4: `design/replica-lag.md`. Implementation not started: measurement and
   logging first, then routing; open questions are listed in the spec.
 - **Two-core leftovers:**
