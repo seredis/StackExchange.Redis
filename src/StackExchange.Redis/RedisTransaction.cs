@@ -230,7 +230,7 @@ namespace StackExchange.Redis
             internal override RedisServerException CreateServerException(RedisErrorKind kind, string errorMessage)
             {
                 var ex = base.CreateServerException(kind, errorMessage);
-                if (kind == RedisErrorKind.Moved) MovedRejection = ex;
+                if (kind is RedisErrorKind.Moved) MovedRejection = ex;
                 return ex;
             }
 
@@ -316,7 +316,7 @@ namespace StackExchange.Redis
 
             internal override RedisServerException CreateServerException(RedisErrorKind kind, string errorMessage)
             {
-                if (kind == RedisErrorKind.ExecAbort)
+                if (kind is RedisErrorKind.ExecAbort)
                 {
                     // nothing ran; if that is because a command's slot has moved, say so, so that a retry can tell
                     // this apart from an EXECABORT that would fail again (a bad command, say)
