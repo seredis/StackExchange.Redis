@@ -57,8 +57,12 @@ internal abstract partial class ResultProcessor
         }
     }
 
+    // used for VRANGE, which answers a missing key with an empty array; a null reply, if a server ever sent one,
+    // is reported the same way, so that the result is never null
     private sealed class LeaseRedisValueProcessor : LeaseProcessor<RedisValue>
     {
+        protected override Lease<RedisValue>? NullResult => Lease<RedisValue>.Empty;
+
         protected override RedisValue TryParse(ref RespReader reader) => reader.ReadRedisValue();
     }
 
