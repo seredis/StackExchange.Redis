@@ -408,11 +408,9 @@ namespace StackExchange.Redis
         /// </para>
         /// <para><seealso href="https://redis.io/commands/bless-scan"/></para>
         /// </remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         IEnumerable<RedisKey> BlessedKeys(BlessFlags bless, int database = -1, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None);
 
         /// <inheritdoc cref="BlessedKeys(BlessFlags, int, int, long, int, CommandFlags)"/>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         IAsyncEnumerable<RedisKey> BlessedKeysAsync(BlessFlags bless, int database = -1, int pageSize = RedisBase.CursorUtils.DefaultLibraryPageSize, long cursor = RedisBase.CursorUtils.Origin, int pageOffset = 0, CommandFlags flags = CommandFlags.None);
 
         /// <summary>

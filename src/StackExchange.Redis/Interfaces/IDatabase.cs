@@ -1158,7 +1158,6 @@ namespace StackExchange.Redis
         /// </para>
         /// <para><seealso href="https://redis.io/commands/bless-set"/></para>
         /// </remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         bool KeyBless(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -1172,7 +1171,6 @@ namespace StackExchange.Redis
         /// <para>Unlike <see cref="KeyBless(RedisKey, BlessFlags, CommandFlags)"/>, this is permitted while the server is over <c>maxmemory</c>.</para>
         /// <para><seealso href="https://redis.io/commands/bless-clear"/></para>
         /// </remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         bool KeyUnbless(RedisKey key, BlessFlags bless, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -1182,7 +1180,6 @@ namespace StackExchange.Redis
         /// <param name="flags">The flags to use for this operation.</param>
         /// <returns>The active flags; <see cref="BlessFlags.None"/> for an unblessed key. A missing key is a server error.</returns>
         /// <remarks><seealso href="https://redis.io/commands/bless-get"/></remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         BlessFlags KeyBlessFlags(RedisKey key, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -1839,7 +1836,6 @@ namespace StackExchange.Redis
         /// <para>An expiration that is already in the past deletes the member instead of adding it.</para>
         /// <para><seealso href="https://redis.io/commands/saddex"/></para>
         /// </remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
 #pragma warning disable RS0026 // similar overloads
         bool SetAdd(RedisKey key, RedisValue value, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None);
 
@@ -1855,7 +1851,6 @@ namespace StackExchange.Redis
         /// <returns><inheritdoc cref="SetAdd(RedisKey, RedisValue, Expiration, When, CommandFlags)" path="/returns"/>
         /// Unlike <see cref="SetAdd(RedisKey, RedisValue[], CommandFlags)"/>, the server does not report how many members were added.</returns>
         /// <remarks><inheritdoc cref="SetAdd(RedisKey, RedisValue, Expiration, When, CommandFlags)" path="/remarks"/></remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         bool SetAdd(RedisKey key, RedisValue[] values, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None);
 #pragma warning restore RS0026
 
@@ -2040,7 +2035,6 @@ namespace StackExchange.Redis
         /// </list>
         /// </returns>
         /// <remarks><seealso href="https://redis.io/commands/sexpire"/></remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
 #pragma warning disable RS0026 // similar overloads
         ExpireResult[] SetMemberExpire(RedisKey key, RedisValue[] members, TimeSpan expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None);
 
@@ -2055,7 +2049,6 @@ namespace StackExchange.Redis
         /// <param name="flags">The flags to use for this operation.</param>
         /// <returns><inheritdoc cref="SetMemberExpire(RedisKey, RedisValue[], TimeSpan, ExpireWhen, CommandFlags)" path="/returns"/></returns>
         /// <remarks><seealso href="https://redis.io/commands/sexpireat"/></remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         ExpireResult[] SetMemberExpire(RedisKey key, RedisValue[] members, DateTime expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None);
 #pragma warning restore RS0026
 
@@ -2087,7 +2080,6 @@ namespace StackExchange.Redis
         /// </list>
         /// </returns>
         /// <remarks><seealso href="https://redis.io/commands/spexpiretime"/></remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         long[] SetMemberGetExpireDateTime(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -2118,7 +2110,6 @@ namespace StackExchange.Redis
         /// </list>
         /// </returns>
         /// <remarks><seealso href="https://redis.io/commands/spttl"/></remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         long[] SetMemberGetTimeToLive(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -2150,7 +2141,6 @@ namespace StackExchange.Redis
         /// </list>
         /// </returns>
         /// <remarks><seealso href="https://redis.io/commands/spersist"/></remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         PersistResult[] SetMemberPersist(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -2955,7 +2945,6 @@ namespace StackExchange.Redis
         /// <para>The blocking form, <c>BZMOVE</c>, is not exposed: see <see href="https://seredis.dev/CommandCoverage"/>.</para>
         /// <seealso href="https://redis.io/commands/zmove"/>
         /// </remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         SortedSetEntry[]? SortedSetMove(RedisKey sourceKey, RedisKey destinationKey, Order order = Order.Ascending, long? count = null, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -2979,7 +2968,6 @@ namespace StackExchange.Redis
         /// <para>Both keys must be in the same hash slot on a cluster.</para>
         /// <seealso href="https://redis.io/commands/zmove"/>
         /// </remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         SortedSetEntry[]? SortedSetMoveByScore(RedisKey sourceKey, RedisKey destinationKey, double start, double stop, Exclude exclude = Exclude.None, long? count = null, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -3000,7 +2988,6 @@ namespace StackExchange.Redis
         /// <para>Both keys must be in the same hash slot on a cluster.</para>
         /// <seealso href="https://redis.io/commands/zmovemember"/>
         /// </remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         SortedSetEntry[]? SortedSetMoveMembers(RedisKey sourceKey, RedisKey destinationKey, RedisValue[] members, When when = When.Always, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
@@ -3852,7 +3839,6 @@ namespace StackExchange.Redis
         /// </para>
         /// <para>Available from Redis 8.12; older servers reject the command.</para>
         /// </remarks>
-        [Experimental(Experiments.Server_8_12, UrlFormat = Experiments.UrlFormat)]
         long[] StringBitPositions(RedisKey key, bool bit, long start = 0, long end = -1, StringIndexType indexType = StringIndexType.Byte, long? limit = null, CommandFlags flags = CommandFlags.None);
 
         /// <summary>
