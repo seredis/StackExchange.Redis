@@ -24,7 +24,7 @@ Closed since the last update:
   pre-release (and not latest), since `version.json`'s `-alpha` already covers NuGet. 4.0.196-alpha was cut
   2026-12-04 on cd75f7e0.
 - **D8** (`Proxy.Twemproxy`): not optional. Proxy support has to work in 4.0; done, see Status.
-- Earlier: **D5** — SER014 batch/transaction shipped as-is (2ca83a9d) and has not needed revisiting:
+- Earlier: **D5** — SER014 (later SER103, retired 2026-12-18) batch/transaction shipped as-is (2ca83a9d) and has not needed revisiting:
   conditions stay on the shipped `Condition` type, `RespBatch`/`RespTransaction` stay structs.
 
 ## Pending work (no decision needed)
@@ -83,10 +83,10 @@ Closed since the last update:
     this"; collapsing them changes the never-sent case — look, don't delete.
   - ~24 `ConnectionsIfCreated?.` null-tolerances; `ServerEndPoint.IsConnecting => false`.
   - Topology flows both ways between `RespTopology` and `ServerSelectionStrategy` ("phase D").
-- **Subscription re-aim waits for its in-flight send to fail** (instant on Linux, ~2s on Windows, a connect
-  timeout for a dropped SYN). Fixing it means de-duplicating a subscription that lands on two nodes — the
-  problem main's #3353 addressed, now ported in #3407 (overlapping subscription restores cannot register on
-  two servers). Re-measure the wait on top of #3407 before building on it. Not urgent.
+  - Test comments that still describe two cores as current, which need checking against today's behaviour
+    rather than rewording: `ConfigTests.cs:434`, `RespConnectionStateTests.cs:291` and `:378`,
+    `RespProtocolTests.cs:93`, `RespSubscriptionConnectionTests.cs:145`, `RespCacheInvalidationFrameTests.cs:17`,
+    `LockingTests.cs:110`.
 
 ### Watch (flakes, not yet reproducible)
 
@@ -99,10 +99,6 @@ Closed since the last update:
   (2026-12-04), which does not touch topology: the old address `127.0.0.1:6380` was still listed beside the
   announced hostname. 5 of 5 clean locally. Looks like the test reading the node list before the move has
   settled; the test came with #3359.
-- **`QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`** — 2026-10-08 (net8.0, full
-  suite) and again 2026-11-13 (Windows push run of 0d18c571, RESP2, `Assert.True` failure). It asserts the
-  per-command tasks are settled when `ExecuteAsync` returns, which the retrying transaction executor
-  guarantees by awaiting them; two sightings now, so worth a look at what the assertion saw.
 - **net8.0 cluster tests timing out at 10s under the full suite** (`DisabledCommandsStillConnectCluster`
   and friends). Seen 2 of 7 full runs after the per-thread operation cache (03bbb05a), 0 of 3 before;
   0 of 16 alone. If it recurs, compare with and without that commit first.
@@ -113,7 +109,9 @@ Closed since the last update:
   `KeyNotification_CanObserveSimple_ViaQueue` have each failed in two full runs (RESP2 and RESP3), always
   clean in isolation — the leading suspect if a pattern holds.
 - Dropped from Watch: `GetServerByKeyMemoization` — not seen since the speculative fix d45eadf7
-  (2026-10-09), across every CI run since.
+  (2026-10-09), across every CI run since. `QueuedResultTests.RetryTransactionFireAndForgetSharesOneCompletedTask`
+  — both sightings predate #3405, which replaced the `IsCompleted` peek that failed with a bounded wait; 40/40
+  clean locally since.
 
 ## Backlog (after the alpha)
 
@@ -182,6 +180,18 @@ Closed since the last update:
 ## Status
 
 Newest first; closed entries are deleted (this file's git history holds them).
+
+- **2026-12-18: `preventthreadtheft` works again** (#3517). v4 kept the flag, and its automatic setting under classic
+  ASP.NET, but nothing read it, so an awaited operation under a context whose `Post` runs inline resumed on the reader.
+  With the flag on, the captured context is now posted to from the thread pool. `ThreadTheftTests`.
+- **2026-12-18: experimental scope cut for the RC.** Retired: SER011 (Redis 8.12) and SER012 (cluster slot stats) in
+  #3516, SER103 (context-surface batches and transactions) in #3518 - a batch completes when written, both stay
+  structs - and SER002/003/006 pages now say so. RESPite is described as a lower-level RESP utility library open for
+  direct use, and `AsciiHash` left SER004 (#3519); SER004 now covers only buffer pooling and frame scanning.
+  Still experimental: SER004, SER005, SER009, SER101, SER102.
+- **2026-12-18: subscription re-aim no longer waits for its in-flight send to fail.** Measured on Windows on top of
+  #3407: 9-29ms from black-holing the node to the subscription leaving it, including with the refusal delayed by 3s
+  (it was ~2s before).
 
 - **2026-12-17: retries work after a lost connection again, and the test-coverage debts are all paid.** Every command on
   a lost connection was given one shared exception, without its own flags or sent status, so `WithRetry` would not retry
