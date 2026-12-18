@@ -6,13 +6,13 @@ using Xunit;
 namespace StackExchange.Redis.Tests.ResultProcessorUnitTests;
 
 /// <summary>
-/// <c>CLUSTER NODES</c>, as the new core reads it: the text via <see cref="RespHandlers.String"/>
+/// <c>CLUSTER NODES</c>, as the core reads it: the text via <see cref="RespHandlers.String"/>
 /// (<c>Diagnostics.ClusterNodesRaw</c>), then <see cref="ClusterConfiguration"/> over it
 /// (<c>RedisServer.ParseClusterNodes</c>).
 /// </summary>
 /// <remarks>
 /// The shipped <c>ClusterNodesProcessor</c> could not be unit tested - it needed a live bridge to find the
-/// server it then recorded the configuration against. The new core separates the parse from that
+/// server it then recorded the configuration against. The core separates the parse from that
 /// side-effect (<c>server.SetClusterConfiguration</c>, still in <c>RedisServer</c>), so the parse can be.
 /// </remarks>
 public class ClusterNodes(ITestOutputHelper log) : ResultProcessorUnitTest(log)

@@ -18,7 +18,7 @@ namespace RESPite.Operations;
 /// <para>
 /// <b>Why it was needed.</b> <c>RespMessageBase.TrySetTimeout</c> existed but only the synchronous wait
 /// could reach it, so a synchronous caller timed out and an asynchronous one did not - it simply never
-/// completed. Two separate hangs in the new core's test run were that, and both cost far more to find
+/// completed. Two separate hangs in the core's test run were that, and both cost far more to find
 /// than they would have if the operation had faulted on its own.
 /// </para>
 /// <para>

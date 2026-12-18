@@ -4,7 +4,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// The new core's already-routed-server piece: a context pinned to one endpoint.
+/// The core's already-routed-server piece: a context pinned to one endpoint.
 /// </summary>
 /// <remarks>
 /// <see cref="IServer"/> is the surface that needs it, and it is the one place where there is no routing

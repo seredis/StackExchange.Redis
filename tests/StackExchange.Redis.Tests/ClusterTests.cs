@@ -61,8 +61,8 @@ public class ClusterTests(ITestOutputHelper output, SharedConnectionFixture fixt
             // One socket each, and the point is the upper bound: a reconnect loop that opened a second
             // one would show as 2 and still fail. The lower bound needs a moment's grace, because the
             // subscription socket is dialled asynchronously under the engine flag - connect completes
-            // and the socket lands just after, so an immediate read can legitimately see 0 where the
-            // shipped core, which creates its bridge inline, could never see anything but 1.
+            // and the socket lands just after, so an immediate read can legitimately see 0 where
+            // v3, which creates its bridge inline, could never see anything but 1.
             var expectedSubscription = sharedSubscriptionConnection && TestContext.Current.IsResp3() ? 0 : 1;
             var deadline = DateTime.UtcNow.AddSeconds(5);
             while (DateTime.UtcNow < deadline
@@ -980,7 +980,7 @@ public class ClusterTests(ITestOutputHelper output, SharedConnectionFixture fixt
         {
             Assert.True(msg.CommandCreated != default(DateTime));
             Assert.True(msg.CreationToEnqueued > TimeSpan.Zero);
-            // can be immeasurably fast too: the new core stamps "enqueued" and then reserves the write with
+            // can be immeasurably fast too: the core stamps "enqueued" and then reserves the write with
             // nothing between them, often under 100ns - and TimeSpan's resolution is 100ns, so the span is a
             // real interval that rounds to zero, exactly as ResponseToCompletion's can below
             Assert.True(msg.EnqueuedToSending >= TimeSpan.Zero);

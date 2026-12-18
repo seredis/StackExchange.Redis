@@ -12,7 +12,7 @@ namespace StackExchange.Redis.Tests;
 /// </summary>
 // CONFIG RESETSTAT and INFO commandstats are SERVER-WIDE, and ThePrepareIsInjectedOncePerConnection...
 // depends on both. The test already tolerated a concurrent sibling INFLATING its counts; what it could
-// not tolerate is one RESETSTAT-ing midway through, which deflates them - and adding the new-core and
+// not tolerate is one RESETSTAT-ing midway through, which deflates them - and adding the v4 and
 // transitional wrappers multiplied the number of siblings doing exactly that. Exclusivity is the only
 // honest fix: there is no way to measure a server-global counter while somebody else is clearing it.
 [Collection(NonParallelCollection.Name)]

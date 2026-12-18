@@ -11,7 +11,7 @@ namespace RESPite.Operations;
 /// <remarks>
 /// <para>
 /// <b>One struct, because <c>Reset</c> has to be exhaustive.</b> This is the highest-risk part of the
-/// core replacement precisely because nothing fails a test when it goes missing: the cost of losing a
+/// v4 rewrite precisely because nothing fails a test when it goes missing: the cost of losing a
 /// field is a timeout exception that says "it timed out" instead of naming the problem. Kept as separate
 /// fields on the message, clearing them is seven lines and forgetting one is invisible; kept here, it is
 /// <c>_diagnostics = default</c> and the compiler owns the completeness.

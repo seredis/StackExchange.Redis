@@ -121,7 +121,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// Answered here rather than forwarded to whichever endpoint a command would reach, because the
         /// question is asked before routing - by a synchronous caller deciding whether to impose its own
-        /// timer - and every endpoint this core makes is swept on the same heartbeat.
+        /// timer - and every endpoint the core makes is swept on the same heartbeat.
         /// </remarks>
         internal override bool EnforcesTimeouts => HeartbeatDriven;
 
@@ -264,7 +264,7 @@ namespace StackExchange.Redis
         /// <c>slot >= 0</c> test sent "these keys disagree" down the same path as "this command names no
         /// key" - anywhere will do - and a cross-slot TRANSACTION was therefore dispatched to an arbitrary
         /// node, which answered CROSSSLOT. The caller saw a server error where the rule is the client's to
-        /// enforce, and the shipped core enforces it: <c>ServerSelectionStrategy</c> throws for
+        /// enforce, and v3 enforces it: <c>ServerSelectionStrategy</c> throws for
         /// <c>MultipleSlots</c> before anything is sent.
         /// <para>
         /// The per-request check in <c>Route</c> did not cover this: it sees one rendered command, and a

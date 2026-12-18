@@ -153,7 +153,7 @@ public class DatabaseCoverageTests
             // SET ... NX with an expiry, LockQuery is GET, and LockRelease/LockExtend are one IFEQ-style
             // command where the server has it and a transaction where it does not. There is no "Lock"
             // group to test, so they are covered by LockingTests, which runs the existing locking
-            // suite against the new core and therefore checks whichever branch this deployment takes.
+            // suite against the core and therefore checks whichever branch this deployment takes.
             "LockTake", "LockTakeAsync", "LockQuery", "LockQueryAsync",
             "LockRelease", "LockReleaseAsync", "LockExtend", "LockExtendAsync",
         ];

@@ -275,7 +275,7 @@ public class ExceptionFactoryTests(ITestOutputHelper output, InProcServerFixture
 
                     // ...and the socket/pipe byte counts, which only one of them has. This test hands in a
                     // DETACHED ServerEndPoint with no bridge, so the status comes from whichever core has a
-                    // connection to that endpoint - and the new core reports -1 for these three on purpose:
+                    // connection to that endpoint - and the core reports -1 for these three on purpose:
                     // it polls no socket and has no pipe, so there is no number to give. ExceptionFactory
                     // omits a negative rather than printing it, which is the honest outcome; filling them
                     // with zeroes would be inventing data in the one message people read when diagnosing.

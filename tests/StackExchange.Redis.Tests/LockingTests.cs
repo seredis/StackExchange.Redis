@@ -105,9 +105,9 @@ public class LockingTests(ITestOutputHelper output) : TestBase(output)
 
     /// <summary>Whether operations issued by this database are counted by the multiplexer.</summary>
     /// <remarks>
-    /// <b>Not a statement about the new core, which IS counted</b> - <c>ServerEndPoint.GetCounters</c> folds
+    /// <b>Not a statement about the core, which IS counted</b> - <c>ServerEndPoint.GetCounters</c> folds
     /// its op, socket and queue counts in alongside the bridge's, because under the engine flag those are
-    /// where the commands actually are. It is a statement about the suites that reach the new core through a
+    /// where the commands actually are. It is a statement about the suites that reach the core through a
     /// core of their OWN, built beside the multiplexer's rather than being it: nothing has told the
     /// multiplexer that core exists, so nothing can count it. Those suites exist to exercise the surface
     /// without the flag set, and this is the one assertion that cannot survive the arrangement.
@@ -116,7 +116,7 @@ public class LockingTests(ITestOutputHelper output) : TestBase(output)
 
     /// <summary>Whether the database under test can run against a <see cref="Proxy.Twemproxy"/> connection.</summary>
     /// <remarks>
-    /// False for the new core, which builds its own connections and has no proxy handling yet - a real
+    /// False for the core, which builds its own connections and has no proxy handling yet - a real
     /// gap, and one this suite is the right place to notice, but not a defect in the locks it is testing.
     /// </remarks>
     protected virtual bool SupportsProxy => true;

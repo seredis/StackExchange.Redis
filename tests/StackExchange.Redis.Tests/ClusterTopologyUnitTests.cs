@@ -315,8 +315,8 @@ public class ClusterTopologyUnitTests(ITestOutputHelper log)
 
         // known, but nothing dialled it - asked WITHOUT activating it. This used to read
         // conn.GetServer(idle).IsConnected, but GetServer activates the server, so the assertion was a race
-        // between that activation and the next statement: one the shipped core won (creating a bridge is not
-        // connecting one) and the new core loses (its dial completes almost at once). It failed on the
+        // between that activation and the next statement: one v3 won (creating a bridge is not
+        // connecting one) and the core loses (its dial completes almost at once). It failed on the
         // shipped path too, occasionally, under load. TryResolveServerEndPoint looks without touching,
         // which is what the claim "registration did not dial it" actually needs.
         var registered = TestMultiplexer.Unwrap(conn).TryResolveServerEndPoint(idle);

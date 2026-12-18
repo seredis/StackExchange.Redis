@@ -13,7 +13,7 @@ namespace StackExchange.Redis.Tests.ResultProcessorUnitTests;
 /// <remarks>
 /// <para>
 /// The shipped processor parsed <i>and</i> applied (server version, type, role, connection id) in one
-/// step, so without a live connection every one of these tests could only assert that it threw. The new
+/// step, so without a live connection every one of these tests could only assert that it threw. The v4
 /// core splits the two: <c>RespHandshake</c> asks each question with its own handler and applies the
 /// answer itself - so the parse is now reachable, and these pin what each reply is read as. The
 /// applying half (<c>server.IsReplica = ...</c> and so on) lives in <c>RespHandshake</c>'s async
@@ -143,7 +143,7 @@ public class AutoConfigure(ITestOutputHelper log) : ResultProcessorUnitTest(log)
     [Fact]
     public void ReadonlyError_Success()
     {
-        // READONLY error response. The new core turns an error reply into RedisServerException before any
+        // READONLY error response. The core turns an error reply into RedisServerException before any
         // handler sees it (RespPayloadOperation.ParseFrame), classifying it with RedisErrorKindMetadata -
         // and ProbeReplicaAsync reads the role from exactly that classification.
         var resp = "-READONLY You can't write against a read only replica.\r\n";

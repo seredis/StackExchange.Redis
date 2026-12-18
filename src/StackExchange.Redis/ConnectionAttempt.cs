@@ -16,7 +16,7 @@ namespace StackExchange.Redis;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The v3 core kept this on <c>PhysicalConnection</c></b> (#3257); this core has no such object until the attempt
+/// <b>The v3 core kept this on <c>PhysicalConnection</c></b> (#3257); the core has no such object until the attempt
 /// has succeeded, so the attempt carries its own record through the transport factory and the handshake instead. The
 /// semantics are main's, unchanged: success once the Redis handshake completes; failure at whatever stage was
 /// reached; an attempt abandoned by the library reported as <see cref="ConnectionFailureType.ConnectionDisposed"/>,
@@ -116,7 +116,7 @@ internal sealed class ConnectionAttempt(ConnectionMultiplexer multiplexer, EndPo
     /// <see cref="ConnectionFailureType.AuthenticationFailure"/>, the classification main documents for a wrong password.
     /// </summary>
     /// <remarks>
-    /// Reported as a failure although this core keeps the connection - deliberately, for parity with v3's
+    /// Reported as a failure although the core keeps the connection - deliberately, for parity with v3's
     /// fire-and-forget AUTH: connecting succeeds with the refusal recorded, and commands then fail with the server's
     /// own words (see <c>RespHandshake</c>). The attempt did not authenticate, which is what this event is asked.
     /// </remarks>
@@ -136,7 +136,7 @@ internal sealed class ConnectionAttempt(ConnectionMultiplexer multiplexer, EndPo
         => Report(false, ConnectionFailureType.UnableToConnect, timeout, physicalName);
 
     /// <summary>
-    /// The failure type main's <c>PhysicalConnection.IdentifyFailureType</c> would give, plus what this core's own
+    /// The failure type main's <c>PhysicalConnection.IdentifyFailureType</c> would give, plus what the core's own
     /// exceptions already say about themselves.
     /// </summary>
     private ConnectionFailureType Classify(Exception exception)

@@ -3,7 +3,7 @@
 namespace StackExchange.Redis;
 
 // The status shapes reported for a connection - by GetStatus, the timeout report and the connect log. They began
-// nested in PhysicalBridge and PhysicalConnection; they outlive them because the new core reports through the same
+// nested in PhysicalBridge and PhysicalConnection; they outlive them because the core reports through the same
 // shapes, so a status line, an exception message or a log filter reads the same whichever core produced it.
 internal enum BridgeState : byte
 {

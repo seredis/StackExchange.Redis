@@ -116,7 +116,7 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
         // sits in front of every other reply on that connection. That is head-of-line blocking for
         // everyone sharing the socket, which is the whole point of multiplexing.
         //
-        // It is also what the existing core already does: every ResultBox completes with
+        // It is also what v3 already does: every ResultBox completes with
         // RunContinuationsAsynchronously. This is not a new position, just the same one restated - see
         // docs/ThreadTheft.md, where the symptom is named (rs: CompletePendingMessage in a timeout).
         //
@@ -125,8 +125,8 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
         //  * It does not save you from a SynchronizationContext whose Post runs the callback
         //    synchronously - LegacyAspNetSynchronizationContext being the one that matters. The
         //    continuation is dispatched rather than invoked, and then the dispatch runs it inline anyway.
-        //    The existing core's answer is the "preventthreadtheft" feature flag, which queues to the
-        //    thread pool pre-emptively; the new core will need the same escape hatch, and RespOperation's
+        //    v3's answer is the "preventthreadtheft" feature flag, which queues to the
+        //    thread pool pre-emptively; the core will need the same escape hatch, and RespOperation's
         //    OnCompleted passing UseSchedulingContext by default is where it would go.
         //  * Marc's anecdote, worth recording because it is not discoverable: on early .NET Framework
         //    (net45-era) the TaskCreationOptions equivalent was not reliably honoured. The library still
@@ -240,7 +240,7 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
     /// awaiting continuation - inline, on this thread, when one is already registered - so a caller can be
     /// back from its await and looking at whatever this was supposed to record before this has run at all.
     /// The symptom was a profiling session losing a handful of commands out of a thousand: not dropped,
-    /// merely pushed after the caller had finished waiting and asked for the results. The shipped core
+    /// merely pushed after the caller had finished waiting and asked for the results. v3
     /// orders it the same way, recording the command before it activates continuations.
     /// </para>
     /// </remarks>

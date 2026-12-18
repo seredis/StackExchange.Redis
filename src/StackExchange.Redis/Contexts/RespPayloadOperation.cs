@@ -184,8 +184,8 @@ namespace StackExchange.Redis
         /// <b>Once is enough.</b> A second redirect for the same command is pathological rather than
         /// routine - two nodes that disagree, or a topology changing faster than commands complete - so
         /// short-circuiting it is warranted. The command then fails with the server's own error, which
-        /// says more about what is wrong than a redirect loop or a hang would. This mirrors the shipped
-        /// core, which sets <see cref="CommandFlags.NoRedirect"/> on the message when it re-issues.
+        /// says more about what is wrong than a redirect loop or a hang would. This mirrors v3,
+        /// which sets <see cref="CommandFlags.NoRedirect"/> on the message when it re-issues.
         /// </remarks>
         internal bool HasFollowedRedirect { get; set; }
 
@@ -355,7 +355,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <b><c>CommandFlags.NoRedirect</c> is asked for by somebody diagnosing a cluster</b>, and the raw
         /// <c>MOVED 3828 127.0.0.1:7000</c> is the one thing they can already see - what they need told is
-        /// that the client had somewhere to send it and did not, because they said so. The shipped core
+        /// that the client had somewhere to send it and did not, because they said so. v3
         /// rewords it for exactly that reason, and <c>ClusterTests.IntentionalWrongServer</c> reads the
         /// wording.
         /// <para>
@@ -394,8 +394,8 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <b>The library's own timeout type, which is what callers catch.</b> A bare
         /// <see cref="TimeoutException"/> is accurate and nobody handles it: every caller that has ever
-        /// dealt with a timeout from this library catches <see cref="RedisTimeoutException"/>, and the
-        /// shipped core has always thrown one. It carries the flags and how far the command got, both of
+        /// dealt with a timeout from this library catches <see cref="RedisTimeoutException"/>, and
+        /// v3 has always thrown one. It carries the flags and how far the command got, both of
         /// which the retry layer reads to decide whether re-sending is safe.
         /// </remarks>
         protected override Exception CreateTimeoutException()
@@ -427,15 +427,15 @@ namespace StackExchange.Redis
         /// <param name="elapsed">How long the command was outstanding, in milliseconds.</param>
         /// <param name="timeout">The timeout that applied, in milliseconds.</param>
         /// <remarks>
-        /// <b>The deltas are the first question anybody asks of a timeout</b>, and this core was not
+        /// <b>The deltas are the first question anybody asks of a timeout</b>, and the core was not
         /// answering it. "Nothing arrived on this connection while we waited" and "plenty arrived and none
         /// of it was ours" are different faults with different causes - a stalled socket against a
         /// desynchronised reader - and without the numbers the two are indistinguishable from the outside.
-        /// The shipped core reports them from <c>Message.TryGetPhysicalState</c>; here they come from the
+        /// v3 reports them from <c>Message.TryGetPhysicalState</c>; here they come from the
         /// counters the connection stamped on the operation when it took it, which is exactly what
         /// <c>OnEnqueued</c> exists for.
         /// <para>
-        /// Worded as the shipped core words it, so that the two read alike: a reader who has been pasting
+        /// Worded as v3 words it, so that the two read alike: a reader who has been pasting
         /// <c>outbound=/inbound=</c> into issues for years should not have to learn a second format.
         /// </para>
         /// </remarks>
@@ -477,7 +477,7 @@ namespace StackExchange.Redis
         /// command was outstanding still counts - a command that timed out was waiting for its whole
         /// timeout before anybody looked, so reading the <i>active</i> type would report
         /// <see cref="Maintenance.MaintenanceNotificationType.None"/> for a timeout maintenance plainly
-        /// caused. The shipped core has to approximate the age from configuration; here the operation
+        /// caused. v3 has to approximate the age from configuration; here the operation
         /// knows exactly how long it waited.
         /// </remarks>
         internal Maintenance.MaintenanceNotificationType MaintenanceTypeForFault
@@ -515,7 +515,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         /// <remarks>
-        /// This core gives the subscription connection its own executor rather than a flag on the command,
+        /// The core gives the subscription connection its own executor rather than a flag on the command,
         /// so the question is answered by whoever dispatched it; see <see cref="IsSubscription"/>.
         /// </remarks>
         bool IFaultSubject.IsForSubscriptionBridge => IsSubscription;
@@ -544,9 +544,9 @@ namespace StackExchange.Redis
         {
             Profile?.SetCompleted();
 
-            // the client's own timeout tally, which GetStatus and GetCounters report. The shipped core
+            // the client's own timeout tally, which GetStatus and GetCounters report. v3
             // counts in two places because it raises the two kinds in two places - async on the bridge
-            // heartbeat, sync in the caller's own wait. This core raises both from one sweep, so the
+            // heartbeat, sync in the caller's own wait. The core raises both from one sweep, so the
             // question "was anybody awaiting this" is asked here instead; see RespMessageBase.IsAwaited
             // for why a false answer means only "not as far as we know".
             if (fault is RedisTimeoutException && Server is { Multiplexer: { } multiplexer })
@@ -557,7 +557,7 @@ namespace StackExchange.Redis
 
             // and the circuit breaker, from the same hook and for the same reason: this is the one point
             // that sees EVERY ending - a reply, a server error, a cancellation, a timeout, a connection
-            // fault - which is exactly the set an availability breaker is counting. The shipped core
+            // fault - which is exactly the set an availability breaker is counting. v3
             // observes at the equivalent point, in Message.Complete.
             Observer?.ObserveOutcome(fault);
         }
@@ -710,7 +710,7 @@ namespace StackExchange.Redis
         /// <param name="flags">The command's flags, which the exception carries.</param>
         /// <param name="fault">
         /// The failure to report, when the caller can describe it better than this can. The fallback says
-        /// only that a connection was not available, which is true and nearly useless: the shipped core
+        /// only that a connection was not available, which is true and nearly useless: v3
         /// answers the same situation with which endpoints were tried, what each of them last failed with,
         /// and how far connecting had got - and callers have been reading that for years.
         /// </param>

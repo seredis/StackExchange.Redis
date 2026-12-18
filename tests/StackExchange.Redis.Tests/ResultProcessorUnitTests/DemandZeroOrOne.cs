@@ -4,7 +4,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests.ResultProcessorUnitTests;
 
 /// <summary>
-/// Single-key <c>DEL</c>/<c>UNLINK</c>/<c>TOUCH</c>, which used <c>DemandZeroOrOne</c>; the new core reads
+/// Single-key <c>DEL</c>/<c>UNLINK</c>/<c>TOUCH</c>, which used <c>DemandZeroOrOne</c>; the core reads
 /// them with the general <see cref="RespHandlers.Boolean"/>.
 /// </summary>
 public class DemandZeroOrOne(ITestOutputHelper log) : ResultProcessorUnitTest(log)

@@ -8,10 +8,10 @@ using RESPite.Messages;
 namespace StackExchange.Redis;
 
 /// <summary>
-/// The reply parsers the RESP handlers share - what survived of <c>ResultProcessor</c> once the old core went.
+/// The reply parsers the RESP handlers share - what survived of <c>ResultProcessor</c> once v3's pipeline went.
 /// </summary>
 /// <remarks>
-/// <b>Moved, not rewritten</b>: every parse here is the one both cores used, lifted off the processor classes it lived
+/// <b>Moved, not rewritten</b>: every parse here is the one v3 and v4 both used, lifted off the processor classes it lived
 /// on (whose other half - completing a <c>Message</c> - is gone), so the wire rules that took years to settle are
 /// the same rules, in one place.
 /// </remarks>

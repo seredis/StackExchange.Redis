@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 namespace StackExchange.Redis
 {
     /// <summary>
-    /// Blocks on an operation of the new core, for the synchronous half of a shipped interface.
+    /// Blocks on an operation of the core, for the synchronous half of a shipped interface.
     /// </summary>
     /// <remarks>
     /// <para>

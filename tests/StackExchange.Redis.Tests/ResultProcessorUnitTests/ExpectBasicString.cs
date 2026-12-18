@@ -9,7 +9,7 @@ namespace StackExchange.Redis.Tests.ResultProcessorUnitTests;
 /// with the diagnostics group's save-started handler.
 /// </summary>
 /// <remarks>
-/// <c>DemandPONG</c> has no counterpart: the shipped core sent a <c>PING</c> for an empty transaction and
+/// <c>DemandPONG</c> has no counterpart: v3 sent a <c>PING</c> for an empty transaction and
 /// demanded <c>PONG</c> back, whereas the new transaction completes an empty body without sending anything.
 /// Its tests were removed with it.
 /// </remarks>

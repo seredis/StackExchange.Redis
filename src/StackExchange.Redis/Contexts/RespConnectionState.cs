@@ -5,8 +5,8 @@ namespace StackExchange.Redis
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>A boolean was enough while connections were eager and is not now.</b> The shipped core dials
-    /// every endpoint up front, so "no connection" could only mean something was wrong. This core dials on
+    /// <b>A boolean was enough while connections were eager and is not now.</b> v3 dials
+    /// every endpoint up front, so "no connection" could only mean something was wrong. The core dials on
     /// demand, so the common answer for a healthy server is "nothing has needed it yet" - which a boolean
     /// reports as <c>false</c>, indistinguishable from a server that is refusing.
     /// </para>
@@ -25,7 +25,7 @@ namespace StackExchange.Redis
         Unroutable = 0,
 
         /// <summary>
-        /// An endpoint would serve it, and this core has not dialled it because nothing has needed it.
+        /// An endpoint would serve it, and the core has not dialled it because nothing has needed it.
         /// </summary>
         /// <remarks>
         /// <b>Not a fault.</b> There is nothing to fix and nothing to wait for; the connection is made when

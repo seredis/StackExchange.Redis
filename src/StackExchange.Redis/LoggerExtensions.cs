@@ -879,7 +879,7 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        // 134-137 rather than 128-131: main took those while this core was being built (merged 2026-10-23), and
+        // 134-137 rather than 128-131: main took those while the core was being built (merged 2026-10-23), and
         // event ids are the one thing a merge cannot renumber for us. Main's ids are kept exactly as main has them.
         EventId = 134,
         Message = "Refreshed the slot map from {EndPoint}: {RangeCount} range(s)")]

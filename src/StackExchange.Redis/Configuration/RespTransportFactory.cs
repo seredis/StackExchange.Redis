@@ -27,7 +27,7 @@ namespace StackExchange.Redis
     /// ambient ones, the protocol set and the revocation check.
     /// </para>
     /// <para>
-    /// <b>The new core did none of this.</b> It opened a bare socket at the endpoint, which silently
+    /// <b>The core once did none of this.</b> It opened a bare socket at the endpoint, which silently
     /// ignored proxies, tunnels and <c>ConfigurationOptions.Ssl</c>. Adding TLS to it directly would have
     /// produced a second copy of security-critical code free to drift from the first, which is the
     /// opposite of what replacing a core is for - hence a factory rather than a fix in place.

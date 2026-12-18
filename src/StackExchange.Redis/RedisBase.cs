@@ -59,7 +59,7 @@ namespace StackExchange.Redis
             // the server picked here is the one the command is sent to, so a primary-only command has to pick the primary
             // here as well, the same way the send path does (CommandFlagsInternal.DemandPrimary); otherwise PreferReplica
             // picks a replica that then rejects it (DemandReplica is left alone so that it still fails the same way).
-            // Main #3291, ported: the rule lives in CommandFlagsInternal here, Message having gone with the old core.
+            // Main #3291, ported: the rule lives in CommandFlagsInternal here, Message having gone with v3's pipeline.
             if (command.IsPrimaryOnly() && CommandFlagsInternal.GetPrimaryReplicaFlags(flags) != CommandFlags.DemandReplica)
             {
                 flags = CommandFlagsInternal.SetPrimaryReplicaFlags(flags, CommandFlags.DemandMaster);

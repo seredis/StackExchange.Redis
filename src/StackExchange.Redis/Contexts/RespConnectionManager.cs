@@ -25,7 +25,7 @@ namespace StackExchange.Redis
     /// parts of one that are about <i>configuration and topology</i> - which endpoints exist, which node
     /// owns a slot, what the credentials are - and replaces only the part that is about <i>sending</i>.
     /// Those are the two halves worth separating: topology discovery is a large, subtle, well-tested body
-    /// of work that the new core has no quarrel with, and re-implementing it to prove a point about the
+    /// of work that the core has no quarrel with, and re-implementing it to prove a point about the
     /// send path would be the wrong experiment.
     /// </para>
     /// <para>
@@ -42,7 +42,7 @@ namespace StackExchange.Redis
         /// <summary>The deployment's <c>CLUSTER SLOTS</c> view, as last answered by any of its nodes.</summary>
         /// <remarks>
         /// <b>Here rather than per-server because that is what it describes.</b> The v3 core kept it on
-        /// each <see cref="ServerEndPoint"/> because its autoconfigure asked every connection; this core asks
+        /// each <see cref="ServerEndPoint"/> because its autoconfigure asked every connection; the core asks
         /// once, so one node holds the answer and every other node needs to be given it - otherwise a
         /// server publishing its own <c>CLUSTER NODES</c> has no SLOTS view beside it and
         /// <c>SetClusterConfiguration</c> falls back to the staler reply for the slot map.
@@ -90,7 +90,7 @@ namespace StackExchange.Redis
 
             // UNKNOWN, not "whatever the strategy says right now". ServerType has no "not yet determined"
             // value, so a multiplexer that has not finished discovering reports Standalone - and taking
-            // that as an answer makes this core believe, permanently, that a cluster is not one: no slots
+            // that as an answer makes the core believe, permanently, that a cluster is not one: no slots
             // are folded, so a batch or transaction has nothing to route on and goes to whichever node
             // answers first. Single commands survive that by being corrected with -MOVED; a MULTI/EXEC run
             // cannot be redirected mid-flight, so it simply aborts.
@@ -111,7 +111,7 @@ namespace StackExchange.Redis
                     || (multiplexer.RawConfig.ServiceName is not null && !multiplexer.IsSentinel),
 
                 // and whatever it learns goes straight back out: IsReplica is what refuses a write
-                // client-side, so a role this core knows and the selector does not is a write that never
+                // client-side, so a role the core knows and the selector does not is a write that never
                 // reaches a server. The bounce back in through ServerEndPoint.IsReplica -> PublishRole ->
                 // OnRole terminates on the first hop, because the role recorded here already matches
                 RoleLearned = PublishRoleToSelector,
@@ -123,12 +123,12 @@ namespace StackExchange.Redis
             SeedRoles();
         }
 
-        /// <summary>What this core should believe about cluster-ness before its own first handshake.</summary>
+        /// <summary>What the core should believe about cluster-ness before its own first handshake.</summary>
         /// <remarks>
         /// <para>
         /// <b>Three states, and <see cref="ServerType"/> can only express two.</b> There is no "not yet
         /// determined" server type, so a multiplexer still discovering reports <c>Standalone</c> - and
-        /// taking that as an answer makes this core believe, permanently, that a cluster is not one. No
+        /// taking that as an answer makes the core believe, permanently, that a cluster is not one. No
         /// slots are folded, so a batch or transaction has nothing to route on and goes to whichever node
         /// answers first. A single command survives that: it is corrected with <c>-MOVED</c>, which is also
         /// how the topology shakes out in the first place. A <c>MULTI</c>/<c>EXEC</c> run cannot be
@@ -136,9 +136,9 @@ namespace StackExchange.Redis
         /// </para>
         /// <para>
         /// So connectedness is the discriminator the type lacks: a connected multiplexer has an answer and
-        /// this core may use it, and an unconnected one has not, which is <see cref="RespClusterState.Unknown"/>
-        /// - slots computed speculatively until this core's own handshake reports back. Note that the
-        /// multiplexer being connected says nothing about THIS core's connections, which are its own; what
+        /// the core may use it, and an unconnected one has not, which is <see cref="RespClusterState.Unknown"/>
+        /// - slots computed speculatively until the core's own handshake reports back. Note that the
+        /// multiplexer being connected says nothing about the core's connections, which are its own; what
         /// is borrowed is the discovered shape of the deployment, not a connection.
         /// </para>
         /// </remarks>
@@ -178,10 +178,10 @@ namespace StackExchange.Redis
 
         internal string TopologyStateForTest => _topology.State.ToString();
 
-        /// <summary>The one database this core can reach; see <c>GetDatabase</c>.</summary>
+        /// <summary>The one database the core can reach; see <c>GetDatabase</c>.</summary>
         internal int Database => _router.Database;
 
-        /// <summary>A database context that sends through the new core.</summary>
+        /// <summary>A database context that sends through the core.</summary>
         /// <param name="database">The database index.</param>
         /// <remarks>
         /// <b>The feature probe is not optional, and leaving it out is not merely a missing nicety.</b>
@@ -199,18 +199,18 @@ namespace StackExchange.Redis
                     serverType: _multiplexer.ServerSelectionStrategy.ServerType)
                 .WithTopology(_topology)
 
-                // the multiplexer's, not one of this core's own: a loaded script is a fact about the
+                // the multiplexer's, not one of the core's own: a loaded script is a fact about the
                 // SERVER, so every context - database and IServer alike - must consult the same record or
                 // each will reload what another already sent. Without it the registry is null, which also meant no NOSCRIPT repair -
                 // see the null-registry branch in Scripts.Methods
                 .WithScriptCache(_multiplexer.ScriptCache)
 
-                // As with the script cache, the multiplexer's and not one of this core's own: invalidation
+                // As with the script cache, the multiplexer's and not one of the core's own: invalidation
                 // arrives on whichever connection is tracking, and RespPushDispatch applies it to
                 // multiplexer.ClientCache, so a context holding any other instance would fill one cache and
-                // have a different one invalidated. Without this the new core had NO cache at all - not a
+                // have a different one invalidated. Without this the core had NO cache at all - not a
                 // cold one, an absent one - so every counter read zero and the client-side cache silently
-                // did nothing on this core.
+                // did nothing on the core.
                 .WithCache(_multiplexer.ClientCache)
                 .AppendChannelPrefix(_multiplexer.RawConfig.ChannelPrefix)
                 .WithServices(_features)
@@ -272,11 +272,11 @@ namespace StackExchange.Redis
         /// part of choosing a node, not a separate step, and <c>ServerSelectionStrategy</c> already knows
         /// which endpoints are replicas and which are reachable.
         /// </remarks>
-        /// <summary>The executor for a keyed command, from this core's own slot map where it has one.</summary>
+        /// <summary>The executor for a keyed command, from the core's own slot map where it has one.</summary>
         /// <remarks>
         /// <b>Our map first, the selector only as a fallback.</b> That selector's map is a
-        /// <c>ServerEndPoint[]</c>, and while both cores existed it was filled from a <c>CLUSTER NODES</c>
-        /// the v3 core issued during its auto-configure - so consulting it is what made this core unable to
+        /// <c>ServerEndPoint[]</c>, and while v3's bridges still ran alongside it was filled from a <c>CLUSTER NODES</c>
+        /// the v3 core issued during its auto-configure - so consulting it is what made the core unable to
         /// route until the other one had connected, the single fact behind every two-core symptom in
         /// section 9a. The handshake fills a map of our own from <c>CLUSTER SLOTS</c> on the connection it
         /// just brought up, and publishes the same reply into the selector's (see <c>Publish</c>).
@@ -312,7 +312,7 @@ namespace StackExchange.Redis
             }
 
             // Still the selector when our map cannot answer, and the reason is now down to ONE thing: the
-            // map is empty until this core has dialled something, because CLUSTER SLOTS is read by its own
+            // map is empty until the core has dialled something, because CLUSTER SLOTS is read by its own
             // handshake. Measured - with the fallback removed, every cluster-routing casualty disappears
             // under ConnectMode.Discover, which opens one socket at connect and fills the map from it. See
             // section 9d, D2.3: what is left is the mode default, and that waits on D2.8.
@@ -358,11 +358,11 @@ namespace StackExchange.Redis
             }
         }
 
-        /// <summary>An endpoint, unless this core knows it cannot be reached.</summary>
+        /// <summary>An endpoint, unless the core knows it cannot be reached.</summary>
         /// <param name="endpoint">The endpoint a slot's roles chose, or null if there was none.</param>
         /// <remarks>
         /// <para>
-        /// <b>The one selection question this core has to answer for itself.</b> The selector asks
+        /// <b>The one selection question the core has to answer for itself.</b> The selector asks
         /// it in its signature - <c>Select(slot, command, flags, allowDisconnected: false)</c> - so a slot
         /// whose owner has gone away routes to something reachable instead of being aimed at a socket that
         /// can never write. Nothing here asked, so a downed owner kept being chosen and recorded;
@@ -370,7 +370,7 @@ namespace StackExchange.Redis
         /// measures it as a channel still subscribed on the node that was black-holed.
         /// </para>
         /// <para>
-        /// <b>"Known down", not "not connected", and that distinction is the whole of it.</b> This core
+        /// <b>"Known down", not "not connected", and that distinction is the whole of it.</b> The core
         /// dials lazily, so an endpoint nobody has needed yet is not connected and is perfectly usable -
         /// barring it would route every first command away from the node that owns the slot. So an
         /// endpoint counts as down only once it has been dialled AND has a connect fault to show for it.
@@ -386,11 +386,11 @@ namespace StackExchange.Redis
         private EndPoint? Usable(EndPoint? endpoint)
             => endpoint is null || IsKnownDown(endpoint) ? null : endpoint;
 
-        /// <summary>Whether this core has dialled an endpoint and found it unreachable.</summary>
+        /// <summary>Whether the core has dialled an endpoint and found it unreachable.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks>
         /// <b>Either socket counts, and asking only about the ordinary one missed the case that matters.</b>
-        /// A node this core has only ever subscribed on has no entry among the ordinary executors, so a
+        /// A node the core has only ever subscribed on has no entry among the ordinary executors, so a
         /// check that looks there alone reports it as fine - which is exactly the shape of a sharded
         /// channel's node going away: the subscription socket is the only one that was ever opened, it is
         /// the one that failed, and the routing decision being made is for that channel.
@@ -411,7 +411,7 @@ namespace StackExchange.Redis
         /// <b>Round-robin from a rotating offset, preferring one already connected.</b> Taking the first
         /// every time would put every replica read of a range on one node, which is most of what asking for
         /// a replica is for; always taking the next would dial a fresh socket for a read an existing
-        /// connection could serve, because this core connects lazily.
+        /// connection could serve, because the core connects lazily.
         /// <para>
         /// Scanning FROM the rotating offset gets both: once several are up the offset spreads across them,
         /// and while none is up it still advances, so the replicas get dialled rather than one of them
@@ -442,7 +442,7 @@ namespace StackExchange.Redis
         /// <summary>The executor for a command with no key, which any acceptable server could serve.</summary>
         /// <remarks>
         /// <para>
-        /// <b>Prefers an endpoint this core has already dialled.</b> The core connects lazily, so in a
+        /// <b>Prefers an endpoint the core has already dialled.</b> The core connects lazily, so in a
         /// cluster most endpoints have no connection until something needs them - while the selector's
         /// keyless choice ROUND-ROBINS (<c>AnyServer</c> advances an offset every call). Taking the first
         /// answer therefore opened a new socket for a command any existing connection could have served,
@@ -487,7 +487,7 @@ namespace StackExchange.Redis
                 return null;
             }
 
-            // A primary-only command sent with PreferReplica goes to the primary, which the shipped core
+            // A primary-only command sent with PreferReplica goes to the primary, which v3
             // arranged by rewriting the flags before the selector saw them (Message.SetPrimaryOnly; main #3291,
             // #2821): the selector honours the preference as written, and the pre-send check would then refuse
             // the command on the replica it chose. DemandReplica is left alone so that it still fails the same way.
@@ -497,7 +497,7 @@ namespace StackExchange.Redis
             }
 
             // ...and the selector for the keyless choice, for the same reason and with the same measurement:
-            // it knows every configured endpoint's role and selectability without this core having dialled
+            // it knows every configured endpoint's role and selectability without the core having dialled
             // any of them. The role-aware choice below is what will replace it.
             var keyless = _multiplexer.ServerSelectionStrategy.Select(
                 ServerSelectionStrategy.NoSlot, command, flags, allowDisconnected: true);
@@ -530,7 +530,7 @@ namespace StackExchange.Redis
                     if (!_topology.IsSelectable(candidate)) continue;
                     if (requirePrimary && _topology.RoleOf(candidate) == RespEndpointRole.Replica) continue;
 
-                    // PREFERRING ONE ALREADY DIALLED, for the reason the replica rotation does: this core
+                    // PREFERRING ONE ALREADY DIALLED, for the reason the replica rotation does: the core
                     // connects lazily, so taking the first answer would open a socket for a command an
                     // existing connection could serve.
                     usable ??= candidate;
@@ -683,7 +683,7 @@ namespace StackExchange.Redis
         /// <param name="flags">The caller's preference.</param>
         /// <remarks>
         /// <b>Asked AFTER a sharded subscribe rather than before it</b>, because a <c>-MOVED</c> both
-        /// moves the subscription and teaches this core where the slot went - <c>OnSlotMoved</c> updates
+        /// moves the subscription and teaches the core where the slot went - <c>OnSlotMoved</c> updates
         /// the map on the way through - so the owner afterwards IS the answer, and no "where did the send
         /// finish" channel back from the executor is needed to learn it. A channel with no slot answers
         /// null: nothing about it was routed by key, so wherever it was aimed is where it is.
@@ -730,12 +730,12 @@ namespace StackExchange.Redis
         /// </remarks>
         internal bool HasDedicatedSubscriptionConnection(EndPoint endpoint) => _subscriptions.ContainsKey(endpoint);
 
-        /// <summary>How many sockets this core currently holds to one endpoint.</summary>
+        /// <summary>How many sockets the core currently holds to one endpoint.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks>
-        /// <b>For the tests that count what a SERVER can see.</b> This core's sockets are the only ones the
+        /// <b>For the tests that count what a SERVER can see.</b> The core's sockets are the only ones the
         /// client holds, so this is the number a test asserting "this server has N clients" wants. While
-        /// both cores existed it was added to the bridges' count, because a command travelling on this
+        /// v3's bridges still ran alongside it was added to the bridges' count, because a command travelling on the
         /// core went out on a socket the bridges knew nothing about.
         /// </remarks>
         internal int ConnectionCount(EndPoint endpoint)
@@ -942,7 +942,7 @@ namespace StackExchange.Redis
         /// <b>Kept on the multiplexer's model on purpose.</b> Beliefs about a server that are not facts about
         /// a socket - whether a maintenance window is open, what it announced, when it closed - are recorded
         /// once, on the <c>ServerEndPoint</c> that <c>IServer</c>, the events and every connection to that
-        /// server already read. While both cores existed that record was what kept them agreeing; a second
+        /// server already read. While v3's bridges still ran alongside, that record was what kept the two agreeing; a second
         /// copy here would let two parts of the client disagree about the same server, which is the failure
         /// mode design notes section 9 set out to remove rather than reproduce.
         /// <para>
@@ -995,7 +995,7 @@ namespace StackExchange.Redis
             // the test-only gate, honoured here for the same reason SimulateConnectionFailure is: it names
             // a state of the whole client, and a client that reconnects on a socket the test believes it
             // has forbidden is not testing what the test says. The v3 path checked it in
-            // PhysicalConnection.BeginConnectAsync; this is the same check for this core's dial.
+            // PhysicalConnection.BeginConnectAsync; this is the same check for the core's dial.
             if (!_multiplexer.AllowConnect)
             {
                 throw new RedisConnectionException(
@@ -1006,7 +1006,7 @@ namespace StackExchange.Redis
                     CommandStatus.WaitingToBeSent);
             }
 
-            // SAY WHAT WE ARE DOING, which this core did not. A connect log is the artifact users paste
+            // SAY WHAT WE ARE DOING, which the core did not. A connect log is the artifact users paste
             // into issues, and the v3 bridge narrated its whole lifecycle into it; a core that opens
             // the sockets silently turns that log into a record of everything EXCEPT the connections.
             // LoggerTests.BasicLoggerConfig measures it bluntly, as a line count that fell by a third once
@@ -1131,10 +1131,10 @@ namespace StackExchange.Redis
             logger?.LogInformationConnected(logName);
 
             // the configured response pool goes to the connection, as it went to the v3 core's reader:
-            // every reply this core reads lands in an inbound buffer, and a caller who supplied a pool
+            // every reply the core reads lands in an inbound buffer, and a caller who supplied a pool
             // asked to own the memory the replies live in
             // WEAKLY again, and for the reason `RespClientConnection.Server` spells out: `Follow` is an
-            // instance method, so routing a redirect through a lambda held it - and through it this core
+            // instance method, so routing a redirect through a lambda held it - and through it the core
             // and the multiplexer - for the connection's whole life. A redirect arriving after the core
             // is gone has nothing to re-send to, so declining to follow is the whole of the answer.
             var coreRef = new WeakReference<RespConnectionManager>(this);
@@ -1291,8 +1291,8 @@ namespace StackExchange.Redis
                 // Not awaited: this is the establish path, so waiting for another connection here would wait
                 // behind the one being established.
                 //
-                // Only when this core actually HOLDS a subscription, which was not a refinement but the whole
-                // correctness of it while both cores existed: unconditionally, a socket got dialled for an
+                // Only when the core actually HOLDS a subscription, which was not a refinement but the whole
+                // correctness of it while v3's bridges still ran alongside: unconditionally, a socket got dialled for an
                 // endpoint whose subscriptions belonged to the v3 bridge, and then re-placed onto it - so the
                 // channel ended up subscribed twice and a publish reported two subscribers where the caller
                 // asked for one. `Resp3DowngradeTests` measures that too, from the other side, as a RESP2
@@ -1346,7 +1346,7 @@ namespace StackExchange.Redis
 
                 // A connection deliveries arrive on is useless until the subscriptions are on it again, and
                 // nothing else was going to notice: the v3 core re-subscribed when its own subscription
-                // bridge established, so a socket THIS core brought back had no equivalent trigger and the
+                // bridge established, so a socket the core brought back had no equivalent trigger and the
                 // subscriptions stayed off until something unrelated happened to ask.
                 //
                 // Fire-and-forget, for the reason the v3 caller gave where it did the same thing: this
@@ -1423,7 +1423,7 @@ namespace StackExchange.Redis
         /// <para>
         /// <b>Because the configuration channel is subscribed by CONNECTING, not by anyone asking.</b>
         /// Under RESP2 it lives on the subscription socket - subscribing it on the ordinary connection
-        /// would put the connection carrying ordinary commands into subscriber mode - and this core dials
+        /// would put the connection carrying ordinary commands into subscriber mode - and the core dials
         /// that socket lazily, when something subscribes. Nothing ever does: the only subscriber is the
         /// library itself, on the socket's own establish. So a client that never touches pub/sub or a
         /// database never hears "the topology moved" at all.
@@ -1431,7 +1431,7 @@ namespace StackExchange.Redis
         /// <para>
         /// <c>ConfigurationChannelUnitTests.TheLibrarysOwnBroadcastIsHeard</c> is exactly that client: it
         /// only ever calls <c>ReplicaOfAsync</c>, which was a v3 <c>Message</c> on the interactive bridge
-        /// when this was written, so this core had no reason to connect and the broadcast reached nobody.
+        /// when this was written, so the core had no reason to connect and the broadcast reached nobody.
         /// </para>
         /// <para>
         /// Conditioned on <c>KnowOrAssumeResp3</c> by its caller, which is the same question the v3 core
@@ -1556,7 +1556,7 @@ namespace StackExchange.Redis
 
                         // NOT released here, even though this is where the dial finishes: the connect
                         // completing is not the subscriptions being back, and measurably so - a socket
-                        // this core had already opened once returns from here long before the replacement
+                        // the core had already opened once returns from here long before the replacement
                         // has run its establish hook. The hook releases it, by calling `SubscriptionsSettled`
                         // once the re-place has gone out; this only bounds the wait, so that a replacement
                         // which never arrives cannot hold a publish for ever.
@@ -1717,7 +1717,7 @@ namespace StackExchange.Redis
             // handed to a connection. The v3 core stamped it at the equivalent point, as the message
             // went to a bridge.
             //
-            // Null connection type: this core does not yet distinguish interactive from subscription at
+            // Null connection type: the core does not yet distinguish interactive from subscription at
             // this point, and the v3 core also passed null where it did not know (PhysicalBridge).
             // Claiming "interactive" would be right most of the time, which is not the same as right.
             profile.SetEnqueued(null);
@@ -1901,7 +1901,7 @@ namespace StackExchange.Redis
                 : EndpointForAny(command, flags);
 
         /// <summary>
-        /// Answers "what can the server that would take this command do", from what this core observed.
+        /// Answers "what can the server that would take this command do", from what the core observed.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -1915,7 +1915,7 @@ namespace StackExchange.Redis
         /// <para>
         /// <b>It then read the version off the <c>ServerEndPoint</c> the v3 core maintained, which is the
         /// coupling section 9 existed to remove</b> - the third of the three, after routing and roles. The version
-        /// this core needs is one its own handshake already learns, from <c>HELLO</c> where the connection
+        /// the core needs is one its own handshake already learns, from <c>HELLO</c> where the connection
         /// speaks RESP3 and from <c>INFO SERVER</c> where it does not, and recorded per endpoint before the
         /// connection is handed back.
         /// </para>
@@ -2029,7 +2029,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <b>Reported so the client's own diagnostics are not wrong about it.</b> A backlog exists to be
         /// visible - it is what <c>GetCounters</c>, <c>GetStatus</c> and the timeout exception text are for
-        /// - and the commands queue HERE. While both cores existed those surfaces read the v3 bridge, which
+        /// - and the commands queue HERE. While v3's bridges still ran alongside, those surfaces read the v3 bridge, which
         /// queued nothing and reported zero; a client waiting on a backlog it is told is empty is the
         /// diagnostic failing exactly when it is needed.
         /// </remarks>
@@ -2039,12 +2039,12 @@ namespace StackExchange.Redis
             return endpoint is not null && map.TryGetValue(endpoint, out var executor) ? executor.BacklogCount : 0;
         }
 
-        /// <summary>Whether this core has a live connection to an endpoint.</summary>
+        /// <summary>Whether the core has a live connection to an endpoint.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks>
         /// <b>Asked by <c>IServer.IsConnected</c>, which is a question about the client and not about a
-        /// bridge.</b> The connection carrying this endpoint's commands is this core's; while both cores
-        /// existed, a surface that reported only the v3 bridge answered "not connected" about a server it
+        /// bridge.</b> The connection carrying this endpoint's commands is the core's; while v3's bridges
+        /// still ran alongside, a surface that reported only the v3 bridge answered "not connected" about a server it
         /// was actively talking to - which <c>ClusterTopologyUnitTests</c> reads immediately after a
         /// successful ping.
         /// <para>
@@ -2060,7 +2060,7 @@ namespace StackExchange.Redis
             => endpoint is not null
                 && _endpoints.TryGetValue(endpoint, out var interactive) && interactive.IsConnectedNow;
 
-        /// <summary>Whether this core's slot map says an endpoint serves a key-routed channel's slot.</summary>
+        /// <summary>Whether the core's slot map says an endpoint serves a key-routed channel's slot.</summary>
         /// <param name="endpoint">The endpoint the channel is subscribed on.</param>
         /// <param name="channel">The channel.</param>
         /// <returns>True or false where the map has a view of that slot; null where it has none.</returns>
@@ -2068,7 +2068,7 @@ namespace StackExchange.Redis
         /// <b>The question <c>Subscription.RemoveIncorrectRouting</c> asks, answered from the map that is
         /// actually current.</b> It asked the selector, whose map is only refreshed by a full
         /// reconfiguration - so in the window after a slot migration it still named the OLD owner, called
-        /// the subscription on the NEW owner incorrect, and unsubscribed it. This core's map is corrected
+        /// the subscription on the NEW owner incorrect, and unsubscribed it. The core's map is corrected
         /// by the very <c>-MOVED</c> that announced the migration (see <see cref="OnSlotMoved"/>), so it has
         /// already caught up by the time anybody asks.
         /// <para>
@@ -2098,9 +2098,9 @@ namespace StackExchange.Redis
             return false;
         }
 
-        /// <summary>Whether this core holds any live ordinary connection at all.</summary>
+        /// <summary>Whether the core holds any live ordinary connection at all.</summary>
         /// <remarks>
-        /// The question a reconfiguration asks before refreshing the topology: this core can only re-read a
+        /// The question a reconfiguration asks before refreshing the topology: the core can only re-read a
         /// deployment over a connection it has, and it dials lazily - so a deployment nobody has sent a
         /// command to may have nothing open here, and then the reconfiguration's own pass is what answers.
         /// </remarks>
@@ -2117,10 +2117,10 @@ namespace StackExchange.Redis
             }
         }
 
-        /// <summary>Whether this core's ORDINARY connection to an endpoint is live.</summary>
+        /// <summary>Whether the core's ORDINARY connection to an endpoint is live.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks>
-        /// Narrower than <see cref="IsConnected"/> on purpose. That one answers "can this core reach the
+        /// Narrower than <see cref="IsConnected"/> on purpose. That one answers "can the core reach the
         /// server at all", which is what a caller wants; this one answers about one of the two connections,
         /// which is what a diagnostic reporting per-connection state needs - a subscription socket being up
         /// says nothing about whether commands have somewhere to go.
@@ -2130,7 +2130,7 @@ namespace StackExchange.Redis
                 && _endpoints.TryGetValue(endpoint, out var interactive)
                 && interactive.IsConnectedNow;
 
-        /// <summary>What the server calls this core's connection to an endpoint.</summary>
+        /// <summary>What the server calls the core's connection to an endpoint.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <param name="connectionType">Which of its connections to name.</param>
         /// <remarks><inheritdoc cref="RespClientConnection.ConnectionId" path="/remarks"/></remarks>
@@ -2154,7 +2154,7 @@ namespace StackExchange.Redis
             return _endpoints.TryGetValue(endpoint, out var interactive) ? interactive.ConnectionId : null;
         }
 
-        /// <summary>Whether a caller is waiting on either of this core's connections to an endpoint.</summary>
+        /// <summary>Whether a caller is waiting on either of the core's connections to an endpoint.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks><inheritdoc cref="RespEndpointExecutor.HasCallerWork" path="/remarks"/></remarks>
         internal bool HasCallerWork(EndPoint endpoint)
@@ -2165,7 +2165,7 @@ namespace StackExchange.Redis
                 || (_subscriptions.TryGetValue(endpoint, out var subscription) && subscription.HasCallerWork());
         }
 
-        /// <summary>Whether a caller is waiting for a reply on either of this core's connections to an endpoint; backlogs are not counted.</summary>
+        /// <summary>Whether a caller is waiting for a reply on either of the core's connections to an endpoint; backlogs are not counted.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks><inheritdoc cref="RespEndpointExecutor.HasCallerMessagesInFlight" path="/remarks"/></remarks>
         internal bool HasCallerMessagesInFlight(EndPoint endpoint)
@@ -2198,12 +2198,12 @@ namespace StackExchange.Redis
             if (_subscriptions.TryGetValue(endpoint, out var subscription)) subscription.EndHandoffHold();
         }
 
-        /// <summary>Replace this core's connections to an endpoint, because it is being moved.</summary>
+        /// <summary>Replace the core's connections to an endpoint, because it is being moved.</summary>
         /// <param name="endpoint">The endpoint being handed off.</param>
         /// <returns>Whether there was anything to replace.</returns>
         /// <remarks>
         /// <b>The point of a handoff is to stop using a connection before the server closes it</b>, and
-        /// the connection in question is this core's - while both cores existed, a handoff that recycled
+        /// the connection in question is the core's - while v3's bridges still ran alongside, a handoff that recycled
         /// only the v3 bridges replaced the sockets nobody was using and left the ones carrying commands
         /// to be cut mid-flight, which is the whole failure mode the feature exists to avoid.
         /// <para>
@@ -2256,7 +2256,7 @@ namespace StackExchange.Redis
                 reconfigure: false,
                 physicalName: null);
 
-        /// <summary>Refresh the credentials on every live connection this core holds.</summary>
+        /// <summary>Refresh the credentials on every live connection the core holds.</summary>
         /// <param name="user">The user, or null/whitespace for password-only AUTH.</param>
         /// <param name="password">The password; "" for a 'nopass' login, as the handshake sends it.</param>
         /// <param name="options">Whether a connection that cannot take AUTH in place may be recycled instead.</param>
@@ -2264,7 +2264,7 @@ namespace StackExchange.Redis
         /// <returns>How many connections were refreshed: AUTH accepted (or issued, fire-and-forget), or a recycle started.</returns>
         /// <remarks>
         /// <para>
-        /// The port of main #3373, against this core's connections rather than the v3 bridges: the ordinary
+        /// The port of main #3373, against the core's connections rather than the v3 bridges: the ordinary
         /// connection of every endpoint, and the dedicated subscription connection where there is one. The two
         /// legs deliberately do not gate on each other, so an established subscription connection still gets the
         /// refresh while the ordinary one is mid-reconnect, and the other way round.
@@ -2273,7 +2273,7 @@ namespace StackExchange.Redis
         /// <b>A RESP2 connection in subscriber mode refuses AUTH</b>, so it is either left for the server to retire
         /// or, with <see cref="ReauthenticateOptions.AllowReconnect"/>, recycled - the reconnect handshake
         /// authenticates with the current credentials and the subscriptions are restored. v3 asked the bridge how
-        /// many subscriptions it carried; this core does not count them per socket, so subscriber mode is assumed
+        /// many subscriptions it carried; the core does not count them per socket, so subscriber mode is assumed
         /// whenever the multiplexer holds any subscription. That errs towards a recycle (or a skip) where an AUTH
         /// would have worked, never towards an AUTH the server refuses.
         /// </para>
@@ -2427,7 +2427,7 @@ namespace StackExchange.Redis
             public ConnectionType Type { get; } = type;
         }
 
-        /// <summary>The address this core's connection to an endpoint actually reached.</summary>
+        /// <summary>The address the core's connection to an endpoint actually reached.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks><inheritdoc cref="RespClientConnection.RemoteAddress" path="/remarks"/></remarks>
         internal System.Net.IPAddress? RemoteAddress(EndPoint endpoint)
@@ -2446,15 +2446,15 @@ namespace StackExchange.Redis
             else sb.Append(" n/a");
         }
 
-        /// <summary>How many operations this core has run against an endpoint.</summary>
+        /// <summary>How many operations the core has run against an endpoint.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks>
         /// <b>Asked by <c>ServerEndPoint.OperationCount</c>, which summed bridges and so reported zero for a
-        /// server this core had been talking to all along.</b> It is the quick path beside
+        /// server the core had been talking to all along.</b> It is the quick path beside
         /// <see cref="AddCounters"/>, and it needed the same treatment for the same reason - most visibly
         /// where a test asks whether the heartbeat is doing anything at all
         /// (<c>ConfigTests.TestManualHeartbeat</c>), since the only thing keeping a connection alive is
-        /// this core's own keep-alive.
+        /// the core's own keep-alive.
         /// </remarks>
         internal long OperationCount(EndPoint endpoint)
         {
@@ -2477,7 +2477,7 @@ namespace StackExchange.Redis
             if (endpoint is not null && map.TryGetValue(endpoint, out var executor)) executor.AddCounters(counters);
         }
 
-        /// <summary>This core's state for an endpoint, or null when it has no executor for it.</summary>
+        /// <summary>The core's state for an endpoint, or null when it has no executor for it.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <param name="connectionType">Which of its connections to describe.</param>
         /// <remarks>
@@ -2507,7 +2507,7 @@ namespace StackExchange.Redis
         }
 
         /// <summary>
-        /// Whether one of this core's connections is read (or written) by a thread of its own; <c>null</c> when
+        /// Whether one of the core's connections is read (or written) by a thread of its own; <c>null</c> when
         /// there is no such connection.
         /// </summary>
         /// <param name="endpoint">The endpoint.</param>
@@ -2527,7 +2527,7 @@ namespace StackExchange.Redis
                 : null;
         }
 
-        /// <summary>What connecting to an endpoint last failed with, as this core saw it.</summary>
+        /// <summary>What connecting to an endpoint last failed with, as the core saw it.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <param name="connectionType">Which of its connections to ask about.</param>
         internal RedisConnectionException? LastConnectFault(EndPoint endpoint, ConnectionType connectionType)
@@ -2536,13 +2536,13 @@ namespace StackExchange.Redis
             return endpoint is not null && map.TryGetValue(endpoint, out var executor) ? executor.LastConnectFault : null;
         }
 
-        /// <summary>Re-announce the library name on every connection this core already has.</summary>
+        /// <summary>Re-announce the library name on every connection the core already has.</summary>
         /// <param name="libraryName">The name to report, suffixes included.</param>
         /// <remarks>
         /// <b>The other half of <c>ConnectionMultiplexer.AddLibraryNameSuffix</c>.</b> A suffix added after
         /// connecting has to reach the connections that are already up, and the v3 retro-fix went through
-        /// <c>IServer.Execute</c> - which reached whichever core <c>IServer</c> was on and no other. While
-        /// both cores existed one of them was always missed, so this is asked directly, and it also reaches
+        /// <c>IServer.Execute</c> - which reached whichever pipeline <c>IServer</c> was on and no other. While
+        /// v3's bridges still ran alongside one of them was always missed, so this is asked directly, and it also reaches
         /// the subscription sockets <c>IServer</c> never sends on.
         /// <para>
         /// Fire-and-forget, and every failure swallowed: the name is a diagnostic, and a connection is not
@@ -2582,7 +2582,7 @@ namespace StackExchange.Redis
         /// <remarks>See <c>RespTopology.IsSelectable</c> for why this is pushed rather than discovered.</remarks>
         internal void OnSelectable(EndPoint endpoint, bool selectable) => _topology.OnSelectable(endpoint, selectable);
 
-        /// <summary>Tell the client what this core's own handshake observed about a server.</summary>
+        /// <summary>Tell the client what the core's own handshake observed about a server.</summary>
         /// <param name="server">The modelled server.</param>
         /// <param name="result">What the handshake settled.</param>
         /// <remarks>
@@ -2611,7 +2611,7 @@ namespace StackExchange.Redis
             // has that migration overwritten by the staler reply.
             //
             // Held on the core and given to EVERY server, not just the one that answered, because the map
-            // describes the DEPLOYMENT: this core asks for it once (see the handshake, which explains why
+            // describes the DEPLOYMENT: the core asks for it once (see the handshake, which explains why
             // asking per connection would let two nodes' answers flap it mid-reshard), so without this the
             // second connection publishes a NODES view with no SLOTS view beside it and clobbers the map.
             if (result.ClusterSlots is { Assignments.Count: > 0 } answered)
@@ -2641,12 +2641,12 @@ namespace StackExchange.Redis
             }
         }
 
-        /// <summary>What protocol this core's connection to an endpoint settled on, if it has one.</summary>
+        /// <summary>What protocol the core's connection to an endpoint settled on, if it has one.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <remarks>
         /// Asked by <c>ServerEndPoint.Protocol</c>, which in v3 answered from the bridge alone - and while
-        /// both cores existed that bridge might never have handshaken, so it reported nothing about a
-        /// server this core had been talking RESP3 to all along.
+        /// v3's bridges still ran alongside that bridge might never have handshaken, so it reported nothing about a
+        /// server the core had been talking RESP3 to all along.
         /// </remarks>
         internal RedisProtocol? ObservedProtocol(EndPoint endpoint)
             => endpoint is not null && _protocols.TryGetValue(endpoint, out var protocol) ? protocol : null;
@@ -2655,14 +2655,14 @@ namespace StackExchange.Redis
         /// <param name="endpoint">The endpoint.</param>
         /// <param name="isReplica">Whether it replicates a primary.</param>
         /// <remarks>
-        /// <b>Pushed for the same reason selectability is, and with a sharper consequence.</b> This core
+        /// <b>Pushed for the same reason selectability is, and with a sharper consequence.</b> The core
         /// learns roles from its OWN handshakes, and it dials lazily - so in the ordinary standalone pair
         /// the replica is never dialled, its role is never learned, and a <c>DemandReplica</c> read has no
         /// replica to choose. It went to the primary instead, silently, which
         /// <c>BitTests.BitFieldAllGetGoesOutAsReadOnlyAndReachesAReplica</c> reads off the profile.
         /// <para>
         /// The client already knows: reconfiguration reads <c>INFO replication</c> for every configured
-        /// endpoint whether or not this core has dialled it. Borrowing that is not a dependency on the
+        /// endpoint whether or not the core has dialled it. Borrowing that is not a dependency on the
         /// selector - it is one fact, discovered once, told to whoever needs it.
         /// </para>
         /// </remarks>
@@ -2678,7 +2678,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// The sentinel recovery path's question (<c>RecoverDemotedPrimary</c>): sentinel still names a node this
         /// core holds as a replica, which is either sentinel lagging or our role for it being stale, and re-reading
-        /// the role settles both where a switch would reconfigure every node once per heartbeat. The shipped core
+        /// the role settles both where a switch would reconfigure every node once per heartbeat. v3
         /// sent <c>INFO replication</c> fire-and-forget through its auto-configure processor
         /// (<c>ServerEndPoint.CheckInfoReplication</c>, main #3281); here it is the same <c>ROLE</c> read the
         /// topology sweep uses, applied through <see cref="RespTopology.OnRole"/> so it reaches
@@ -2720,7 +2720,7 @@ namespace StackExchange.Redis
             }
         }
 
-        /// <summary>Tell the selector a role this core discovered, which is the reverse of <see cref="OnRole"/>.</summary>
+        /// <summary>Tell the selector a role the core discovered, which is the reverse of <see cref="OnRole"/>.</summary>
         /// <param name="endpoint">The endpoint whose role changed.</param>
         /// <param name="isReplica">What it turned out to be.</param>
         /// <remarks>
@@ -2732,7 +2732,7 @@ namespace StackExchange.Redis
         /// any byte goes out, so there is no redirect to follow.
         /// <para>
         /// This is what <c>ApplyClusterRoles</c> did from the v3 <c>CLUSTER NODES</c> sweep, moved to
-        /// where this core already reads the same facts. Never creates a server - a node nobody holds has no
+        /// where the core already reads the same facts. Never creates a server - a node nobody holds has no
         /// flag to be stale - and leaves a sentinel alone, which answers neither role.
         /// </para>
         /// </remarks>
@@ -2759,7 +2759,7 @@ namespace StackExchange.Redis
         /// </para>
         /// <para>
         /// A failover is the case that makes it visible rather than merely stale. The promoted replica
-        /// serves the slots, but this core still has it recorded as a replica, so a write to it is refused
+        /// serves the slots, but the core still has it recorded as a replica, so a write to it is refused
         /// client-side before a byte goes out - which means no <c>-MOVED</c> comes back, and the one signal
         /// that would have corrected the map never arrives. <c>ClusterFailoverRolesUnitTests</c> is exactly
         /// that: a refresh is expected to repair the roles, and it can only do so if something asks.
@@ -2857,7 +2857,7 @@ namespace StackExchange.Redis
             RespDatabaseContext Context(RespEndpointExecutor executor)
                 => new(new RespContext(_multiplexer.CommandMap, database: -1).WithExecutor(executor));
 
-            // this core's map AND the selector's, for the same reason the handshake does both: the selector
+            // the core's map AND the selector's, for the same reason the handshake does both: the selector
             // still answers for IServer and for the routing fallbacks, and a refresh that corrected only one
             // of them would leave the two disagreeing about where a slot lives
             void ApplySlots(EndPoint answeredBy, ClusterSlotsResult slots)
@@ -2897,9 +2897,9 @@ namespace StackExchange.Redis
             }
         }
 
-        /// <summary>Take the roles the client already knows, for endpoints this core has not dialled.</summary>
+        /// <summary>Take the roles the client already knows, for endpoints the core has not dialled.</summary>
         /// <remarks>
-        /// The push above only fires on a CHANGE, and a change that happened before this core existed is one
+        /// The push above only fires on a CHANGE, and a change that happened before the core existed is one
         /// nobody repeats - so a core created after the first reconfiguration would start with no roles at
         /// all. Seeded once, at construction, from the snapshot the multiplexer already holds.
         /// </remarks>
@@ -2914,13 +2914,13 @@ namespace StackExchange.Redis
             }
         }
 
-        /// <summary>For testing only: drop this core's connections to an endpoint.</summary>
+        /// <summary>For testing only: drop the core's connections to an endpoint.</summary>
         /// <param name="endpoint">The endpoint to disconnect from.</param>
         /// <param name="failureType">Which of its connections to drop.</param>
         /// <returns>Whether anything was dropped.</returns>
         /// <remarks>
-        /// <b>The simulation has to reach the socket carrying commands or it tests nothing.</b> While both
-        /// cores existed it reached only the v3 bridge, so the socket actually carrying commands stayed up
+        /// <b>The simulation has to reach the socket carrying commands or it tests nothing.</b> While v3's
+        /// bridges still ran alongside it reached only the v3 bridge, so the socket actually carrying commands stayed up
         /// and every test built on "now break the connection" quietly observed a command succeeding - which
         /// is why that family reads as "no exception was thrown" rather than as a wrong exception.
         /// <para>
@@ -2948,11 +2948,11 @@ namespace StackExchange.Redis
             return dropped;
         }
 
-        /// <summary>Let outstanding commands finish, before this core is torn down.</summary>
+        /// <summary>Let outstanding commands finish, before the core is torn down.</summary>
         /// <param name="timeoutMilliseconds">How long to wait before giving up on the stragglers.</param>
         /// <remarks>
         /// <para>
-        /// <b>Closing is allowed to be orderly, and this core had no way to be.</b> Disposal tore the
+        /// <b>Closing is allowed to be orderly, and the core had no way to be.</b> Disposal tore the
         /// connections down at once, so anything still queued - or written but not yet on the wire, since
         /// the transport's flush signals its writer rather than promising delivery - was lost. A caller who
         /// awaits every command never notices; one who does not is exactly who this is for, and
@@ -2993,7 +2993,7 @@ namespace StackExchange.Redis
         /// <summary>Periodic upkeep, driven by the multiplexer's heartbeat.</summary>
         /// <remarks>
         /// The v3 core pulsed every <c>ServerEndPoint</c> from the same timer; this is the equivalent
-        /// for the endpoints this core owns. Timeouts are the work that has to happen on a clock rather
+        /// for the endpoints the core owns. Timeouts are the work that has to happen on a clock rather
         /// than in response to something: nothing arrives to tell you a reply is late.
         /// </remarks>
         internal void OnHeartbeat()
@@ -3021,7 +3021,7 @@ namespace StackExchange.Redis
             }
         }
 
-        /// <summary>Release a connection-local claim on this core's interactive connection to an endpoint.</summary>
+        /// <summary>Release a connection-local claim on the core's interactive connection to an endpoint.</summary>
         /// <param name="endpoint">The endpoint.</param>
         /// <param name="id">What was claimed; see <c>RespClientConnection.ReleaseClaim</c>.</param>
         internal void ReleaseClaim(EndPoint endpoint, long id)
@@ -3035,7 +3035,7 @@ namespace StackExchange.Redis
         /// <summary>Stop holding a connection to an endpoint the client has stopped modelling.</summary>
         /// <param name="endpoint">The endpoint whose server was retired.</param>
         /// <remarks>
-        /// <b>Called when the multiplexer retires a server</b>, and the reason it must be: this core keeps an
+        /// <b>Called when the multiplexer retires a server</b>, and the reason it must be: the core keeps an
         /// executor per endpoint, and an executor reconnects. Its connect path resolves the endpoint's server
         /// - creating one if there is none - so a retired server whose executor lived on came straight back
         /// on the next reconnect. <c>SentinelTests.AbortOnConnectFailFalseRecoversOnceSentinelsAppear</c>

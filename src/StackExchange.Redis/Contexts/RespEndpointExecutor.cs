@@ -48,8 +48,8 @@ namespace StackExchange.Redis
         /// a time and everything that arrives meanwhile goes to the backlog behind it, so a connect that
         /// never completes is not one slow command - it is every command on this endpoint, for ever. The
         /// v3 core bounded the same step with <c>ConnectTimeout</c> (in <c>PhysicalConnection</c>); this
-        /// had no bound at all, which is what left <c>ReconnectRetryPolicyUnitTests</c> hanging under the
-        /// new core rather than failing its ping.
+        /// had no bound at all, which is what left <c>ReconnectRetryPolicyUnitTests</c> hanging under v4
+        /// rather than failing its ping.
         /// </remarks>
         private readonly int _connectTimeoutMilliseconds;
 
@@ -338,8 +338,8 @@ namespace StackExchange.Redis
 
         /// <summary>Commands this executor has dispatched, for the life of the executor.</summary>
         /// <remarks>
-        /// <b>Counted so that the client's own counters are not wrong about it.</b> The commands are on this
-        /// core's socket, and while both cores existed the v3 bridge counted nothing, so
+        /// <b>Counted so that the client's own counters are not wrong about it.</b> The commands are on the
+        /// core's socket, and while v3's bridges still ran alongside the v3 bridge counted nothing, so
         /// <c>GetCounters().Interactive.OperationCount</c> did not move no matter what the caller did -
         /// which is a counter reporting that the client is idle while it is busy.
         /// </remarks>
@@ -419,7 +419,7 @@ namespace StackExchange.Redis
         /// <summary>Whether something drives this executor's <see cref="OnHeartbeat"/>.</summary>
         /// <remarks>
         /// <b>What makes <see cref="EnforcesTimeouts"/> an honest answer rather than a hopeful one.</b>
-        /// The sweep is the whole of this core's timeout enforcement, and the sweep happens because the
+        /// The sweep is the whole of the core's timeout enforcement, and the sweep happens because the
         /// multiplexer heartbeat calls it - so an executor built directly over a transport, as the tests
         /// do, genuinely does not time anything out (the operation backstop is off by default). Claiming otherwise
         /// would make a synchronous caller stand back from its own timer and wait for ever.
@@ -490,7 +490,7 @@ namespace StackExchange.Redis
         /// <summary>Whether this executor owns the endpoint's subscription connection.</summary>
         /// <remarks>
         /// Only used to describe a fault: the tail on a timeout names one connection's counters, and the
-        /// command has to say which of an endpoint's two it was on. This core routes subscriptions by giving
+        /// command has to say which of an endpoint's two it was on. The core routes subscriptions by giving
         /// them their own executor rather than by flagging the command, so the executor is what knows.
         /// </remarks>
         internal bool IsSubscriptionEndpoint { get; init; }
@@ -542,7 +542,7 @@ namespace StackExchange.Redis
         /// years. Answering the same questions in a different vocabulary would mean teaching every one of
         /// those surfaces about a second core, which is the opposite of the direction of travel.
         /// <para>
-        /// The fields this core genuinely has no answer for keep the "not applicable" sentinels rather than
+        /// The fields the core genuinely has no answer for keep the "not applicable" sentinels rather than
         /// a plausible zero: there is no socket-level byte count and no pipe, because there is no pipe.
         /// </para>
         /// </remarks>
@@ -1503,11 +1503,11 @@ namespace StackExchange.Redis
         /// </remarks>
         void IRespOutcomeObserver.ObserveOutcome(Exception? fault)
         {
-            // A server that is loading its dataset is a server that cannot serve. The shipped core treated the
+            // A server that is loading its dataset is a server that cannot serve. v3 treated the
             // first LOADING reply as a connection failure (RecordConnectionFailed(ConnectionFailureType.Loading),
             // main #3289): ConnectionFailed is the event a connection group listens for to steer away, and the
             // breaker cannot be what moves it, since a loading server answers everything - its handshake included
-            // - with the same error. The event is kept; the drop is not. The shipped core tore the connection down
+            // - with the same error. The event is kept; the drop is not. v3 tore the connection down
             // and dialled again into a handshake that failed the same way, and a retrying caller then found the
             // member mid-dial and was moved off it (RetryEndToEndTests.WithRetry_WhenFailoverNeverArrives...).
             // A LOADING reply is prompt, and a prompt refusal is a better answer than a reconnect loop. Said once
@@ -1734,7 +1734,7 @@ namespace StackExchange.Redis
             Volatile.Write(ref _lastConnectFault, fault);
 
             // ...in the connect log too, not only as an event. A connection going away is the single most
-            // useful line in a support log, and this core was closing sockets without writing one.
+            // useful line in a support log, and the core was closing sockets without writing one.
             // under the v3 ids, so a filter written against the v3 bridge still sees this
             if (Server?.Multiplexer.Logger is { } logger)
             {
@@ -1748,10 +1748,10 @@ namespace StackExchange.Redis
                 }
             }
 
-            // ...and SAY so, which this core did not. ConnectionFailed is a documented public event and the
+            // ...and SAY so, which the core did not. ConnectionFailed is a documented public event and the
             // thing callers wire up to notice a deployment moving underneath them; the v3 bridge raised
-            // it from RecordConnectionFailed whenever a socket died, while this core raised it only for a
-            // tripped circuit breaker and a maintenance handoff. So on this core an ordinary dead
+            // it from RecordConnectionFailed whenever a socket died, while the core raised it only for a
+            // tripped circuit breaker and a maintenance handoff. So on the core an ordinary dead
             // connection was silent - measured by MaintenanceRelaxationTests, which breaks a
             // connection during a relaxed window and waits for somebody to notice.
             //
@@ -1760,7 +1760,7 @@ namespace StackExchange.Redis
             // failure. The stampede the restraint guards against is a dead endpoint times a RETRY loop -
             // dial failures - and those still do not reconfigure here (OnRepeatedConnectFailure judges
             // them, rate-limited). A connection that completed its handshake and then died cannot loop:
-            // it has to be re-established before it can be lost again. This core passed false for both
+            // it has to be re-established before it can be lost again. The core passed false for both
             // cases, so after a failover the only re-read came from the third consecutive dial failure,
             // ~15s after the node went away; 2.x/3.x re-route in the time it takes to notice the socket
             // (the #3323 investigation's remaining gap).
@@ -1905,9 +1905,9 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <para>
         /// <b>An idle connection is a connection being timed out.</b> Servers close one after their own
-        /// <c>timeout</c> - the very setting this core reads during discovery - and the network between
+        /// <c>timeout</c> - the very setting the core reads during discovery - and the network between
         /// will do it sooner. The v3 bridge sent a keep-alive on this schedule for as long as it existed;
-        /// this core sent nothing at all, so a connection carrying no traffic was simply
+        /// the core sent nothing at all, so a connection carrying no traffic was simply
         /// waiting to be dropped. The tests that notice are the ones that measure the heartbeat doing
         /// something: <c>ConfigTests.TestManualHeartbeat</c> and
         /// <c>ConnectCustomConfigTests.HeartbeatConsistencyCheckPingsAsync</c>, both as an operation count
@@ -2014,7 +2014,7 @@ namespace StackExchange.Redis
 
             if (expired is null) return;
 
-            // built rather than borrowed: v3's ExceptionFactory.Timeout needed a Message, which this core
+            // built rather than borrowed: v3's ExceptionFactory.Timeout needed a Message, which the core
             // does not have - so the wording is matched here, including the inner exception the v3 text
             // quoted, because that is what callers read and what tests assert
             var last = Volatile.Read(ref _lastConnectFault);
@@ -2242,7 +2242,7 @@ namespace StackExchange.Redis
             }
 
             // OUTSIDE the lock: writing is the slow part, and holding a lock across it would serialise
-            // every sender behind one - the exact thing the new core exists to avoid
+            // every sender behind one - the exact thing the core exists to avoid
             if (!Send(connection, operation)) OnSendRefused(connection, operation, request.Flags);
             return operation;
         }
@@ -2571,7 +2571,7 @@ namespace StackExchange.Redis
             if (_connecting is not null) return;
             if (!force && !DueForConnectRetry())
             {
-                // THE BACKOFF SAYING "not yet" USED TO MEAN "not ever". Nothing else came back: this core
+                // THE BACKOFF SAYING "not yet" USED TO MEAN "not ever". Nothing else came back: the core
                 // dials on demand, so if no command happened to arrive after the delay elapsed, the
                 // endpoint simply stayed down - and anything already in the backlog waited for the
                 // operation backstop to time it out, two minutes later, rather than for a reconnect.
@@ -2640,11 +2640,11 @@ namespace StackExchange.Redis
         /// <b>The first attempt is never asked about</b>, matching the v3 core: a policy describes how
         /// to back off from a FAILURE, and there has not been one yet. So the count passed is zero for the
         /// first retry, one for the second, and it resets on a successful connect - which is the sequence
-        /// <c>ReconnectRetryPolicyUnitTests</c> asserts, and which the new core did not produce at all
+        /// <c>ReconnectRetryPolicyUnitTests</c> asserts, and which the core did not produce at all
         /// because it reconnected immediately and unconditionally however often it was asked.
         /// </para>
         /// <para>
-        /// Asked per attempt rather than from a heartbeat, because this core has no heartbeat: attempts are
+        /// Asked per attempt rather than from a heartbeat, because the core has no heartbeat: attempts are
         /// driven by demand, so the question is asked where the demand arrives.
         /// </para>
         /// </remarks>
@@ -2654,7 +2654,7 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <b>FailFast is about not queueing behind a connection that is DOWN.</b> It was written for a
         /// core that dials every endpoint during connect, where by the time a command is issued there is
-        /// either a connection or a known failure - so "no connection" could only mean the second. This
+        /// either a connection or a known failure - so "no connection" could only mean the second. The
         /// core dials on demand, and "nothing has needed this endpoint yet" is neither: refusing it made
         /// the FIRST command on a FailFast multiplexer fail against a perfectly healthy server.
         /// <para>
@@ -2849,7 +2849,7 @@ namespace StackExchange.Redis
                     // An endpoint that only ever refuses has nobody to tell the client it has moved: every
                     // other path that re-reads the topology needs somebody ELSE to notice first - a
                     // notification, a MOVED from a reachable node, a peer's broadcast. The v3 bridge closed
-                    // that gap from its own retry loop; this core had no equivalent, so a dead address was
+                    // that gap from its own retry loop; the core had no equivalent, so a dead address was
                     // dialled indefinitely. ServerEndPoint owns the restraint
                     // (ConfigCheckSeconds, and only above a threshold), so this just reports the count.
                     if (!IsSubscriptionEndpoint && Server is { } repeatedly)

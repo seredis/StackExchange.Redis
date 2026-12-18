@@ -255,7 +255,7 @@ public class DefaultOptionsTests(ITestOutputHelper output) : TestBase(output)
         Assert.Equal(0, self.ShardedSubscriptionCount);
         Assert.Equal(protocol, self.Protocol);
 
-        // Nobody has subscribed to anything yet: one connection, whatever the protocol or sharing mode. This
+        // Nobody has subscribed to anything yet: one connection, whatever the protocol or sharing mode. The
         // core dials the subscription socket only when something needs it - the configuration channel
         // (disabled for Azure Managed Redis) or a subscriber - so sharing (#3264) changes WHERE pub/sub
         // lives, not whether a socket opens up front. The STEADY shape, given a moment to settle: sockets are
@@ -380,7 +380,7 @@ public class DefaultOptionsTests(ITestOutputHelper output) : TestBase(output)
         var namedClients = clients.Where(x => x.Name == conn.ClientName).ToArray();
 
         // Two sockets under RESP2 - one carrying commands, one carrying deliveries - whichever core holds
-        // them. Under the engine flag both belong to the new core; the shipped bridges no longer dial at all,
+        // them. Under the engine flag both belong to the core; the shipped bridges no longer dial at all,
         // so the transitional extra socket this once allowed for is gone and the total is simply two.
         const int expectedCount = 2;
         Assert.Equal(RedisProtocol.Resp2, server.Protocol);
@@ -393,7 +393,7 @@ public class DefaultOptionsTests(ITestOutputHelper output) : TestBase(output)
         Assert.NotNull(subscriptionId);
         Assert.Equal(expectedCount, namedClients.Length);
 
-        // ...and only where this core owns both legs are they distinct connections; with no subscription
+        // ...and only where the core owns both legs are they distinct connections; with no subscription
         // bridge the lookup answers with the interactive one, which is the honest answer rather than a
         // missing one, so asking for two ids here would be asking the wrong question.
 
@@ -403,7 +403,7 @@ public class DefaultOptionsTests(ITestOutputHelper output) : TestBase(output)
         // whichever core placed it, the invariant under RESP2 is the same: the subscription is in
         // subscriber mode on a socket that is NOT the one carrying ordinary commands. Asked of the
         // bridge's subscription connection by id, that only holds while the bridge places it - under
-        // the engine flag the new core's own socket carries it and the bridge's sits idle - so ask the
+        // the engine flag the core's own socket carries it and the bridge's sits idle - so ask the
         // server which socket is subscribed instead of assuming which one should be.
         var subscription = Assert.Single(namedClients, x => x.ClientType == ClientType.PubSub);
         Assert.NotEqual(interactiveId, subscription.Id);

@@ -6,7 +6,7 @@ using System.Threading.Tasks.Sources;
 namespace StackExchange.Redis
 {
     /// <summary>
-    /// Carries <c>IRedisAsync.AsyncState</c> onto the tasks the new core hands back.
+    /// Carries <c>IRedisAsync.AsyncState</c> onto the tasks the core hands back.
     /// </summary>
     /// <remarks>
     /// <para>

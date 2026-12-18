@@ -8,7 +8,7 @@ namespace StackExchange.Redis.Tests.ResultProcessorUnitTests;
 /// </summary>
 /// <remarks>
 /// The shipped processor stored the count on the <c>PhysicalConnection</c> and added/removed the endpoint
-/// on the <c>Subscription</c>, answering only <see langword="true"/>. The new core's
+/// on the <c>Subscription</c>, answering only <see langword="true"/>. The core's
 /// <c>PubSub.SubscriptionConfirmationHandler</c> answers the count itself, and the bookkeeping is done by
 /// whoever awaited it - so the count, which these tests could not previously see, is now asserted.
 /// </remarks>

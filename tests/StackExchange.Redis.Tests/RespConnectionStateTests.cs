@@ -9,8 +9,8 @@ namespace StackExchange.Redis.Tests;
 /// endpoint is unreachable".
 /// </summary>
 /// <remarks>
-/// The shipped core dials every endpoint up front, so <c>IsConnected == false</c> could only mean
-/// something was wrong. This core dials on demand, so on a six-node cluster the ordinary state of five
+/// v3 dials every endpoint up front, so <c>IsConnected == false</c> could only mean
+/// something was wrong. The core dials on demand, so on a six-node cluster the ordinary state of five
 /// of them - immediately after a successful command - is that nobody has asked. That is
 /// <see cref="RespConnectionState.Deferred"/>, and reporting it as "not connected" is what made
 /// <c>IsConnected</c> look broken on a perfectly healthy cluster.
@@ -92,12 +92,12 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     }
 
     /// <summary>
-    /// The new core routes a key from a slot map it filled itself, not from the shipped selector's.
+    /// The core routes a key from a slot map it filled itself, not from the shipped selector's.
     /// </summary>
     /// <remarks>
     /// This is the measurable end of the two-core coupling: the selector's map is a
-    /// <c>ServerEndPoint[]</c> filled from a <c>CLUSTER NODES</c> the SHIPPED core issued during its
-    /// auto-configure, so consulting it meant this core could not route until the other had connected.
+    /// <c>ServerEndPoint[]</c> filled from a <c>CLUSTER NODES</c> v3 issued during its
+    /// auto-configure, so consulting it meant the core could not route until the other had connected.
     /// The handshake now issues its own <c>CLUSTER SLOTS</c>, and what it learned has to AGREE with the
     /// cluster's own view - a map that disagreed would send every key to a node that answers MOVED.
     /// </remarks>
@@ -204,7 +204,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     /// server is which - for BOTH servers, from one connection.
     /// </summary>
     /// <remarks>
-    /// <b>The peer is the part that matters, not this server's own role.</b> This core connects on demand,
+    /// <b>The peer is the part that matters, not this server's own role.</b> The core connects on demand,
     /// so a replica nothing has yet had reason to dial would have no role at all - and refusing a
     /// <see cref="CommandFlags.DemandReplica"/> for that reason would be refusing over laziness rather
     /// than over topology. <c>ROLE</c> on the primary lists its replicas, so one connection describes the
@@ -275,7 +275,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     /// One connection, brought up on purpose, describes the whole deployment.
     /// </summary>
     /// <remarks>
-    /// <b>The mechanism for "eager-once", ahead of the wiring that will use it.</b> This core dials on
+    /// <b>The mechanism for "eager-once", ahead of the wiring that will use it.</b> The core dials on
     /// demand, so everything it knows arrives because a command needed a socket - which leaves every
     /// question answered WITHOUT sending (<c>IsConnected</c>, <c>IdentifyEndpoint</c>) with nothing behind
     /// it until somebody happens to issue one. Connecting deliberately is what <c>ConnectAsync</c> will
@@ -286,7 +286,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     /// cluster is fully mapped here having opened one socket, which is the property under test.
     /// </para>
     /// <para>
-    /// Not yet called from <c>Connect</c>: while the shipped core still dials every endpoint of its own,
+    /// Not yet called from <c>Connect</c>: while v3 still dials every endpoint of its own,
     /// doing this at startup adds a socket rather than replacing one, and tests that count connections say
     /// so. It lands with the step that stops the other core dialling; see design notes 9d.
     /// </para>
@@ -296,7 +296,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     {
         Skip.IfNoCluster();
 
-        // ...with the configuration channel off, because this core now dials for it at activation: that
+        // ...with the configuration channel off, because the core now dials for it at activation: that
         // channel can only live on a subscription socket under RESP2, and nothing else would ever ask for
         // it. Leaving it on makes "nothing has dialled" false before the test starts, which would be
         // measuring the default configuration rather than the thing under test. Lazy for the same reason,
@@ -366,7 +366,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     }
 
     /// <summary>
-    /// Owning a slot and being usable are different facts, and this core now holds both.
+    /// Owning a slot and being usable are different facts, and the core now holds both.
     /// </summary>
     /// <remarks>
     /// <b>The second blocker on routing without the shipped selector, and the one that survived eager
@@ -376,7 +376,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     /// <para>
     /// These are decisions the client makes rather than facts read from a server, so they are pushed as
     /// they are made rather than discovered on a handshake. While both cores exist they are still
-    /// <c>ServerEndPoint</c>'s decisions; when only this core remains they are made here, and the reading
+    /// <c>ServerEndPoint</c>'s decisions; when only the core remains they are made here, and the reading
     /// side does not change.
     /// </para>
     /// </remarks>
@@ -391,7 +391,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
         var core = ((ConnectionMultiplexer)conn).Connections;
         Assert.True(core.HasSlotMapForTest, "the cluster was not mapped");
 
-        // a slot this core knows the owner of
+        // a slot the core knows the owner of
         var owner = Enumerable.Range(0, 16384)
             .Select(slot => core.SlotOwnerForTest(slot))
             .FirstOrDefault(x => x is not null);

@@ -10,7 +10,7 @@ namespace StackExchange.Redis.Tests;
 /// The connect log keeps v3's events, under v3's ids, wherever v4 does the equivalent thing.
 /// </summary>
 /// <remarks>
-/// These were raised by the old core's types - <c>ServerEndPoint</c>'s handshake, <c>ResultProcessor</c>,
+/// These were raised by v3's types - <c>ServerEndPoint</c>'s handshake, <c>ResultProcessor</c>,
 /// <c>PhysicalBridge</c> - and went with them when those were deleted. Event ids are filtered and alerted on,
 /// so losing one silently is a breaking change for whoever was watching it.
 /// </remarks>

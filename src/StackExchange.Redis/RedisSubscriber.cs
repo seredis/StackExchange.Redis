@@ -183,7 +183,7 @@ namespace StackExchange.Redis
         /// <param name="endpoint">The endpoint whose subscription connection has just been established.</param>
         /// <remarks>
         /// <b>A fresh socket carries no subscriptions, so a record naming it is stale by definition</b> -
-        /// and nothing else notices, which is the gap this closes. Liveness for this core is
+        /// and nothing else notices, which is the gap this closes. Liveness for the core is
         /// "is there a connected subscription socket for that endpoint", which a REPLACEMENT socket
         /// satisfies while carrying nothing; the re-ensure that should follow a reconnect then reads
         /// "already subscribed" and does nothing. The v3 core got this for free, because its liveness was
@@ -559,8 +559,8 @@ namespace StackExchange.Redis
             }
             if (!multiplexer.HoldsSubscriptionsOn(server.EndPoint))
             {
-                // No subscriptions here, so no subscriber connection to flush - and while there were two
-                // cores, handing back null sent the ping down the v3 path, which built a bridge (and dialled
+                // No subscriptions here, so no subscriber connection to flush - and while v3's pipeline
+                // still ran alongside, handing back null sent the ping down the v3 path, which built a bridge (and dialled
                 // it) just to answer. The round trip that remains meaningful is the one on the ordinary
                 // connection to that server.
                 var direct = new RespContext(multiplexer.CommandMap, database: -1)

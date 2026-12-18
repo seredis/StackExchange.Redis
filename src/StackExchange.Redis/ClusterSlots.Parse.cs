@@ -13,7 +13,7 @@ public sealed partial class ClusterSlotsResult
     /// <remarks>
     /// <b>The shape check and the parse, so that there is one parser.</b> Everything here is pure
     /// <c>RespReader</c> work - the only thing the v3 processor added was a <c>PhysicalConnection</c> to
-    /// record the side effect against, which this core does not have and does not want. Exposing this is
+    /// record the side effect against, which the core does not have and does not want. Exposing this is
     /// what keeps the richer facts the v3 parser read - node ids, the
     /// <c>ip</c>/<c>hostname</c> metadata pair, the three distinct unusable endpoint forms - from being
     /// approximated a second time somewhere else.

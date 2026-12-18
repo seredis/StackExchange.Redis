@@ -40,7 +40,7 @@ public class DateTimeTests(ITestOutputHelper log) : ResultProcessorUnitTest(log)
     [InlineData("$5\r\nhello\r\n")] // bulk string
     public void FailingDateTime(string resp) => ExecuteUnexpected(resp, Diagnostics.ServerTimeHandler.Instance);
 
-    // NullableDateTimeFromSeconds had no counterpart to retarget: nothing in the new core reads a seconds
+    // NullableDateTimeFromSeconds had no counterpart to retarget: nothing in the core reads a seconds
     // reply as a DateTime? (LASTSAVE reads an Int64 and converts inline; expiry reads PEXPIRETIME, in ms),
     // so its tests went with it.
     [Theory]

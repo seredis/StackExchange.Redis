@@ -574,7 +574,7 @@ namespace StackExchange.Redis
         /// frame lands in the <c>EXEC</c> array and desyncs every result after it, which is the same
         /// reason <c>SELECT</c>-injection is forbidden there.
         /// <para>
-        /// Asked rather than type-tested, as the other capabilities are. The shipped core spells this as a
+        /// Asked rather than type-tested, as the other capabilities are. v3 spells this as a
         /// hand-written <c>this is ITransaction</c> in each affected method - four of them, each somewhere
         /// different, which <c>MultiMessageInTransactionTests</c> describes as "the safety is someone
         /// remembered, four times".
@@ -952,7 +952,7 @@ namespace StackExchange.Redis
                     // The sequential fallback below cannot work here, and would not fail - it would HANG.
                     // Nothing is sent until the run is, so awaiting the preamble waits for a send that this
                     // very call is holding up; see the remarks on Accumulates, which predict exactly this.
-                    // The shipped core refuses the same shape up front, in QueuedMessage's constructor, and
+                    // v3 refuses the same shape up front, in QueuedMessage's constructor, and
                     // this is that refusal for the context surface.
                     throw new NotSupportedException(
                         "This command is not supported inside a transaction or batch: it expands into several "
@@ -1073,7 +1073,7 @@ namespace StackExchange.Redis
         /// gets "NOAUTH Authentication required" back from a <c>PING</c> has not written a bad <c>PING</c>;
         /// their credentials are wrong, and the useful error says so and says which knob to turn. Shipped
         /// does this in <c>ResultProcessor</c>'s common error handling, recording the suspicion against the
-        /// multiplexer so that <c>ExceptionFactory.UnableToConnect</c> can explain it - and this core passed
+        /// multiplexer so that <c>ExceptionFactory.UnableToConnect</c> can explain it - and the core passed
         /// the server's words through untouched, so the diagnosis was left to the reader.
         /// <para>
         /// The synthesised wording for <c>NOAUTH</c> is shipped's, deliberately: it is what
@@ -1125,7 +1125,7 @@ namespace StackExchange.Redis
         /// which was right when the only executor was the <c>Message</c> shim: that pipeline cannot
         /// withdraw a request once it has reached the socket, and honouring a token there would mean
         /// abandoning the caller while the command still runs on the server. That is not cancellation, it
-        /// is a lie about cancellation, and the wrong one to tell. The new core's operation genuinely
+        /// is a lie about cancellation, and the wrong one to tell. The core's operation genuinely
         /// takes the outcome first - a cancellation competes for the same single-winner claim a reply
         /// does - so it answers yes and the refusal stops applying to it.
         /// </remarks>
@@ -1958,7 +1958,7 @@ namespace StackExchange.Redis
         /// <c>SendAsync</c> allocates nothing - a cache hit is measurably 0 bytes - so everything an
         /// awaited send costs above the executor is <i>this method's state machine</i>, boxed because the
         /// await genuinely suspends. Measured at ~176 bytes of the ~497 total; pooling the box took the
-        /// whole path from 497 to 296 bytes per operation, which is what moved the new core from losing
+        /// whole path from 497 to 296 bytes per operation, which is what moved the core from losing
         /// on allocation to winning.
         /// </para>
         /// <para>

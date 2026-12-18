@@ -11,7 +11,7 @@ using Xunit;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// Telling a delivery from a reply on the new core's connection.
+/// Telling a delivery from a reply on the core's connection.
 /// </summary>
 /// <remarks>
 /// <para>

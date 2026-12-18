@@ -10,12 +10,12 @@ using Xunit;
 namespace StackExchange.Redis.Tests;
 
 /// <summary>
-/// Writing a preamble and its request as one contiguous pair, on the new core.
+/// Writing a preamble and its request as one contiguous pair, on the core.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Design notes 7s recorded this as unreachable</b>, because <c>IRespPreambleGate</c> took a
-/// <c>PhysicalConnection</c> - an old-core type - so nothing on the new core could implement the
+/// <c>PhysicalConnection</c> - a v3 type - so nothing on the core could implement the
 /// capability, and <c>AwaitPair</c> fell back to sending the two in sequence. That cost a round trip and,
 /// worse, skipped the gate entirely, so an <c>EVALSHA</c> carried a <c>SCRIPT LOAD</c> it did not need on
 /// every single call.

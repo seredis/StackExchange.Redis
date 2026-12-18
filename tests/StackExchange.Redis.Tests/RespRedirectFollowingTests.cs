@@ -301,7 +301,7 @@ public class RespRedirectFollowingTests
     {
         // "?" means the server does not know where the slot went either; there is nowhere to send this,
         // so the command still fails - but it IS a signal that our view of the cluster is wrong, and it is
-        // NOT the ordinary "the slot moved to somewhere" that the raw text would imply. The shipped core
+        // NOT the ordinary "the slot moved to somewhere" that the raw text would imply. v3
         // reclassifies it for exactly that reason and this path now matches: retry policy reads the kind,
         // and a command redirected nowhere provably never ran.
         RespMultiplexerExecutor muxer = null!;

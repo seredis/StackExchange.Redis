@@ -21,8 +21,8 @@
     /// preamble: a loaded script is server-wide, where a connection-local setting is not. Each
     /// implementation picks its own, and gets the reconnect behaviour that goes with it.
     /// <para>
-    /// It arrives as <see cref="IRespPreambleTarget"/> rather than a concrete connection so that both
-    /// cores can answer it; see the remarks there.
+    /// It arrives as <see cref="IRespPreambleTarget"/> rather than a concrete connection so that any
+    /// connection can answer it; see the remarks there.
     /// </para>
     /// </para>
     /// </remarks>

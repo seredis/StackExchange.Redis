@@ -15,7 +15,7 @@ namespace RESPite.Tests;
 /// <remarks>
 /// <see cref="RespMessageBase{TResponse}"/> had a timeout that only the SYNCHRONOUS wait could reach, so a
 /// synchronous caller timed out and an asynchronous one simply never completed. Two separate hangs in the
-/// new core's suite were that, and each cost hours to find because a process that waits for ever says
+/// core's suite were that, and each cost hours to find because a process that waits for ever says
 /// nothing about why.
 /// </remarks>
 [Collection(nameof(OperationBackstopTests))]

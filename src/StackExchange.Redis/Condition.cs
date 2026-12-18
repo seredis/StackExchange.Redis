@@ -375,14 +375,14 @@ namespace StackExchange.Redis
         /// <remarks>
         /// Every condition watches exactly one key, and always its own - which is why the <c>WATCH</c>
         /// half of <c>CreateMessages</c> is identical in all seven implementations. Naming the key
-        /// rather than re-deriving the message lets the new core render it once.
+        /// rather than re-deriving the message lets the core render it once.
         /// </remarks>
         internal abstract RedisKey WatchKey { get; }
 
         /// <summary>Render the <b>check</b> command - the half whose reply <see cref="TryValidate"/> reads.</summary>
         /// <param name="context">The context to render through.</param>
         /// <remarks>
-        /// The new-core twin of <c>CreateMessages</c>'s second yield, and deliberately a separate
+        /// The v4 twin of <c>CreateMessages</c>'s second yield, and deliberately a separate
         /// member rather than a translation of the first: a <c>Message</c> carries a database, flags and a
         /// result box that a rendered frame has no use for, and going through one to get bytes back out
         /// would be a round trip through the very type the core replacement is removing. When

@@ -169,7 +169,7 @@ public class QueuedResultTests(ITestOutputHelper output, SharedConnectionFixture
     /// </summary>
     /// <remarks>
     /// <b>Promptly, not already.</b> The v3 core set every queued task's status before EXEC's own result, so
-    /// <c>IsCompleted</c> was reliable the moment <c>ExecuteAsync</c> returned. This core never completes a task on
+    /// <c>IsCompleted</c> was reliable the moment <c>ExecuteAsync</c> returned. The core never completes a task on
     /// the reader - its completion goes through the thread pool, so a caller's continuation never runs there - and
     /// so the queued tasks and the caller's resumption race. Awaiting is unaffected; peeking at
     /// <c>IsCompleted</c> is not, which is why this waits, with a bound so a lost completion still fails fast.

@@ -217,7 +217,7 @@ public class RespEndpointExecutorTests
         // This used to assert "and it did not even try" for the first command too. FailFast is about not
         // queueing behind a connection that is DOWN, and it was written for a core that dials every
         // endpoint during connect - so by the time a command ran there was either a connection or a known
-        // failure, and "no connection" could only mean the second. This core dials on demand, where
+        // failure, and "no connection" could only mean the second. The core dials on demand, where
         // "nothing has needed this endpoint yet" is neither, and refusing it meant a FailFast multiplexer
         // could never issue its first command at all: ClientKillTests failed against a healthy server.
         //

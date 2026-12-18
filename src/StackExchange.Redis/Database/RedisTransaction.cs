@@ -6,7 +6,7 @@ using StackExchange.Redis.Interfaces;
 namespace StackExchange.Redis
 {
     /// <summary>
-    /// An <see cref="ITransaction"/> over the new core: the queued commands, the
+    /// An <see cref="ITransaction"/> over the core: the queued commands, the
     /// preconditions, and <c>MULTI</c>/<c>EXEC</c>.
     /// </summary>
     /// <remarks>

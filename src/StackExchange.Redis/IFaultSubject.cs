@@ -8,7 +8,7 @@
     /// <b>Introduced so that <see cref="ExceptionFactory"/> stops requiring a <c>Message</c>.</b> Everything
     /// a timeout or connection fault says about the command - what it was, which key it named, how far it
     /// got, which connection type it wanted - is answerable by any command representation; the dependency on
-    /// one particular class was incidental, and it meant the new core could not produce the diagnostics that
+    /// one particular class was incidental, and it meant the core could not produce the diagnostics that
     /// callers have been reading for years. Those diagnostics are the whole value of the exception: "Timeout
     /// performing GET" without <c>qs</c>, <c>in</c>, <c>last-in</c> or the thread-pool counters is a
     /// statement that something was slow, not a diagnosis.
