@@ -209,11 +209,15 @@ Newest first; closed entries are deleted (this file's git history holds them).
     `docs/_config.yml`, cleared at GA (fc8c1708). `CONTRIBUTING.md` documents the branches: `main` is 4.x, `v3`
     and `v2` are maintenance, and `v1.2.x` is reference only. `AGENTS.md` describes the v4 architecture.
   - The alpha packages are unlisted and deprecated on NuGet.
-  - Open:
+  - Merged the same day:
     - #3529 and #3531, comments that still described the v3 pipeline as live, and dead code;
     - #3530, which removes the unused public `RespFrameWriter` and `RespHandlers.NullableValueLease`;
     - #3532, which rewrites the command skills for the group surface: new commands go on the command groups only,
-      not on `IDatabase`/`IServer` unless that is explicitly asked for.
+      not on `IDatabase`/`IServer` unless that is explicitly asked for;
+    - #3533, `docs/Upgrading.md`: nothing has to change; the case for the groups (performance, discoverability,
+      cancellation); what to check. Release notes link to it. The `ReadLease` source break is one line in the
+      release notes, not on that page: it only reaches code reading replies with `RespReader` directly.
+  - Left before rc1: the release notes, and the squash of `v4` into `main` (Marc's go-ahead).
 
 - **2026-12-18: `preventthreadtheft` works again** (#3517). v4 kept the flag, and its automatic setting under classic
   ASP.NET, but nothing read it, so an awaited operation under a context whose `Post` runs inline resumed on the reader.
