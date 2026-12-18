@@ -19,7 +19,7 @@ namespace StackExchange.Redis.Build.Tests;
 /// stale claims was corrected on the analyzer itself and left standing here.
 /// </para>
 /// </remarks>
-public class SER309 : Verifier<RespInterpolationAnalyzer>
+public class SER311 : Verifier<RespInterpolationAnalyzer>
 {
     private const string Using = """
         using StackExchange.Redis;
@@ -36,7 +36,7 @@ public class SER309 : Verifier<RespInterpolationAnalyzer>
             }
         }
         """,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx "));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx "));
 
     [Fact]
     public Task TwoSpaces_IsFlagged() => VerifyAsync(
@@ -49,7 +49,7 @@ public class SER309 : Verifier<RespInterpolationAnalyzer>
             }
         }
         """,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("  "));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("  "));
 
     [Fact]
     public Task LeadingCommandName_IsFlagged() => VerifyAsync(
@@ -62,7 +62,7 @@ public class SER309 : Verifier<RespInterpolationAnalyzer>
             }
         }
         """,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("SET "));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments("SET "));
 
     [Fact]
     public Task EveryLiteralIsReportedSeparately() => VerifyAsync(
@@ -75,8 +75,8 @@ public class SER309 : Verifier<RespInterpolationAnalyzer>
             }
         }
         """,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx "),
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(1).WithArguments(" xx"));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" nx "),
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(1).WithArguments(" xx"));
 
     [Fact]
     public Task LeadingSpace_IsFlagged() => VerifyAsync(
@@ -89,7 +89,7 @@ public class SER309 : Verifier<RespInterpolationAnalyzer>
             }
         }
         """,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" "));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" "));
 
     [Fact]
     public Task TrailingSpace_IsFlagged() => VerifyAsync(
@@ -102,7 +102,7 @@ public class SER309 : Verifier<RespInterpolationAnalyzer>
             }
         }
         """,
-        Diagnostic("SER309", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" "));
+        Diagnostic("SER311", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(" "));
 
     // ---- negatives ---------------------------------------------------------------------------------
 

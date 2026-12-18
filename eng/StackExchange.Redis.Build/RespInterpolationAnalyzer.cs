@@ -37,7 +37,7 @@ public sealed class RespInterpolationAnalyzer : DiagnosticAnalyzer
     //
     // This used to claim "RespInterpolationAnalyzerTests pins the name against the real assembly", and no
     // such test has ever existed - which is how RespLiteralCodeFixProvider then went stale the same way,
-    // pointing at three .Interpolated names for months. What actually pins it is SER309 and SER309CodeFix
+    // pointing at three .Interpolated names for months. What actually pins it is SER311 and SER311CodeFix
     // in StackExchange.Redis.Build.Tests, whose snippets compile against the real library, and those now
     // run in CI - which they did not when this rotted.
     private const string HandlerTypeName = "StackExchange.Redis.Protocol.RespRequestBuilder";

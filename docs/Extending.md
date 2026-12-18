@@ -166,7 +166,7 @@ public static partial class ContosoExtensions
 - **A `RespCommand` is checked when you build.** One name, printable ASCII, no whitespace; anything else is warning [SER351](rules/SER351) and nothing is generated. A subcommand (`CLIENT KILL`) is a command plus a fragment.
 - **It resolves exactly as `.Command()` does**, once, into a static field. A name this client does not know - a module's - is framed once, at startup. A name it *does* know (`[Resp("GET")]`) keeps its identity and stays deferred, so the connection's command map can still rename or disable it: wrapping a core command does not bypass the map.
 - **A `RespFragment` is pre-framed at build time** - lengths, casing and argument count correct by construction - and it is never remapped, because operands are not commands. A token given in the attribute is used verbatim (some are lower-case by convention: `lib-name`, `replica`); one inferred from the member name is upper-cased.
-- **The declaring type must be `partial`**, and partial properties need **C# 13**. Below that, declare a command as a field instead - `private static readonly RespCommand CmsInfo = "CMS.INFO".Command(preform: true);` - which behaves identically, minus the build-time check. The [SER309](rules/SER309) code fix offers whichever your language version supports.
+- **The declaring type must be `partial`**, and partial properties need **C# 13**. Below that, declare a command as a field instead - `private static readonly RespCommand CmsInfo = "CMS.INFO".Command(preform: true);` - which behaves identically, minus the build-time check. The [SER311](rules/SER311) code fix offers whichever your language version supports.
 
 ### Keys are keys - this is the rule that matters
 

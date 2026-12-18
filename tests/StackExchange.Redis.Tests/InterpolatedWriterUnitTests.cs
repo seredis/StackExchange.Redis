@@ -513,7 +513,7 @@ public class InterpolatedWriterUnitTests
         Assert.Equal(new[] { "k" }, Keys(spaced));
     }
 
-#pragma warning disable SER309 // deliberately exercising the discard path the analyzer exists to prevent
+#pragma warning disable SER311 // deliberately exercising the discard path the analyzer exists to prevent
     [Fact]
     public void LiteralsBecomeArgumentsRatherThanBeingDiscarded()
     {
@@ -541,5 +541,5 @@ public class InterpolatedWriterUnitTests
         using var frame = ctx.Render($"SET {(RedisKey)"k"}");
         Assert.Equal(new[] { "SET", "k" }, Parse(frame.Span));
     }
-#pragma warning restore SER309
+#pragma warning restore SER311
 }

@@ -29,7 +29,7 @@ public class RespAdHocExecuteTests
 {
     /// <summary>The same name the collection form passes as a string, prepared once.</summary>
     /// <remarks>
-    /// SER309 is what pushes this out of the interpolation - a literal there is tokenized and encoded on
+    /// SER311 is what pushes this out of the interpolation - a literal there is tokenized and encoded on
     /// every call, and the analyzer says so rather than letting the slower spelling look equivalent.
     /// </remarks>
     private static readonly RespCommand SomeCommand = "SOME.COMMAND".Command(preform: true);

@@ -78,7 +78,7 @@ support, and down-level the attribute is inert, silently giving a one-element st
 
 ### 2.1 Literals become arguments (was: rejected, except a single space)
 
-> **Superseded.** Literal text is no longer discarded, and SER309 is a **warning**, not an error. What
+> **Superseded.** Literal text is no longer discarded, and SER311 is a **warning**, not an error. What
 > follows records why rejection looked right first; the reasoning that replaced it is here.
 
 **What changed.** `AppendLiteral` tokenizes on whitespace. If nothing has been written yet, the first
@@ -2741,7 +2741,7 @@ Rules:
    invalidation or counted for routing.
 6. **Shape** — at least one hole; first hole is a `RedisCommand`.
 7. **Inline literal tokens** — reject, with a fixer offering `{RespLiterals.Nx}`. See §2.1. **Implemented**
-   as `SER309` (`RespInterpolationAnalyzer` + `RespLiteralCodeFixProvider`).
+   as `SER311` (`RespInterpolationAnalyzer` + `RespLiteralCodeFixProvider`).
 8. Possibly: a better diagnostic than `CS1503` for an unsupported hole type.
 
 Rules 1–3 have mechanical code fixes, which is presumably what the CodeFixes assembly is for.
@@ -3102,7 +3102,7 @@ Built, so the authoring story is no longer hand-waved:
 | | |
 | --- | --- |
 | `RespFragmentGenerator` | implements `[Resp]` partial properties — framing, length prefixes, casing and `ArgCount` by construction |
-| `RespInterpolationAnalyzer` | `SER309`: literal text in a RESP command is discarded, not sent. **Error** |
+| `RespInterpolationAnalyzer` | `SER311`: literal text in a RESP command is discarded, not sent. **Error** |
 | `RespLiteralCodeFixProvider` | rewrites `$"{key} nx"` to `$"{key} {RespLiterals.Nx}"` |
 | `RespFragment.CreateValidated` | the sanctioned runtime route: checks framing and the argument count |
 | `SER351` | a `[Resp]` declaration the generator cannot implement, rather than skipping it in silence |

@@ -1131,7 +1131,7 @@ tripwire: when it can no longer find a generated group, the generator is done.
       `Contexts/` rather than the project root, so the new surface reads as siblings - `Contexts/`,
       `Groups/`, `Protocol/`, `Caching/`, `Downlevel/`. Easy to flatten later if the root is preferred.
 
-- [x] **The SER309 code fix had been dead for months — FIXED, 2026-09-18.** Found by grepping for
+- [x] **The SER311 code fix had been dead for months — FIXED, 2026-09-18.** Found by grepping for
       surviving `Interpolated` references. `RespLiteralCodeFixProvider` resolves three types by metadata
       name and all three still said `StackExchange.Redis.Interpolated.*`, so every lookup returned null
       and the fix silently offered nothing. Exactly the failure mode `RespInterpolationAnalyzer`'s own
@@ -1140,7 +1140,7 @@ tripwire: when it can no longer find a generated group, the generator is done.
       test has ever existed.**
 
       **The `Build.Tests` "18 pre-existing failures" were this, not a separate problem.** All 18 were
-      SER309/SER309CodeFix: 8 because the fixtures' sample code called `RespContext.Raw`, which the
+      SER311/SER311CodeFix: 8 because the fixtures' sample code called `RespContext.Raw`, which the
       context refactor removed (a context *is* the raw thing now), and 10 because the fixtures declare
       `[Resp] RespFragment` members and only imported `StackExchange.Redis`. Repointed at the public
       `RespContext.Render(string, ref RespRequestBuilder)` and given the `.Protocol` using: **174/174
@@ -3844,7 +3844,7 @@ tripwire: when it can no longer find a generated group, the generator is done.
       which fails silently when the type is renamed:
 
       - `RespInterpolationAnalyzer` was matching `StackExchange.Redis.Interpolated.RespCommandHandler`.
-        That type became `RespRequestBuilder` days ago, so **SER309 had been reporting nothing at all**
+        That type became `RespRequestBuilder` days ago, so **SER311 had been reporting nothing at all**
         since the rename, and would have gone on reporting nothing. Now correct, with a comment saying
         the match is a string and therefore fails quiet.
       - `RespFragmentGenerator` named `RespAttribute` and `RespFragment` by full string too, and broke

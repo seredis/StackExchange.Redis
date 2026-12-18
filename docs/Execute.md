@@ -41,7 +41,7 @@ using RespResult reply = await db.Context.SendAsync<RespResult>(
 
 Two things worth knowing before you use this on a hot path or behind a retry policy:
 
-- literal tokens are parsed and encoded on every call, and the analyzer says so ([SER309](rules/SER309)); for a command you send often, declare it once as a `RespCommand` and use it as a hole - see [Extending the client](Extending#the-interpolated-string-is-not-a-string)
+- literal tokens are parsed and encoded on every call, and the analyzer says so ([SER311](rules/SER311)); for a command you send often, declare it once as a `RespCommand` and use it as a hole - see [Extending the client](Extending#the-interpolated-string-is-not-a-string)
 - the client has no retry category for a command it does not know, so it assumes the worst and will not replay it; if a replay is safe, say so with `CommandFlags.CommandRetryReadOnly` (or `flags.WithRetryCategory(...)`) - see [Extending the client](Extending#say-whether-your-command-can-be-retried)
 
 If you are building more than an occasional call - a set of module commands, say - [Extending the client](Extending) takes this same call and gives it a surface of its own.
@@ -52,7 +52,7 @@ Building a command in pieces: `Compose`
 A single interpolated string needs every argument at the call site. When some are only known at run time - an optional modifier, a variable number of keys - start the command with `Compose`, append the rest, and send it:
 
 ```csharp
-// declared once, rather than parsed from literal text on every call (see SER309, and
+// declared once, rather than parsed from literal text on every call (see SER311, and
 // "Declaring commands and tokens" in Extending the client); the type must be partial
 [Resp("SET")] private static partial RespCommand Set { get; }
 [Resp("DEL")] private static partial RespCommand Del { get; }
