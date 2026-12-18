@@ -57,7 +57,10 @@ namespace StackExchange.Redis.Tests.Issues
             }
 
             // every backlogged command must reach a terminal state; a lost one would never complete
-            await Task.WhenAny(Task.WhenAll(backlog), Task.Delay(10_000));
+            var all = Task.WhenAll(backlog);
+            await Task.WhenAny(all, Task.Delay(10_000));
+            _ = all.Exception; // observe it: unobserved, the finalizer reports all 100k faults as one aggregate
+
             int incomplete = 0;
             foreach (var task in backlog)
             {
