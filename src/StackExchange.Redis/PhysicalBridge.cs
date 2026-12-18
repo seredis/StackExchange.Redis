@@ -78,12 +78,18 @@ namespace StackExchange.Redis
             Multiplexer = serverEndPoint.Multiplexer;
             Name = Format.ToString(serverEndPoint.EndPoint) + "/" + ConnectionType.ToString();
             _singleWriter = AwaitableMutex.Create(timeoutMilliseconds: timeoutMilliseconds);
-            if (type == ConnectionType.Interactive && Multiplexer.RawConfig.HighIntegrity)
+            // high integrity follows every command with an ECHO, so a connection that cannot send one goes without:
+            // a sentinel (whose command map has no ECHO, and which refuses it anyway), or a command map that disables
+            // it. Otherwise every command fails its check; see #2992
+            if (type == ConnectionType.Interactive && Multiplexer.RawConfig.HighIntegrity
+                && Multiplexer.CommandMap.IsAvailable(RedisCommand.ECHO))
             {
                 // we just need this to be non-zero to enable tracking
                 _nextHighIntegrityToken = 1;
             }
         }
+
+        internal bool IsHighIntegrity => _nextHighIntegrityToken is not 0;
 
         public enum State : byte
         {

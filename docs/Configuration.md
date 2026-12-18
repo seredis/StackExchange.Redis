@@ -154,6 +154,7 @@ Additional code-only options:
   - This enables sending a sequence check command after _every single command_ sent to Redis. This is an opt-in option that incurs overhead to add this integrity check which isn't in the Redis protocol (RESP2/3) itself. The impact on this for a given workload depends on the number of commands, size of payloads, etc. as to how proportionately impactful it will be - you should test with your workloads to assess this.
   - This is especially relevant if your primary use case is all strings (e.g. key/value caching) where the protocol would otherwise not error.
   - Intended for cases where network drops (e.g. bytes from the Redis stream, not packet loss) are suspected and integrity of responses is critical.
+  - The check uses `ECHO`, so it is not applied to connections to sentinel servers (which do not support `ECHO`), or where a command map disables `ECHO`. When connecting through sentinel (`serviceName`), the connection to the primary is still checked.
 - HeartbeatConsistencyChecks - Default: `false`
   - Allows _always_ sending keepalive checks even if a connection isn't idle. This trades extra commands (per `HeartbeatInterval` - default 1 second) to check the network stream for consistency. If any data was lost, the result won't be as expected and the connection will be terminated ASAP. This is a check to react to any data loss at the network layer as soon as possible.
 - HeartbeatInterval - Default: `1000ms`
