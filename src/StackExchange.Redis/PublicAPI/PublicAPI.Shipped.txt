@@ -73,6 +73,8 @@ StackExchange.Redis.Availability.CircuitBreaker.CircuitBreaker() -> void
 abstract StackExchange.Redis.Availability.CircuitBreaker.CreateAccumulator() -> StackExchange.Redis.Availability.CircuitBreaker.Accumulator!
 static StackExchange.Redis.Availability.CircuitBreaker.Default.get -> StackExchange.Redis.Availability.CircuitBreaker!
 static StackExchange.Redis.Availability.CircuitBreaker.None.get -> StackExchange.Redis.Availability.CircuitBreaker!
+StackExchange.Redis.Availability.ConnectionGroupExtensions
+static StackExchange.Redis.Availability.ConnectionGroupExtensions.FindMember(this StackExchange.Redis.Availability.IConnectionGroup! group, object? sender) -> StackExchange.Redis.Availability.ConnectionGroupMember?
 StackExchange.Redis.Availability.ConnectionGroupMember
 StackExchange.Redis.Availability.ConnectionGroupMember.CircuitBreaker.get -> StackExchange.Redis.Availability.CircuitBreaker?
 StackExchange.Redis.Availability.ConnectionGroupMember.CircuitBreaker.set -> void
@@ -85,6 +87,7 @@ StackExchange.Redis.Availability.ConnectionGroupMember.FailbackHealthCheck.set -
 StackExchange.Redis.Availability.ConnectionGroupMember.HealthCheck.get -> StackExchange.Redis.Availability.HealthCheck?
 StackExchange.Redis.Availability.ConnectionGroupMember.HealthCheck.set -> void
 StackExchange.Redis.Availability.ConnectionGroupMember.IsConnected.get -> bool
+StackExchange.Redis.Availability.ConnectionGroupMember.IsSenderOf(object? sender) -> bool
 StackExchange.Redis.Availability.ConnectionGroupMember.IsUnhealthy.get -> bool
 StackExchange.Redis.Availability.ConnectionGroupMember.Latency.get -> System.TimeSpan
 StackExchange.Redis.Availability.ConnectionGroupMember.Name.get -> string!
@@ -498,6 +501,7 @@ StackExchange.Redis.CommandFlags.HighPriority = 1 -> StackExchange.Redis.Command
 StackExchange.Redis.CommandFlags.NoRedirect = 64 -> StackExchange.Redis.CommandFlags
 StackExchange.Redis.CommandFlags.NoScriptCache = 512 -> StackExchange.Redis.CommandFlags
 StackExchange.Redis.CommandFlags.None = 0 -> StackExchange.Redis.CommandFlags
+StackExchange.Redis.CommandFlags.PreferAny = 16 -> StackExchange.Redis.CommandFlags
 StackExchange.Redis.CommandFlags.PreferMaster = 0 -> StackExchange.Redis.CommandFlags
 StackExchange.Redis.CommandFlags.PreferReplica = 8 -> StackExchange.Redis.CommandFlags
 StackExchange.Redis.CommandFlags.PreferSlave = 8 -> StackExchange.Redis.CommandFlags

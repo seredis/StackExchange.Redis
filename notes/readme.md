@@ -31,6 +31,8 @@ as the record of *why*.
   (Redis 8.2), as implemented on `main` in #3341 and ported to v4 in #3355.
 - [`lag-aware/`](lag-aware/) — Redis Enterprise lag-aware availability checks, and whether they
   belong in the geo-redundant failover health checks.
+- [`otel/`](otel/) — OpenTelemetry: what the ecosystem does today, and the plan for in-box
+  traces and metrics.
 - [`v3-v4-behaviour-audit.md`](v3-v4-behaviour-audit.md) — an independent audit of observable
   behaviour differences between v3 and v4 beyond the intended API changes, for release notes; also
   records the known gaps and the test-coverage debts (regression pins that died with the old core).
