@@ -69,6 +69,13 @@ Closed since the last update:
   Rejected, with reasons in the commits: per-entry striped refcounts (~150 MB of padded counters),
   pinned-object heap for entries (no better), finalizer-driven slab recycling (interior pointers outlive
   the wrapper; finalizable objects are mid-life by construction).
+- **A failed first connect waits out `ConnectTimeout`.** `ConnectAsync` waits on the endpoint's pending connect
+  monitors, which v4 completes only on success (`ServerEndPoint.OnConnected`); v3 also completed them when the
+  interactive connection failed (`OnDisconnected` -> "Disconnected"), so a refused port or a dead host was reported
+  as soon as the attempt failed. #3508 does this for an authentication failure only
+  (`OnConnectFailedDefinitively`), because a general version interacts with retry: within the timeout, a later
+  attempt may still succeed. Decide which failures end the wait (refused, DNS, TLS?), and what `ConnectRetry`
+  means then. Measure first: `SecureTests.ConnectWithWrongPassword` was 5s on v4 against 0.18s on v3 before #3508.
 - **Replica lag (#3470).** Spec on v4: `design/replica-lag.md`. Implementation not started: measurement and
   logging first, then routing; open questions are listed in the spec.
 - **Two-core leftovers:**
