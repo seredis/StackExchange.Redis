@@ -8,9 +8,9 @@ namespace StackExchange.Redis.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Handover notes for whoever writes the first server group: bind it to <see cref="IRespServerTarget"/>,
-/// not <see cref="IRespTarget"/> - the latter would put it back on <c>ISubscriber</c> too, which
-/// <c>RespTargetSplitTests</c> will fail you for. The keyspace groups are deliberately not reachable here.
+/// Handover notes for whoever writes the first server group: bind it to <see cref="IRespServerTarget"/>, not
+/// <see cref="IRespTarget"/>, which <c>RespTargetSplitTests</c> fails for any group. The keyspace groups are
+/// deliberately not reachable here.
 /// </para>
 /// <para>
 /// The context carries <b>no database</b>, so a database-scoped command fails at construction rather than

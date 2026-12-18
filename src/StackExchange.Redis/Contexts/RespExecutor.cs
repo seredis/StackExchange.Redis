@@ -1052,7 +1052,7 @@ namespace StackExchange.Redis
         /// <para>
         /// <b>Except the half that already works.</b> A token cancelled <i>before</i> the call is honoured
         /// properly - we cannot stop an in-flight request, but we can decline to start one - so that gets an
-        /// <see cref="OperationCanceledException"/>, not "not implemented". It is checked first, since a
+        /// <see cref="OperationCanceledException"/>, not "not supported". It is checked first, since a
         /// cancelled token is also a cancellable one.
         /// </para>
         /// </remarks>
@@ -1104,7 +1104,7 @@ namespace StackExchange.Redis
         private static void DemandCancellable(RespContext context, ref RespRequestBuilder request, CancellationToken cancellationToken)
         {
             // already cancelled is the half we CAN honour - refusing to start costs nothing - so it gets the
-            // right exception rather than "not implemented". Checked first, because a cancelled token is
+            // right exception rather than "not supported". Checked first, because a cancelled token is
             // also a cancellable one.
             if (cancellationToken.IsCancellationRequested)
             {
@@ -1142,7 +1142,7 @@ namespace StackExchange.Redis
         }
 
         private static void ThrowCannotCancel()
-            => throw new NotImplementedException(
+            => throw new NotSupportedException(
                 "Cancellation is not supported by this executor: the underlying pipeline cannot cancel an "
                 + "in-flight request, so honouring the token is not possible. Pass 'default', or use a "
                 + "context whose executor supports cancellation.");

@@ -37,8 +37,13 @@ namespace StackExchange.Redis
 
         private RespContext? _context;
 
-        /// <inheritdoc/>
+        /// <summary>Build the context commands are composed and sent through.</summary>
         /// <remarks>
+        /// <para>
+        /// <b>A method rather than the interface property.</b> <see cref="IRespTarget.Context"/> is hidden by
+        /// <see cref="IRespServerTarget.Context"/>, so there are two members that differ only in return type - the plain
+        /// context and the typed one - and both call this, so the context is made in exactly one place.
+        /// </para>
         /// <para>
         /// <b>No database.</b> A server is not database-scoped, so the context carries <c>-1</c> and a
         /// command that does need one fails loudly at construction ("A database is required for ...")
@@ -57,7 +62,7 @@ namespace StackExchange.Redis
         /// inheritance that makes a batch's context queue rather than send.
         /// </para>
         /// </remarks>
-        protected override RespContext GetContext()
+        private RespContext GetContext()
             => _context ??= new RespContext(
                 multiplexer.CommandMap,
                 database: -1,

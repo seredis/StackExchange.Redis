@@ -6,25 +6,6 @@ namespace StackExchange.Redis
 {
     internal abstract partial class RedisBase : IRedis
     {
-        /// <summary>Build the context commands are composed and sent through.</summary>
-        /// <remarks>
-        /// <para>
-        /// <b>A method rather than the interface property</b>, and <c>protected</c> rather than public.
-        /// <see cref="IRespTarget.Context"/> is hidden by the derived interfaces, so every implementer has
-        /// to supply two members that differ only in return type - the plain context and the typed one -
-        /// and neither can be the other's override. One overridable builder here is what both of them
-        /// call, so a subclass says how its context is made in exactly one place and nothing has to
-        /// remember to keep the two in step.
-        /// </para>
-        /// <para>
-        /// Not implemented here: a bare <see cref="RedisBase"/> has no context. The subclasses that can
-        /// build one override this; the rest inherit a throw that names the reason.
-        /// </para>
-        /// </remarks>
-        protected virtual RespContext GetContext()
-            => throw new NotImplementedException(
-                "The context surface is not yet wired to a live connection; see RespDatabaseContext.");
-
         /// <summary>Lets the context surface ask what the receiving server can do.</summary>
         /// <remarks>
         /// Lives here rather than on <c>RedisDatabase</c> because a server context wants it too, and wants
