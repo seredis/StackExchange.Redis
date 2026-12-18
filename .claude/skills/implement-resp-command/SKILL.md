@@ -1,62 +1,73 @@
 ---
 name: implement-resp-command
-description: Add a new Redis/RESP command (or overload) to StackExchange.Redis end-to-end — enum, interfaces, RedisDatabase implementation, ResultProcessor, public-API tracking, the ResultProcessor + RoundTrip unit tests, and TransactionAnalyzer coverage where the command replaces a transaction. Use when asked to "add/implement/support a Redis command", wire up a new RESP command, expose a server feature on IDatabase/IDatabaseAsync, or add a result processor.
+description: Add a new Redis/RESP command (or a new option on one) to StackExchange.Redis end-to-end — the RedisCommand enum and its routing/retry tables, a v4 command-group method with its reply handler, public-API tracking, the reply-handler and round-trip unit tests, and TransactionAnalyzer coverage where the command replaces a transaction. Use when asked to "add/implement/support a Redis command", wire up a new RESP command, expose a server feature, or write a reply handler.
 ---
 
 # Implement a new RESP command
 
-This walks through adding a command to **StackExchange.Redis** (the `src/StackExchange.Redis` client). Read `AGENTS.md` first — especially **Public API tracking → Backwards compatibility is paramount** and **Architecture**. Do every step; the build and the API analyzer will fail loudly if you skip the wiring, but the *tests* are what prove the command actually works.
+This walks through adding a command to **StackExchange.Redis** (`src/StackExchange.Redis`). Read `AGENTS.md` first, especially **Architecture** and **Public API tracking → Backwards compatibility is paramount**. Do every step: the build and the API analyzer fail loudly if the wiring is missing, but the *tests* are what prove the command works.
 
-Use an existing, similarly-shaped command as your template (e.g. `StringGet`/`GET` for a simple key command, `StreamAutoClaim`/`XAUTOCLAIM` for a structured aggregate reply). Grep `RedisDatabase.cs` for one and mirror it.
+Commands are **command-group methods**: extension methods on a `readonly struct` group (`RedisStrings`, `RedisHashes`, `RedisSortedSets`, …) in `src/StackExchange.Redis/Groups/<Group>.Methods.cs`. Callers reach them as `ctx.Hashes.FooAsync(...)` from a `RespDatabaseContext`, a batch, a transaction, or an `IDatabase`. Server-scoped commands go on the server groups (`Config`, `Diagnostics`, `Keyspace`, `PubSub`, `Scripts`). `design/command-flow.md` maps what happens after the call.
+
+> **Do not add new commands to `IDatabase`, `IDatabaseAsync`, `IServer`, `IBatch` or `ITransaction`** (or their implementations) unless the request explicitly asks for that. Those are the shipped v3-shaped surface, kept for compatibility. New capability goes on the group methods, which every one of those interfaces can already reach (`db.Hashes.FooAsync(...)`). If you are asked to add an `IDatabase` member as well, mirror a sibling that delegates to its group method (`RedisDatabase.*.cs`); this skill does not cover it further.
+
+Use an existing, similarly shaped group method as your template and mirror it: `Strings.GetAsync` for a simple keyed read, `Sets.AddWithExpiryAsync` for option tokens and a variable argument list, `Keys.BlessFlagsAsync` for a reply that needs its own handler, `SortedSets.MoveAsync` for a structured reply.
 
 ## Source the command's spec first
 
-Before writing anything, get the command's exact argument order and reply shape — you need it for the `Message` (request bytes) and the `ResultProcessor` (reply parsing), and the round-trip test asserts both precisely.
+Before writing anything, get the command's exact argument order and reply shape. You need it to render the request and to parse the reply, and the round-trip test asserts both byte for byte.
 
 - **Existing / released commands** are described in two authoritative places (substitute the command name, lower-case):
-  - **Server source, JSON spec** — e.g. `https://github.com/redis/redis/blob/unstable/src/commands/xdelex.json`. This is the most precise: argument tokens/order/optionality, `arity`, key specs, and the **`write`/`readonly` command flags** (which directly tell you the `IsPrimaryOnly` classification) plus, often, a `reply_schema`.
+  - **Server source, JSON spec** — e.g. `https://github.com/redis/redis/blob/unstable/src/commands/xdelex.json`. This is the most precise: argument tokens, order and optionality, `arity`, key specs, the **`write`/`readonly` command flags** (which give the `IsPrimaryOnly` classification), and often a `reply_schema`.
   - **HTML docs** — e.g. `https://redis.io/docs/latest/commands/xdelex/`. More readable, with reply examples.
-  - (For non-Redis targets the equivalents are the Valkey/Garnet/etc. source and docs — but the wire command is usually identical.)
-- **Module commands** (RediSearch `FT.*`, RedisJSON `JSON.*`, RedisTimeSeries `TS.*`, RedisBloom, …) live in each module's own repo, usually as a single aggregated `commands.json` (e.g. RediSearch: `https://github.com/RediSearch/RediSearch/blob/master/commands.json`) rather than core Redis's one-file-per-command layout. Use it the same way for argument/reply shape. **But module commands are generally handled by separate companion libraries (e.g. [NRedisStack](https://github.com/redis/NRedisStack)), not core StackExchange.Redis** — so usually you won't add them here at all; ad-hoc use goes through the generic `Execute`/`ExecuteAsync(string command, …)` → `RedisResult` API. If you *do* wire one as first-class, note the wire token is dotted (`FT.SEARCH`) and a C# enum member name can't contain `.`; the token for a member whose name isn't a valid identifier is supplied via the `[AsciiHash("FT.SEARCH")]` override — see `eng/StackExchange.Redis.Build/AsciiHash.md`. Confirm that a first-class typed binding is actually intended before following the enum steps below.
-- **New / unreleased commands** may not be in either yet. In that case **ask the user for the spec** — the exact argument order and a concrete sample request/reply (RESP bytes if possible) — rather than guessing; the round-trip and ResultProcessor tests are only as correct as that sample.
-- **RESP2 vs RESP3:** the reply (and occasionally argument handling) can differ subtly between protocols — e.g. a map/`%` vs a flat `*` array, a double/`,` vs a bulk-string number, or added attributes. The JSON `reply_schema` sometimes distinguishes them. Capture **both** forms and handle them in the `ResultProcessor` (and cover both in the unit tests).
+  - (For non-Redis targets the equivalents are the Valkey/Garnet/etc. source and docs, but the wire command is usually identical.)
+- **Module commands** (RediSearch `FT.*`, RedisJSON `JSON.*`, RedisTimeSeries `TS.*`, RedisBloom, …) belong to companion libraries such as [NRedisStack](https://github.com/redis/NRedisStack), not to this one. Those libraries build on the same group surface from outside: their own group types, commands declared with `[Resp("FT.SEARCH")] partial RespCommand`, and the generator that ships in the package. `docs/Extending.md` is that guide. Confirm that a first-class binding *in this library* is really intended before adding a module command here.
+- **New / unreleased commands** may not be in either yet. In that case **ask the user for the spec**: the exact argument order and a concrete sample request and reply (RESP bytes if possible). Don't guess; the tests are only as correct as that sample.
+- **RESP2 vs RESP3:** the reply (and occasionally argument handling) can differ between protocols: a map `%` vs a flat `*` array, a double `,` vs a bulk-string number, a set `~` vs an array, or added attributes. The JSON `reply_schema` sometimes distinguishes them. Capture **both** forms, handle them in the handler, and cover both in the unit tests.
 
 ## Steps
 
-1. **Add the command name to the `RedisCommand` enum** — `src/StackExchange.Redis/Enums/RedisCommand.cs`. The enum member name *is* the wire token (`CommandMap` serializes it via `command.ToString()`), so name it exactly as Redis expects (e.g. `GETEX`, `XAUTOCLAIM`). Keep the existing alphabetical grouping.
-   - **Then classify it in `IsPrimaryOnly`** (the `switch` in the same file). That switch is **exhaustive** — its `default` *throws* `ArgumentOutOfRangeException` (*"Every RedisCommand must be defined in Message.IsPrimaryOnly…"*) at runtime for any unlisted command, so this is not optional. Put writes/mutations in the primary-only list; pure reads fall through to the replica-eligible branch. Getting it wrong mis-routes the command (e.g. a write sent to a replica).
+1. **Add the command to the `RedisCommand` enum** — `src/StackExchange.Redis/Enums/RedisCommand.cs`. The member name *is* the wire token (the command map serializes it), so spell it exactly as Redis does (`GETEX`, `XAUTOCLAIM`), in the existing alphabetical grouping. A token that is not a C# identifier gets an `[AsciiHash("...")]` override; see `eng/StackExchange.Redis.Build/AsciiHash.md`.
+   - **Classify it in `IsPrimaryOnly`** (the switch in the same file). The switch is **exhaustive**: its `default` throws `ArgumentOutOfRangeException` at runtime for an unlisted command. Writes go in the primary-only list; pure reads fall through to the replica-eligible branch. Getting it wrong sends a write to a replica. A command whose subcommands differ (`BLESS SET` vs `BLESS GET`) is classified by its safest form, and the group method raises the rest (see step 3).
+   - **Give it a retry category** in `GetDefaultCategory` (`Enums/CommandFlags.Category.cs`): can it be replayed safely after a reconnect, and may its reply be cached? The categories are the `CommandFlags.CommandRetry*` values (`ReadOnly`, `WriteLastWins`, `WriteChecked`, `WriteAccumulating`, `ServerAdmin`, `Never`, …); comment any non-obvious choice. A command missing from the table is never retried or cached, which nobody notices, so `CommandCategoryTests.EveryCommandDeclaresARetryCategory` fails the build instead.
+   - **An admin command** also goes in the admin lists in `CommandMap.cs` (follow `BLESS`).
 
-2. **Declare the method on the interfaces** — `src/StackExchange.Redis/Interfaces/IDatabase.cs` *and* `IDatabaseAsync.cs` (or the `.Arrays.cs` / `.VectorSets.cs` partials when relevant). Always provide both sync and async.
-   - **Back-compat:** never add an optional parameter to an existing shipped method (binary break → `MissingMethodException`). Add a new **overload** instead; see `AGENTS.md`.
-   - **Additive-overload trick (avoids ambiguity):** if the shipped method has an all-optional tail (e.g. `Foo(key, int? count = null, CommandFlags flags = CommandFlags.None)`), a new overload that just appends more optional params (`Foo(key, int? count = null, int? extra = null, CommandFlags flags = ...)`) is **ambiguous** for existing calls like `Foo(key, 5)` — both candidates substitute a default, so neither is "better" (compile error `CS0121`, and the analyzer flags `RS0026`). The fix: **make the existing overload's parameters non-optional (remove the `= ...` defaults) and let the new overload carry all the optionals.** Removing a default is binary-safe (the IL signature is unchanged) and source-safe (old calls simply rebind to the new all-optional overload, which is functionally identical). Do this consistently across the interface *and* every implementor (`RedisDatabase`, `KeyPrefixed`/`KeyPrefixedDatabase`), and update the changed signatures in **`PublicAPI.Shipped.txt`** (optional→required is an edit-in-place there; the new all-optional overload goes in `PublicAPI.Unshipped.txt`). Wrap the new overload in `#pragma warning disable RS0026` since the analyzer still flags competing optional-param overloads even when they're unambiguous. Watch for the "richest" existing overload living in a sibling partial (e.g. `IDatabaseAsync.VectorSets.cs`).
-   - **Implement the new member on every `IDatabase`/`IDatabaseAsync` implementor**, or the build breaks. Chiefly `KeyspaceIsolation/KeyPrefixedDatabase.cs` — and there it must prefix keys via `ToInner(key)`; a stub that forwards without prefixing compiles but **silently breaks keyspace isolation** for the new command. If the command should also be usable in batches/transactions, add it to `IBatch`/`ITransaction` and their implementations (`RedisBatch`/`RedisTransaction`/`KeyPrefixedBatch`) too.
+2. **Add option tokens** as `[Resp]` fragments in `src/StackExchange.Redis/Protocol/RespLiterals.cs` (`[Resp] internal static partial RespFragment Members { get; }`). The generator pre-frames them at build time. Don't hand-build `RespFragment`s (SER101 exists to stop that).
 
-3. **Implement in `RedisDatabase.cs`** (next to the template you picked). The standard shape:
+3. **Write the group method** in `Groups/<Group>.Methods.cs`, beside its family:
    ```csharp
-   public RedisValue StringGet(RedisKey key, CommandFlags flags = CommandFlags.None)
-   {
-       var msg = Message.Create(Database, flags, RedisCommand.GET, key);
-       return ExecuteSync(msg, ResultProcessor.RedisValue);
-   }
-   public Task<RedisValue> StringGetAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-   {
-       var msg = Message.Create(Database, flags, RedisCommand.GET, key);
-       return ExecuteAsync(msg, ResultProcessor.RedisValue);
-   }
+   /// <summary>GET.</summary>
+   /// <param name="strings">The string command group.</param>
+   /// <param name="key">The key to read.</param>
+   /// <param name="flags">Command flags.</param>
+   /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+   public static ValueTask<RedisValue> GetAsync(this RedisStrings strings, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+       => strings.Context.SendAsync<RedisValue>($"{RedisCommand.GET}{key}", flags, cancellationToken: cancellationToken);
    ```
-   For argument shapes `Message.Create` doesn't cover (optional tokens, variadic args, multiple round-trips), write a private `Message` subclass overriding `WriteImpl` (search `RedisDatabase.cs` for `: Message` and `GetStringGetExMessage` for examples), or an `IMultiMessage`.
+   - **Async only.** Group methods return `ValueTask<T>` (or `ValueTask`); there are no sync twins. Synchronous callers go through `Blocking()`.
+   - **Render with the interpolated string.** Pass keys as `RedisKey` holes: that is what applies the context's key prefix (keyspace isolation) and computes the cluster slot. A key passed as a `string` or `RedisValue` is silently neither prefixed nor routed. Values are `RedisValue`, spans of them write as consecutive arguments, and numbers format themselves.
+   - **Variable argument lists** use `Compose(...)` + `AppendFormatted` + `Render(ref cmd)`, then `SendAsync(ref frame, ...)`. Put the composition in one private method when two public methods share it (see `Lists.MoveManyCommand`).
+   - **Routing and retry raised by the arguments.** When a subcommand or option makes the command a write, or changes its replay safety, raise it on the flags: `flags.WithRetryCategory(when.AsRetryCategory())`, as `Sets.AddWithExpiryAsync` does. Validate arguments *before* rendering, and throw `ArgumentException` naming the parameter, so nothing is sent.
+   - **Parameter conventions:** keys first, then values, then options with defaults, then `CommandFlags flags = CommandFlags.None`, then `CancellationToken cancellationToken = default`, last. Full XML docs (the `cancellationToken` wording above is used verbatim everywhere); put rationale in `<remarks>`.
+   - **A new option on a command that already has a group method:** while the method's line is still in `PublicAPI.Unshipped.txt`, add an **optional parameter** to it, and don't add an overload. The group API deliberately avoids v3's overload maze. Once its line is in `PublicAPI.Shipped.txt`, add the new overload with the extra parameter, and turn the old one into a plain static method by removing its `this`. Already-compiled callers still bind to the old one, and new code sees only one extension method.
 
-4. **Pick or write the `ResultProcessor<T>`** — `src/StackExchange.Redis/ResultProcessor.cs`. Reuse an existing one if the reply shape matches (`RedisValue`, `RedisValueArray`, `Int64`, `Boolean`, `Lease`, …). Otherwise add a nested `internal sealed class XProcessor : ResultProcessor<T>` overriding `SetResult(PhysicalConnection, Message, ref RespReader)` to parse the reply with the `RespReader`, and expose it as a `public static readonly` field. Handle RESP2 vs RESP3 and older-server reply variants here.
+4. **Pick or write the reply handler.** `SendAsync<T>` with no handler uses the built-in one for `T` (`RespHandlers.Inbuilt<T>`). That covers the common types (`RedisValue`, `bool`, `long`, `double`, …); it throws for a type it has no handler for. Pass an explicit `IRespHandler<T>` for anything else:
+   - a shared one from `Protocol/RespHandlers.cs`, when the shape is general (`RespHandlers.Int64OrMinusOne`, `RespHandlers.ValueWindowHandler.NullableLease`);
+   - a nested `internal sealed class FooHandler : IRespHandler<T>` with a static `Instance`, beside the group (`Keys.BlessFlagsHandler`), when the shape belongs to one command.
 
-5. **New result types** go in `src/StackExchange.Redis/APITypes/` (mirror `StreamAutoClaimResult` etc.).
+   A handler is `T Parse(ref RespReader reader)`. Handle RESP2 and RESP3 and older-server shapes there, and throw on a reply that is not one of them. Array replies are usually leases (`ReadOnlyLease<T>`), which the caller disposes, rather than arrays.
 
-6. **Update public-API tracking** — add every new public member to `PublicAPI.Unshipped.txt` (and the `net6.0/` subfolder if the API only exists on newer TFMs). The build error tells you the exact line. See `AGENTS.md`.
+5. **New result or option types** go in `src/StackExchange.Redis/APITypes/`, or in `Groups/<Group>.Types.cs` when they only make sense for one group. Use get-only properties and `internal` constructors. Put a type's own reply-reading logic on the type (`SortedSetEntry.Resp.cs`), not in each handler.
 
-7. **Write the two unit-test layers** (below). These run with **no external server**, so they're the fast, reliable proof of correctness — write them even if you also add live integration tests.
+6. **Update public-API tracking**: every new public member goes in `PublicAPI.Unshipped.txt` (and the `net6.0/` subfolder if the API only exists on newer TFMs). The build error gives the exact line. See `AGENTS.md`.
 
-8. **Gate pre-release server features** behind `[Experimental(Experiments.Server_8_x)]` when appropriate (see `src/RESPite/Shared/Experiments.cs`).
+7. **Write the unit tests** (below). They need **no server**, so they're the fast, reliable proof. Write them even if you also add live tests.
 
-9. **Ask whether the command is an *atomic composition*** — does it do in one round-trip what callers currently write a `MULTI`/`WATCH` transaction (or several queued commands) to achieve? A surprising number of new commands are exactly that: `GETDEL`, `GETEX`, `HGETDEL`, `SMOVE`, `SET ... NX/GET/IFEQ`, `SMISMEMBER`, every `M*`/variadic form. If yes, teach `TransactionAnalyzer` about it, or the people who would benefit most never find out it exists — see the section below.
+8. **Gate a pre-release server feature** behind a new `[Experimental(Experiments.X, UrlFormat = Experiments.UrlFormat)]` id when the feature is not yet in a released server. `src/RESPite/Shared/Experiments.cs` explains the numbering and lists the retired ids, which are never reused. The id also needs a `docs/exp/SERxxx.md` page and a root `Directory.Build.props` `NoWarn` entry. Add a `RedisFeatures` version constant (and a bool property if callers need one) for the server version that introduced the command.
+
+9. **Record it in `docs/CommandCoverage.md`** (the coverage ledger), and in the feature's `docs/*.md` page when it is user-visible.
+
+10. **Ask whether the command is an *atomic composition*.** Does it do in one round-trip what callers currently write a `MULTI`/`WATCH` transaction (or several queued commands) to achieve? A surprising number of new commands are exactly that: `GETDEL`, `GETEX`, `HGETDEL`, `SMOVE`, `SET ... NX/GET/IFEQ`, `SMISMEMBER`, every `M*`/variadic form. If yes, teach `TransactionAnalyzer` about it, or the people who would benefit most never find out it exists. See the section below.
 
 ## If the command replaces a transaction
 
@@ -71,6 +82,8 @@ Work out which shape the command replaces, and add a row to the matching table i
 | one `AddCondition` + one write, where the write's own return value already answers the condition | `Map`, family C | SER302 |
 | two different queued commands | `MapPair` | SER303 |
 | the same command queued N times, now a variadic overload | `MapVariadic` | SER304 |
+
+The suggestion names what a caller should write instead. For a command with no `IDatabase` member that is the group method, reachable from the same database: `db.Sets.AddWithExpiryAsync(...)`.
 
 Beyond the suggestion text, a row states as much of the following as its table has columns for:
 
@@ -90,61 +103,67 @@ Then:
 
 ## Tests — the two layers that matter
 
-### ResultProcessor unit test (parsing in isolation)
+### Reply-handler unit test (parsing in isolation)
 
-Proves your `ResultProcessor` turns raw RESP bytes into the right typed value. Add a class under `tests/StackExchange.Redis.Tests/ResultProcessorUnitTests/` deriving `ResultProcessorUnitTest`; feed handcrafted RESP wire strings to `Execute(resp, ResultProcessor.X)` and assert on the result; use `ExecuteUnexpected(resp, ...)` for replies that must fail. Model it on `ResultProcessorUnitTests/StreamAutoClaim.cs`:
-
-```csharp
-public class MyCommand(ITestOutputHelper log) : ResultProcessorUnitTest(log)
-{
-    [Fact]
-    public void Basic_Success()
-    {
-        var resp = "*2\r\n$3\r\n0-0\r\n*0\r\n"; // hand-built RESP reply
-        var result = Execute(resp, ResultProcessor.MyCommand);
-        Assert.Equal("0-0", result.NextStartId.ToString());
-    }
-
-    [Fact]
-    public void WrongShape_Failure() => ExecuteUnexpected("$5\r\nhello\r\n", ResultProcessor.MyCommand);
-}
-```
-Cover the cases that actually bite: RESP2 **and** RESP3 forms, empty arrays, null (`$-1`/`*-1`), older-server reply shapes (e.g. a 2-element vs 3-element reply across versions), and at least one malformed reply via `ExecuteUnexpected`.
-
-### RoundTrip unit test (full write + read, still no server)
-
-Proves the command **serializes to the exact bytes** Redis expects *and* parses back correctly, exercising `Message.WriteTo` + the command-map. Add to `tests/StackExchange.Redis.Tests/RoundTripUnitTests/` using `TestConnection.ExecuteAsync(message, processor, requestResp, responseResp, ...)`, which asserts the outbound RESP equals `requestResp` and then feeds `responseResp` back through the processor. See `RoundTripUnitTests/AdhocMessageRoundTrip.cs`:
+Proves your handler turns raw RESP bytes into the right value. Add a class under `tests/StackExchange.Redis.Tests/ResultProcessorUnitTests/` (the folder keeps its v3 name) deriving `ResultProcessorUnitTest`. Feed it handcrafted RESP with `Execute(resp, handler)`, and use `ExecuteUnexpected(resp, handler)` for replies that must fail. Model it on `ResultProcessorUnitTests/Bless.cs`:
 
 ```csharp
-[Theory(Timeout = 1000)]
-[InlineData("hello", "*2\r\n$4\r\nECHO\r\n$5\r\nhello\r\n")]
-public async Task MyCommand_RoundTrips(string payload, string requestResp)
+public class Bless(ITestOutputHelper log) : ResultProcessorUnitTest(log)
 {
-    var msg = /* build the Message exactly as RedisDatabase does */;
-    var result = await TestConnection.ExecuteAsync(msg, ResultProcessor.MyCommand, requestResp, ":5\r\n", log: log);
-    Assert.Equal(5, result.AsInt32());
+    [Theory]
+    [InlineData("*1\r\n$8\r\nNO-EVICT\r\n", BlessFlags.NoEvict)]
+    [InlineData("~1\r\n$8\r\nNO-EVICT\r\n", BlessFlags.NoEvict)] // RESP3 set
+    public void BlessFlags_Valid(string resp, BlessFlags expected)
+        => Assert.Equal(expected, Execute(resp, Keys.BlessFlagsHandler.Instance));
+
+    [Theory]
+    [InlineData("$-1\r\n")]
+    [InlineData(":1\r\n")]
+    public void BlessFlags_Invalid(string resp) => ExecuteUnexpected(resp, Keys.BlessFlagsHandler.Instance);
 }
 ```
-Verify the precise outbound bytes (length prefixes included), and ideally that command-map **rename** and **disable** behave (the `MapMode` pattern in that file).
+Cover the cases that actually bite: RESP2 **and** RESP3 forms, empty aggregates, nil (`$-1`/`*-1`/`_`), older-server reply shapes, and at least one malformed reply.
+
+### Round-trip unit test (the bytes written, and the reply parsed back; still no server)
+
+Proves the group method **renders exactly the bytes Redis expects**, including length prefixes, option tokens and their order, and that the reply comes back as the right value. Add to `tests/StackExchange.Redis.Tests/RoundTripUnitTests/`, using the `RoundTrip` helper over a `RoundTripExecutor`, which captures each frame and answers with canned replies. Model it on `Server812GroupRoundTrip.cs`:
+
+```csharp
+[Fact]
+public async Task Sets_AddWithExpiry_Single()
+{
+    var executor = new RoundTripExecutor(":1\r\n");
+    var ctx = RoundTrip.Context(executor);
+
+    Assert.True(await ctx.Sets.AddWithExpiryAsync("k", "m", TimeSpan.FromSeconds(15), When.NotExists));
+    RoundTrip.AssertSent(executor, log, "*8\r\n$6\r\nSADDEX\r\n$1\r\nk\r\n$3\r\nMNX\r\n$2\r\nEX\r\n$2\r\n15\r\n$7\r\nMEMBERS\r\n$1\r\n1\r\n$1\r\nm\r\n");
+}
+```
+Also check:
+- every option and its absence;
+- argument validation (assert it throws and that `executor.Frames` is empty, so nothing was sent);
+- the command map, by passing `RoundTrip.Context(executor, commandMap)` with the command renamed or disabled;
+- for keyed commands, a prefixed context, to show that keys and only keys are prefixed.
 
 ### Optional: live integration test
 
-Only if you need to prove behavior against a real server — these need the docker Redis topology (see `AGENTS.md → Testing topology`). An **absent** server is skipped automatically by the test infrastructure, so you don't write code for that.
+Only if you need to prove behaviour against a real server. These need the docker Redis topology (see `AGENTS.md → Testing topology`). An **absent** server is skipped automatically, so you don't write code for that.
 
-What you *do* need to handle for a new command is **server version**: most new commands are new server features, and the test must skip as inconclusive on servers too old to support them. Use the `require:` parameter when creating the connection — it connects and auto-skips when the live server is below the threshold:
+What you *do* handle is **server version**: most new commands are new server features, and the test must skip as inconclusive on servers too old for them. Use `require:` when creating the connection:
 
 ```csharp
-await using var conn = Create(require: RedisFeatures.v7_4_0_rc1);
+await using var conn = Create(require: RedisFeatures.v8_12_0);
 var db = conn.GetDatabase();
-// ... exercise the command ...
+await db.Sets.AddWithExpiryAsync(key, "m", TimeSpan.FromMinutes(1));
 ```
-Pick the `RedisFeatures.vX_Y_Z` constant matching the version that introduced the command (see `HashFieldTests.cs` / `CopyTests.cs` for the pattern). If your command needs a version threshold that doesn't exist yet, add the constant to `RedisFeatures`. This keeps the suite green across the range of server versions CI and contributors run against.
+Pick the `RedisFeatures.vX_Y_Z` constant for the version that introduced the command (add one if it is new). Mark the class `[RunPerProtocol]` when the reply differs between RESP2 and RESP3.
 
-The in-process managed server (`toys/StackExchange.Redis.Server`) may also need a handler if integration tests run against it.
+The in-process managed server (`toys/StackExchange.Redis.Server`) only needs a handler if integration tests are meant to run against it.
 
 ## Before finishing
 
-- `dotnet build Build.csproj -c Release /p:CI=true` — analyzers + `TreatWarningsAsErrors` must pass (this catches a missing `PublicAPI.Unshipped.txt` entry).
-- `dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -f net10.0 --filter-class "*MyCommand*"` — runs your new unit tests without any server (Microsoft.Testing.Platform filters take fully qualified names, `*` at either end).
+- `dotnet build Build.csproj -c Release /p:CI=true` — analyzers + `TreatWarningsAsErrors` must pass (this catches a missing `PublicAPI.Unshipped.txt` line).
+- `dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -f net10.0 --filter-class "*MyCommand*"` — your new unit tests, without any server (Microsoft.Testing.Platform filters take fully qualified names, `*` at either end).
+- `dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -f net10.0 --filter-class StackExchange.Redis.Tests.CommandCategoryTests` and `--filter-class StackExchange.Redis.Tests.SanityChecks` — the retry-category sweep and the repo's sanity rules.
 - `dotnet test --project tests/StackExchange.Redis.Build.Tests/StackExchange.Redis.Build.Tests.csproj` — if you touched `TransactionAnalyzer`. Also needs no server, and takes seconds.
-- Double-check no shipped signature changed (back-compat).
+- No `IDatabase`/`IServer` member was added unless it was asked for, and no shipped signature changed.
