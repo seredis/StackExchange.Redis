@@ -469,7 +469,9 @@ namespace StackExchange.Redis.Configuration
                 var currentRoleInstanceId = currentRoleInstanceProp?.GetValue(null, null);
 
                 var roleInstanceType = Type.GetType("Microsoft.WindowsAzure.ServiceRuntime.RoleInstance, Microsoft.WindowsAzure.ServiceRuntime", throwOnError: false);
-                roleInstanceId = roleInstanceType?.GetProperty("Id")?.GetValue(currentRoleInstanceId, null)?.ToString();
+                // Id is a string; "as string" rather than ToString() because CodeQL assumes ToString() on an unknown object
+                // could be ConfigurationOptions.ToString(), and so reports the client name as containing the password
+                roleInstanceId = roleInstanceType?.GetProperty("Id")?.GetValue(currentRoleInstanceId, null) as string;
 
                 if (roleInstanceId.IsNullOrEmpty())
                 {
