@@ -29,10 +29,10 @@ Ordered roughly by how likely a v3 user is to notice.
   null right after connect, or answer with the interactive connection's id; a first command against a
   `FailFast` multiplexer is deliberately allowed to attempt a connect rather than be refused;
   `IsConnected` for a never-needed endpoint can answer false where v3 answered true.
-- **A refused AUTH no longer reports the multiplexer as disconnected.** v3: `IsConnected == false`
-  after connecting with a bad password. v4 keeps the connection with the refusal recorded, and commands
-  fail individually with the server's error. Code that gates on `IsConnected` after `Connect` with bad
-  credentials behaves differently.
+- **A refused AUTH, when the server has no password, keeps the connection** (commands then fail individually
+  with the server's error). When the server *requires* a password, a wrong one fails the connect again, promptly,
+  as in v3 (#3508). Remaining difference: other failed first connects (a refused port) wait out
+  `ConnectTimeout`, where v3 returned early.
 - **`ConnectionFailureType.SocketClosed`** is now reported when the *server* closes a connection
   (`CLIENT KILL`, idle timeout); v3 reported `SocketFailure`/`InternalFailure`. Anyone switching on
   `FailureType` sees a new value.
@@ -144,8 +144,8 @@ Ordered roughly by how likely a v3 user is to notice.
 - ~~**The new core has no proxy (`Proxy.Twemproxy`) handling yet**~~ — closed: most of it was in fact in place;
   the two missing v3 behaviours (transactions refused at creation, cross-slot multi-key commands refused)
   were restored and pinned against a real twemproxy in `TwemproxyTests`.
-- The nine most recent `main` commits (up to `9d17974f`) are not yet merged into v4 (normal under the
-  absorb-by-merging policy; at least #3330 has a v4-native port already, #3332).
+- ~~The nine most recent `main` commits were not yet merged into v4~~ - closed: `main` is absorbed through 3.6.0
+  (2026-12-18, recorded by the merge 93bc1eda).
 
 ---
 

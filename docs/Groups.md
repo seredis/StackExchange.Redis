@@ -106,7 +106,7 @@ await batch.ExecuteAsync();          // sent as one contiguous run
 RedisValue first = await a, second = await b;
 ```
 
-Nothing is sent until `ExecuteAsync`, so don't await a command's result before then - it has not been asked for yet. `BeginTransaction()` is the same, inside `MULTI`/`EXEC`. See [Transactions](Transactions) and [SER103](exp/SER103).
+Nothing is sent until `ExecuteAsync`, so don't await a command's result before then - it has not been asked for yet. `BeginTransaction()` is the same, inside `MULTI`/`EXEC`. See [Transactions](Transactions).
 
 Commands that aren't in a group
 ---

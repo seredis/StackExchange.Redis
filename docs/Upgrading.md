@@ -1,0 +1,72 @@
+﻿Upgrading to 4.0
+===
+
+**Nothing has to change.** Update the package reference and rebuild: `IDatabase`, `IServer`, `ISubscriber`, `ITransaction` and `IBatch` all work as they did. None of them is obsolete or deprecated, and the target frameworks are the same as 3.x.
+
+Your existing code also runs on the new core, so it gets the core's improvements without a rewrite. Commands are formatted on your thread and replies are parsed on your continuation, so one large reply no longer holds up everyone else's. [Client-side caching](ClientSideCaching) serves `db.StringGet` just as well as the newer spelling.
+
+Everything below is optional.
+
+Why move to the command groups anyway
+---
+
+4.0 adds a second way to call every command: **command groups**, such as `db.Strings`, `db.Hashes` and `db.SortedSets`, hung off the `IDatabase` you already have. See [Command groups](Groups). There are three reasons to use them, and none of them is style.
+
+**Performance.** Where the old API returns a fresh `RedisValue[]` or `HashEntry[]` for every call, a group method can return a `ReadOnlyLease<T>`: a window over the pooled buffer the reply arrived in, which you dispose when you are done. On a thousand-entry `XRANGE` that is about **2,100x less memory**. Group methods return `ValueTask`, so a reply served from the client-side cache completes synchronously and allocates nothing.
+
+**Discoverability.** The old `IDatabase` is one interface of more than 600 members, spelled `db.<Type><Verb>`. A group lists only its own commands: type `db.Hashes.` and you see the twenty or so hash commands, not four hundred. Some names were improved on the way, because the old ones described the implementation rather than the operation; see [the mapping](LegacyApi#the-mapping).
+
+**Cancellation.** Every group method takes a `CancellationToken`. A request that hasn't been written yet is never sent. One that has still runs on the server, and its reply is discarded. The `IDatabaseAsync` methods take no token, and won't get one.
+
+There's more on the same surface:
+- **Batches and transactions with explicit execution:** `db.BeginBatch()` and `db.BeginTransaction()` queue through the same groups, accept cancellation, and discard rather than send when you leave a `using` scope without executing. See [Transactions](Transactions).
+- **Synchronous forms without the thread pool:** `db.Context.Blocking()`. See [Sync over async](SyncOverAsync).
+- **Commands this client doesn't have:** add them yourself, as extension methods on a group, without waiting for a release. See [Extending the client](Extending).
+
+How to move: one call at a time
+---
+
+There is no switch to throw. The groups hang off the same `IDatabase`, share its connection, and work inside the same batch, so the old and new spellings mix freely and cost nothing to combine:
+
+```csharp
+IDatabase db = conn.GetDatabase();
+
+string? name = db.StringGet("user:1:name");                     // unchanged
+using var tags = await db.Sets.MembersAsync("user:1:tags"); // a lease, on the same connection
+```
+
+A reasonable order:
+1. **Hot paths that return collections**, where leases pay for themselves.
+2. **Anything that needs cancellation**, such as request-scoped work with a caller's token.
+3. **New code.**
+
+The [full mapping](LegacyApi#every-member), generated from the code, gives the group spelling of every `IDatabase` member.
+
+What to check when you upgrade
+---
+
+These are behaviour differences, not code changes. Most code meets none of them, so each says who would notice.
+
+- **ACLs that allow a deprecated command but not its replacement.** Where the server supports it, some old commands are sent in their modern spelling:
+  - `GETSET` as `SET ... GET`;
+  - `RPOPLPUSH` as `LMOVE`;
+  - a read-only `BITFIELD` as `BITFIELD_RO`.
+
+  The periodic role check sends `ROLE` rather than `INFO replication`, and script evaluation pairs `SCRIPT LOAD` with `EVALSHA` rather than starting with `EVAL`. A user whose ACL (or command map) permits the old command but not the new one now gets an error.
+- **Fire-and-forget followed by a read on a different route.** Fire-and-forget still promises that the command is sent. It is no longer implicitly ordered ahead of a later command that travels another way, for example on another database or through an `IServer` command such as `SCAN`. A later command on the same route is ordered as before.
+- **Connections are opened when they are needed.** After connecting you may see fewer connections in `CLIENT LIST`, and `IsConnected` can be false for an endpoint that nothing has used yet. The RESP2 subscription connection is opened in the background, or at the first subscribe.
+- **Failed connects.** A wrong password fails the connect when the server requires one, as before. When the server has *no* password, a refused `AUTH` keeps the connection, and commands fail one by one with the server's error. A first connect that fails for another reason, a refused port for example, waits out `ConnectTimeout` rather than returning early.
+- **Code that inspects exceptions.**
+  - Timeout messages carry different fields: `outbound=`/`inbound=` instead of the pipe counters. The stable prefix `inst: qu: qs: aw: bw:` is unchanged.
+  - A malformed reply faults the command rather than raising a `RedisConnectionException`.
+  - A connection closed by the server (`CLIENT KILL`, idle timeout) reports `ConnectionFailureType.SocketClosed`.
+- **Stored hash codes.** `RedisKey` and `RedisValue` hash differently. Hash codes were never a persistence contract, but anything that saved them will no longer match.
+- **Non-conformant servers and proxies.** A nil array reply now reads as an empty array, which is what the methods' non-nullable return types always promised; Redis itself answers these commands with empty arrays. `Execute` sends an unknown command name as given, rather than upper-cased.
+- **Profiling** reports the command actually sent: a cached script shows as `EVALSHA`, not `EVAL`.
+
+The release notes for each 4.x release list anything that changes after this.
+
+For library authors
+---
+
+If your library adds commands, [Extending the client](Extending) shows how to give them a group of their own, with the same formatting, routing, key prefixing and caching as the built-in commands. It also shows how to move off `Execute(string, object[])` and `RedisResult`.

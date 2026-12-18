@@ -94,7 +94,7 @@ See [Transactions](Transactions).
 Should you migrate?
 ---
 
-For existing code: only if you are touching it anyway. The old API is supported, it is not slower for what it does, and a mechanical rename across a large codebase buys you very little on its own.
+For existing code: nothing forces it. The old API is supported, and it runs on the same core. But the gains are real - leases instead of arrays on anything that returns a collection, a `CancellationToken` on every call, and a surface you can find things in - so move the calls where those matter, one at a time; the two spellings mix freely. See [Upgrading to 4.0](Upgrading).
 
 For new code: yes, and for two reasons that are not style. The allocation profile is better on anything that returns a collection, and the surface is extensible - so the day you need a command this client does not have, [you can add it](Extending) instead of waiting for us.
 

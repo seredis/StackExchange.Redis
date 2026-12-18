@@ -34,6 +34,7 @@ Documentation
 - [Server](Server) - running a redis server
 - [Authentication](Authentication) - connecting to a Redis server with user authentication
 - [Basic Usage](Basics) - getting started and basic usage
+- [Upgrading to 4.0](Upgrading) - nothing has to change; why, and how, to move to the command groups anyway, and what to check
 - [The original `IDatabase` API](LegacyApi) - what `db.StringGet` became, and why; the old spelling is still supported
 - [Async Timeouts](AsyncTimeouts) - async timeouts and cancellation
 - [Configuration](Configuration) - options available when connecting to redis
