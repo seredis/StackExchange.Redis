@@ -99,6 +99,44 @@ public class RespTransactionTests
         Assert.Equal(7, await second);
     }
 
+    [Fact]
+    public async Task ACommandEndedBeforeTheWriteStopsTheWholeTransaction()
+    {
+        // EXEC's reply is handed out BY POSITION. A queued command that ended early and was consumed - as the
+        // operation backstop does to one left waiting - used to be skipped by the write, so the server ran A and
+        // C while the handout gave A's reply to A, C's reply to the skipped B (discarded), and C nothing: shifted
+        // results, and with more commands a wrong reply with no error at all. The transaction is now written whole
+        // or not at all.
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+
+        var tran = new RespTransactionExecutor(endpoint);
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(tran));
+
+        var first = context.Strings.GetAsync("a");
+        var second = context.Strings.GetAsync("b");
+        var third = context.Strings.GetAsync("c");
+
+        var (operation, token) = tran.QueuedForTest(1);
+        Assert.True(operation.TrySetException(token, new TimeoutException("simulated backstop"), definite: false));
+        await Assert.ThrowsAsync<TimeoutException>(async () => await second); // consumed: that life is over
+
+        Assert.False(await tran.ExecuteAsync());
+        Assert.Equal(before, transport.Written); // no MULTI, no EXEC, nothing
+
+        var a = await Assert.ThrowsAsync<RedisException>(async () => await first);
+        Assert.Contains("not sent", a.Message);
+        var c = await Assert.ThrowsAsync<RedisException>(async () => await third);
+        Assert.Contains("not sent", c.Message);
+
+        // and the connection is fine: the next command goes out and gets its own reply
+        var direct = new RespDatabaseContext(new RespContext().WithExecutor(endpoint));
+        var after = direct.Strings.GetAsync("d");
+        Assert.Equal(before + "*2|$3|GET|$1|d|", transport.Written);
+        transport.Reply("$1\r\nD\r\n");
+        Assert.Equal("D", (string?)await after);
+    }
+
     private static CommandMap RenamedTransactionCommands() => CommandMap.Create(new System.Collections.Generic.Dictionary<string, string?>
     {
         ["MULTI"] = "XMULTI",

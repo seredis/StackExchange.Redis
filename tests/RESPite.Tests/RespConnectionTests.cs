@@ -200,6 +200,76 @@ public class RespConnectionTests
     }
 
     [Fact]
+    public void ARunMissingARequiredElementIsNotWrittenAtAll()
+    {
+        // A transaction: EXEC's reply is handed out by position, so writing the run WITHOUT an element that
+        // completed early shifts every later reply onto the wrong caller. Required elements make the run
+        // all-or-nothing instead: nothing is written, nothing waits for a reply, and the others are untouched.
+        var (connection, transport) = Connect();
+        var a = TextMessage.For("*1\r\n$1\r\nA\r\n");
+        var b = TextMessage.For("*1\r\n$1\r\nB\r\n");
+        var c = TextMessage.For("*1\r\n$1\r\nC\r\n");
+        RespRunEntry[] run = [RespRunEntry.Of(a).AsRequired(), RespRunEntry.Of(b).AsRequired(), RespRunEntry.Of(c).AsRequired()];
+
+        Assert.True(b.TrySetCanceled(run[1].Token));
+        Assert.Throws<OperationCanceledException>(() => b.GetResult(run[1].Token)); // consumed: that life is over
+
+        Assert.False(connection.Send(run, run.Length));
+        Assert.Equal("", transport.Written);
+        Assert.Equal(0, connection.PendingCount);
+        Assert.False(connection.IsClosed); // refused, not broken
+
+        // the elements that were pinned and then let go are still live, still unsent, and can be sent normally
+        Assert.True(connection.Send([RespRunEntry.Of(a), RespRunEntry.Of(c)], 2));
+        Assert.Equal("*1|$1|A|*1|$1|C|", transport.Written);
+    }
+
+    [Fact]
+    public void ARunMissingARequiredElementWritesNoPreambleEither()
+    {
+        var (connection, transport) = Connect();
+        var a = TextMessage.For("*1\r\n$1\r\nA\r\n");
+        var b = TextMessage.For("*1\r\n$1\r\nB\r\n");
+        RespRunEntry[] run = [RespRunEntry.Of(a).AsRequired(), RespRunEntry.Of(b).AsRequired()];
+
+        Assert.True(b.TrySetCanceled(run[1].Token));
+        Assert.Throws<OperationCanceledException>(() => b.GetResult(run[1].Token));
+
+        var preambles = 0;
+        Assert.False(connection.Send(
+            run,
+            run.Length,
+            0,
+            _ =>
+            {
+                preambles++;
+                return TextMessage.For("*2\r\n$6\r\nSELECT\r\n$1\r\n1\r\n");
+            },
+            out var head));
+
+        Assert.Null(head);
+        Assert.Equal(0, preambles); // refused before a SELECT was even built
+        Assert.Equal("", transport.Written);
+        Assert.Equal(0, connection.PendingCount);
+    }
+
+    [Fact]
+    public void ARunWithEveryRequiredElementLiveIsWrittenWhole()
+    {
+        var (connection, transport) = Connect();
+        var a = TextMessage.For("*1\r\n$1\r\nA\r\n");
+        var b = TextMessage.For("*1\r\n$1\r\nB\r\n");
+
+        Assert.True(connection.Send([RespRunEntry.Of(a).AsRequired(), RespRunEntry.Of(b).AsRequired()], 2));
+        Assert.Equal("*1|$1|A|*1|$1|B|", transport.Written);
+
+        // the pins are let go once written: each completes, and its request can no longer be reserved
+        transport.Receive("+a\r\n+b\r\n");
+        Assert.Equal("a", a.GetResult(a.Token));
+        Assert.Equal("b", b.GetResult(b.Token));
+    }
+
+    [Fact]
     public void AnOperationWithNoWriterLeftIsRecycledWhenItsResultIsTaken()
     {
         var transport = new InterceptingTransport();

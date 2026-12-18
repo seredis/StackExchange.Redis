@@ -837,6 +837,7 @@ namespace StackExchange.Redis
                 connection,
                 operations,
                 out exec,
+                out _,
                 onAborted: null,
                 send: connection is null ? null : (run, count) => SendRun(connection, run, count, database));
         }

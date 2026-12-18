@@ -90,7 +90,7 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         internal override bool TrySendTransaction(List<QueuedOperation> operations, out ValueTask<bool> exec)
-            => RespTransactionExecutor.TrySendOver(_connection, operations, out exec);
+            => RespTransactionExecutor.TrySendOver(_connection, operations, out exec, out _);
 
         private RespPayloadOperation Dispatch(in RespRequest request, CancellationToken cancellationToken)
         {
