@@ -179,7 +179,7 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
 | `PhysicalBridge` | `RespEndpointExecutor` | backlog, write slot, reconnect, circuit breaker |
 | `PhysicalConnection` | `RespClientConnection` / `RespConnection` | pending queue, write lock, close notice |
 | `TaskResultBox` / `ResultBox<T>` | `RespPayloadOperation<T>` | pooled; the operation is the awaitable |
-| framing/parsing in the connection | `RespFrameWriter`, `RespScanState`, `RespReader` | RESPite owns the wire |
+| framing/parsing in the connection | `RespRequestBuilder` (requests), `RespScanState`, `RespReader` (replies) | RESPite owns reply framing |
 
 ## The paths that are not the straight line
 

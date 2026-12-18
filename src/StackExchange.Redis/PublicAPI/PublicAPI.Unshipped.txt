@@ -331,21 +331,12 @@ StackExchange.Redis.Protocol.RespFragment.RespFragment() -> void
 [SER101]StackExchange.Redis.Protocol.RespFragment.RespFragment(System.ReadOnlySpan<byte> bytes, int argCount = 1) -> void
 StackExchange.Redis.Protocol.RespFragment.When(bool condition) -> StackExchange.Redis.Protocol.RespFragment
 StackExchange.Redis.Protocol.RespFragment.When<T>(T? value) -> StackExchange.Redis.Protocol.RespFragment
-StackExchange.Redis.Protocol.RespFrameWriter
-StackExchange.Redis.Protocol.RespFrameWriter.Advance(int count) -> void
-StackExchange.Redis.Protocol.RespFrameWriter.Complete(int slot = -1) -> StackExchange.Redis.Protocol.RespRequestFrame
-StackExchange.Redis.Protocol.RespFrameWriter.GetMemory(int sizeHint = 0) -> System.Memory<byte>
-StackExchange.Redis.Protocol.RespFrameWriter.GetSpan(int sizeHint = 0) -> System.Span<byte>
-StackExchange.Redis.Protocol.RespFrameWriter.Reset() -> void
-StackExchange.Redis.Protocol.RespFrameWriter.RespFrameWriter(int capacity = 256) -> void
-StackExchange.Redis.Protocol.RespFrameWriter.Span.get -> System.ReadOnlySpan<byte>
 StackExchange.Redis.Protocol.RespHandlers
 static StackExchange.Redis.Protocol.RespHandlers.Boolean.get -> StackExchange.Redis.Protocol.IRespHandler<bool>!
 static StackExchange.Redis.Protocol.RespHandlers.Double.get -> StackExchange.Redis.Protocol.IRespHandler<double>!
 static StackExchange.Redis.Protocol.RespHandlers.Int64.get -> StackExchange.Redis.Protocol.IRespHandler<long>!
 static StackExchange.Redis.Protocol.RespHandlers.Int64OrMinusOne.get -> StackExchange.Redis.Protocol.IRespHandler<long>!
 static StackExchange.Redis.Protocol.RespHandlers.NullableInt64.get -> StackExchange.Redis.Protocol.IRespHandler<long?>!
-static StackExchange.Redis.Protocol.RespHandlers.NullableValueLease.get -> StackExchange.Redis.Protocol.IRespHandler<StackExchange.Redis.ReadOnlyLease<StackExchange.Redis.RedisValue>?>!
 static StackExchange.Redis.Protocol.RespHandlers.ReadOnlyLease.get -> StackExchange.Redis.Protocol.IRespHandler<StackExchange.Redis.ReadOnlyLease<byte>?>!
 static StackExchange.Redis.Protocol.RespHandlers.Result.get -> StackExchange.Redis.Protocol.IRespHandler<StackExchange.Redis.RespResult!>!
 static StackExchange.Redis.Protocol.RespHandlers.SingletonReadOnlyLease.get -> StackExchange.Redis.Protocol.IRespHandler<StackExchange.Redis.ReadOnlyLease<byte>?>!
