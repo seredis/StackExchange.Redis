@@ -611,8 +611,17 @@ namespace StackExchange.Redis
 
         private void AbandonPendingBacklog(Exception ex, PhysicalConnection? connection)
         {
-            while (BacklogTryDequeue(out Message? next))
+            while (true)
             {
+                // every dequeuer takes the backlog lock: CheckBacklogForTimeouts peeks, then dequeues, and relies
+                // on nobody else dequeuing in between; without the lock, a dispose or connection failure racing
+                // that sweep could make it dequeue a message it never completes (#2430)
+                Message? next;
+                lock (_backlog)
+                {
+                    if (!BacklogTryDequeue(out next)) break;
+                }
+
                 // as in PhysicalConnection.RecordMessageFailed: don't hand the same exception to every
                 // message. A backlogged message has provably never been written, which is exactly what the
                 // retry machinery needs to know, and it is lost if we share the connection-level instance.
