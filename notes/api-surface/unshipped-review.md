@@ -26,7 +26,7 @@ as async. Where a name has both forms, the synchronous one is marked `(sync)`.
 
 | package | API lines | command groups | group signatures | new types | shipped types touched | shipped-surface lines | experimental lines | removed |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
-| StackExchange.Redis | 872 | 17 | 286 | 96 | 13 | 26 | SER101: 1 | 1 |
+| StackExchange.Redis | 871 | 17 | 286 | 96 | 13 | 25 | SER101: 1 | 1 |
 | RESPite | 54 | 0 | 0 | 7 | 1 | 2 | SER102: 50 | 0 |
 
 ## Exceptions to the conventions
@@ -51,9 +51,32 @@ as async. Where a name has both forms, the synchronous one is marked `(sync)`.
 
 ### 1. Command groups
 
-Group accessors, on any target (`db`, `server`, a batch, a transaction, ...): `Arrays` → `RedisArrays`, `Bitmaps` → `RedisBitmaps`, `Config` → `RedisConfig`, `Diagnostics` → `RedisDiagnostics`, `Geospatial` → `RedisGeospatial`, `Hashes` → `RedisHashes`, `HyperLogLog` → `RedisHyperLogLog`, `Keys` → `RedisKeys`, `Keyspace` → `RedisKeyspace`, `Lists` → `RedisLists`, `PubSub` → `RedisPubSub`, `Scripts` → `RedisScripts`, `Sets` → `RedisSets`, `SortedSets` → `RedisSortedSets`, `Streams` → `RedisStreams`, `Strings` → `RedisStrings`, `VectorSets` → `RedisVectorSets`.
+Each group is a type reached through an extension property on a target:
 
-#### `RedisArrays` - 16 methods, 23 signatures
+- **keyspace targets** (`IRespKeyspaceTarget`: `RespDatabaseContext`, `RespBatch`, `RespTransaction`, and `IDatabase`/`IDatabaseAsync` (so `IBatch`/`ITransaction` too))
+- **server targets** (`IRespServerTarget`: `RespServerContext` and `IServer`)
+
+| group type | member | reached from | methods | signatures |
+|---|---|---|---|---|
+| [`RedisArrays`](#redisarrays---arrays-on-keyspace-targets---16-methods-23-signatures) | `.Arrays` | keyspace | 16 | 23 |
+| [`RedisBitmaps`](#redisbitmaps---bitmaps-on-keyspace-targets---7-methods-8-signatures) | `.Bitmaps` | keyspace | 7 | 8 |
+| [`RedisConfig`](#redisconfig---config-on-server-targets---3-methods-3-signatures) | `.Config` | server | 3 | 3 |
+| [`RedisDiagnostics`](#redisdiagnostics---diagnostics-on-server-targets---16-methods-16-signatures) | `.Diagnostics` | server | 16 | 16 |
+| [`RedisGeospatial`](#redisgeospatial---geospatial-on-keyspace-targets---7-methods-10-signatures) | `.Geospatial` | keyspace | 7 | 10 |
+| [`RedisHashes`](#redishashes---hashes-on-keyspace-targets---28-methods-35-signatures) | `.Hashes` | keyspace | 28 | 35 |
+| [`RedisHyperLogLog`](#redishyperloglog---hyperloglog-on-keyspace-targets---3-methods-5-signatures) | `.HyperLogLog` | keyspace | 3 | 5 |
+| [`RedisKeys`](#rediskeys---keys-on-keyspace-targets---26-methods-30-signatures) | `.Keys` | keyspace | 26 | 30 |
+| [`RedisKeyspace`](#rediskeyspace---keyspace-on-server-targets---4-methods-4-signatures) | `.Keyspace` | server | 4 | 4 |
+| [`RedisLists`](#redislists---lists-on-keyspace-targets---15-methods-22-signatures) | `.Lists` | keyspace | 15 | 22 |
+| [`RedisPubSub`](#redispubsub---pubsub-on-keyspace-and-server-targets---4-methods-4-signatures) | `.PubSub` | keyspace and server | 4 | 4 |
+| [`RedisScripts`](#redisscripts---scripts-on-keyspace-and-server-targets---5-methods-5-signatures) | `.Scripts` | keyspace and server | 5 | 5 |
+| [`RedisSets`](#redissets---sets-on-keyspace-targets---19-methods-24-signatures) | `.Sets` | keyspace | 19 | 24 |
+| [`RedisSortedSets`](#redissortedsets---sortedsets-on-keyspace-targets---25-methods-29-signatures) | `.SortedSets` | keyspace | 25 | 29 |
+| [`RedisStreams`](#redisstreams---streams-on-keyspace-targets---25-methods-31-signatures) | `.Streams` | keyspace | 25 | 31 |
+| [`RedisStrings`](#redisstrings---strings-on-keyspace-targets---16-methods-21-signatures) | `.Strings` | keyspace | 16 | 21 |
+| [`RedisVectorSets`](#redisvectorsets---vectorsets-on-keyspace-targets---16-methods-16-signatures) | `.VectorSets` | keyspace | 16 | 16 |
+
+#### `RedisArrays` - `.Arrays` on keyspace targets - 16 methods, 23 signatures
 
 ```
 Count       (key) → RedisArrayIndex
@@ -81,7 +104,7 @@ Set         (key, RedisArrayIndex index, value) → bool
             (key, ROS<RedisArrayEntry> entries) → long
 ```
 
-#### `RedisBitmaps` - 7 methods, 8 signatures
+#### `RedisBitmaps` - `.Bitmaps` on keyspace targets - 7 methods, 8 signatures
 
 ```
 Count     (key, long start = 0, long end = -1, StringIndexType indexType = Byte) → long
@@ -94,7 +117,7 @@ Positions (key, bool bit, long start = 0, long end = -1, StringIndexType indexTy
 Set       (key, long offset, bool bit) → bool
 ```
 
-#### `RedisConfig` - 3 methods, 3 signatures
+#### `RedisConfig` - `.Config` on server targets - 3 methods, 3 signatures
 
 ```
 ResetStatistics () → void
@@ -102,7 +125,7 @@ Rewrite         () → void
 Set             (RedisValue setting, value) → void
 ```
 
-#### `RedisDiagnostics` - 16 methods, 16 signatures
+#### `RedisDiagnostics` - `.Diagnostics` on server targets - 16 methods, 16 signatures
 
 ```
 CommandCount         () → long
@@ -123,7 +146,7 @@ SlowLog              (int count = 0) → CommandTrace[]
 Time                 () → DateTime
 ```
 
-#### `RedisGeospatial` - 7 methods, 10 signatures
+#### `RedisGeospatial` - `.Geospatial` on keyspace targets - 7 methods, 10 signatures
 
 ```
 Add            (key, GeoEntry value) → bool
@@ -138,7 +161,7 @@ Search         (key, GeoCenter center, GeoSearchShape shape, int count = -1, boo
 SearchAndStore (RedisKey destination, RedisKey sourceKey, GeoCenter center, GeoSearchShape shape, int count = -1, bool demandClosest = true, Order? order = null, bool storeDistances = false) → long
 ```
 
-#### `RedisHashes` - 28 methods, 35 signatures
+#### `RedisHashes` - `.Hashes` on keyspace targets - 28 methods, 35 signatures
 
 ```
 Delete                 (key, RedisValue field) → bool
@@ -178,7 +201,7 @@ StringLength           (key, RedisValue field) → long
 Values                 (key) → ReadOnlyLease<RespValue>
 ```
 
-#### `RedisHyperLogLog` - 3 methods, 5 signatures
+#### `RedisHyperLogLog` - `.HyperLogLog` on keyspace targets - 3 methods, 5 signatures
 
 ```
 Add    (key, value) → bool
@@ -188,7 +211,7 @@ Length (key) → long
 Merge  (RedisKey destination, ROS<RedisKey> sourceKeys) → void
 ```
 
-#### `RedisKeys` - 26 methods, 30 signatures
+#### `RedisKeys` - `.Keys` on keyspace targets - 26 methods, 30 signatures
 
 ```
 Bless        (key, BlessFlags bless) → bool
@@ -223,7 +246,7 @@ Unlink       (key) → bool
              (ROS<RedisKey> targets) → long
 ```
 
-#### `RedisKeyspace` - 4 methods, 4 signatures
+#### `RedisKeyspace` - `.Keyspace` on server targets - 4 methods, 4 signatures
 
 ```
 Count    (int database) → long
@@ -232,7 +255,7 @@ FlushAll () → void
 Swap     (int first, int second) → void
 ```
 
-#### `RedisLists` - 15 methods, 22 signatures
+#### `RedisLists` - `.Lists` on keyspace targets - 15 methods, 22 signatures
 
 ```
 GetByIndex   (key, long index) → RedisValue
@@ -259,7 +282,7 @@ SetByIndex   (key, long index, value) → void
 Trim         (key, long start, long stop) → void
 ```
 
-#### `RedisPubSub` - 4 methods, 4 signatures
+#### `RedisPubSub` - `.PubSub` on keyspace and server targets - 4 methods, 4 signatures
 
 ```
 Channels        (RedisChannel pattern = default) → RedisChannel[]
@@ -268,7 +291,7 @@ Publish         (channel, RedisValue message) → long
 SubscriberCount (channel) → long
 ```
 
-#### `RedisScripts` - 5 methods, 5 signatures
+#### `RedisScripts` - `.Scripts` on keyspace and server targets - 5 methods, 5 signatures
 
 ```
 Evaluate         (string script, ROS<RedisKey> keys = default, ROS<RedisValue> args = default) → RespResult
@@ -278,7 +301,7 @@ Exists           (RedisValue hash) → bool
 Flush            () → void
 ```
 
-#### `RedisSets` - 19 methods, 24 signatures
+#### `RedisSets` - `.Sets` on keyspace targets - 19 methods, 24 signatures
 
 ```
 Add               (key, value) → bool
@@ -307,7 +330,7 @@ Scan              (key, RedisValue pattern = default, int? pageSize = null, long
 ScanPage          (key, long cursor = 0, RedisValue pattern = default, int? pageSize = null) → RespScanPage<RedisValue>
 ```
 
-#### `RedisSortedSets` - 25 methods, 29 signatures
+#### `RedisSortedSets` - `.SortedSets` on keyspace targets - 25 methods, 29 signatures
 
 ```
 Add                     (key, RedisValue member, double score, SortedSetWhen when = Always, bool change = false) → bool
@@ -341,7 +364,7 @@ Score                   (key, RedisValue member) → double?
 Scores                  (key, ROS<RedisValue> members) → ReadOnlyLease<double?>
 ```
 
-#### `RedisStreams` - 25 methods, 31 signatures
+#### `RedisStreams` - `.Streams` on keyspace targets - 25 methods, 31 signatures
 
 ```
 Acknowledge              (key, RedisValue group, RedisValue messageId) → long
@@ -377,7 +400,7 @@ Trim                     (key, long maxLength, bool approximate = false, long? l
 TrimByMinId              (key, RedisValue minId, bool approximate = false, long? limit = null, StreamTrimMode mode = KeepReferences) → long
 ```
 
-#### `RedisStrings` - 16 methods, 21 signatures
+#### `RedisStrings` - `.Strings` on keyspace targets - 16 methods, 21 signatures
 
 ```
 Append                              (key, value) → long
@@ -403,7 +426,7 @@ SetAndGet                           (key, value, Expiration expiry = default, Va
 SetRange                            (key, long offset, value) → long
 ```
 
-#### `RedisVectorSets` - 16 methods, 16 signatures
+#### `RedisVectorSets` - `.VectorSets` on keyspace targets - 16 methods, 16 signatures
 
 ```
 Add                  (key, VectorSetAddRequest request) → bool
@@ -460,7 +483,7 @@ change existing callers can see.
 + StackExchange.Redis.Availability.MultiGroupOptions.Builder
     ClientCache: CacheOptions? { get; set }
 + StackExchange.Redis.CommandFlags
-    = CacheNoLocalServe=8388608, CacheNoLocalStore=16777216, CacheOptIn=2097152, CacheOptOut=1048576, PreferAny=16
+    = CacheNoLocalServe=8388608, CacheNoLocalStore=16777216, CacheOptIn=2097152, CacheOptOut=1048576
 + StackExchange.Redis.ConfigurationOptions
     ClientCache: CacheOptions? { get; set }
 + StackExchange.Redis.ConnectionMultiplexer

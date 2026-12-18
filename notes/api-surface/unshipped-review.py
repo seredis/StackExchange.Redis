@@ -27,6 +27,26 @@ FLAG_NAME = "Async name, not awaitable"
 FLAG_NO_ASYNC_NAME = "awaitable, no Async"
 
 
+# Which targets a group accessor is offered on, by the class that declares it. The implementer lists are not
+# in the PublicAPI files, so they are written down here; keep them in step with IRespKeyspaceTarget and
+# IRespServerTarget (Contexts/RespSurface.cs).
+TARGET_KINDS = OrderedDict([
+    ("RespDatabaseExtensions", ("keyspace", "`IRespKeyspaceTarget`: `RespDatabaseContext`, `RespBatch`, `RespTransaction`, "
+                                            "and `IDatabase`/`IDatabaseAsync` (so `IBatch`/`ITransaction` too)")),
+    ("RespServerExtensions", ("server", "`IRespServerTarget`: `RespServerContext` and `IServer`")),
+])
+
+
+def gh_anchor(heading):
+    # GitHub's heading slug: lower-case, drop everything but letters, digits, spaces, '-' and '_', spaces -> '-'
+    return re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+
+
+def group_heading(target, member, kinds, n_methods, n_sigs):
+    where_ = f" - {member} on {kinds} targets" if member else ""
+    return f"`{target}`{where_} - {n_methods} methods, {n_sigs} signatures"
+
+
 def read_lines(path):
     if not os.path.exists(path):
         return []
@@ -377,13 +397,21 @@ def main():
                                 if m.ret is None and m.params is None and m.value is None and not m.removed)
         known_types = set(new_types) | shipped_types
 
-        accessors = OrderedDict()
+        # group type -> [(member name, declaring extension class)]: PubSub and Scripts have two doors
+        accessors = defaultdict(list)
         for m in members:
             if m.extension_block:
-                mm = re.search(r"\)\.([A-Za-z0-9_]+)\.get$", m.qname)
+                mm = re.search(r"(?:^|\.)(\w+)\.extension<[^>]*>\([^)]*\)\.([A-Za-z0-9_]+)\.get$", m.qname)
                 if mm:
-                    accessors[mm.group(1)] = short_type(m.ret)
-        group_types = set(accessors.values())
+                    accessors[short_type(m.ret)].append((mm.group(2), mm.group(1)))
+        group_types = set(accessors)
+
+        def reached(group):
+            doors = accessors.get(group, [])
+            members_ = sorted({f"`.{name}`" for name, _ in doors})
+            kinds = [TARGET_KINDS.get(cls, (cls, ""))[0] for cls in TARGET_KINDS if any(c == cls for _, c in doors)]
+            kinds += sorted({cls for _, cls in doors if cls not in TARGET_KINDS})
+            return ", ".join(members_), " and ".join(kinds)
 
         cmd_groups = defaultdict(list)
         generic = []
@@ -426,13 +454,26 @@ def main():
             s("### 1. Command groups")
             s("")
             if accessors:
-                s("Group accessors, on any target (`db`, `server`, a batch, a transaction, ...): " +
-                  ", ".join(f"`{k}` → `{v}`" for k, v in sorted(accessors.items())) + ".")
+                s("Each group is a type reached through an extension property on a target:")
+                s("")
+                for kind, text in TARGET_KINDS.values():
+                    s(f"- **{kind} targets** ({text})")
+                s("")
+                s("| group type | member | reached from | methods | signatures |")
+                s("|---|---|---|---|---|")
+                rendered = {}
+                for target in sorted(cmd_groups):
+                    rendered[target] = ext_rows(cmd_groups[target], target, True, exceptions, "group")
+                    member, kinds = reached(target)
+                    n_m, n_s = len(rendered[target][0]), len(rendered[target][1])
+                    anchor = gh_anchor(group_heading(target, member, kinds, n_m, n_s))
+                    s(f"| [`{target}`](#{anchor}) | {member} | {kinds} | {n_m} | {n_s} |")
                 s("")
             for target in sorted(cmd_groups):
-                by_name, rows = ext_rows(cmd_groups[target], target, True, exceptions, "group")
+                by_name, rows = rendered[target] if accessors else ext_rows(cmd_groups[target], target, True, exceptions, "group")
                 n_sigs += len(rows)
-                s(f"#### `{target}` - {len(by_name)} methods, {len(rows)} signatures")
+                member, kinds = reached(target)
+                s(f"#### {group_heading(target, member, kinds, len(by_name), len(rows))}")
                 s("")
                 emit_rows(s, rows)
             if generic:
