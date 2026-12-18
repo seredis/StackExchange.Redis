@@ -70,6 +70,9 @@ the theme's layout so any upstream changes are folded in.
     <button type="button" id="docs-nav-open" class="docs-nav-open" aria-controls="docs-sidebar" aria-expanded="true" aria-label="Open documentation navigation">&raquo;</button>
 
     <main id="content" class="main-content" role="main">
+      {% if site.prerelease_banner and site.prerelease_banner != '' %}
+        <p class="docs-prerelease-banner" role="note">{{ site.prerelease_banner }}</p>
+      {% endif %}
       {{ content }}
 
       {% if current_index >= 0 %}

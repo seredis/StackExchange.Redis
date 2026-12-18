@@ -272,3 +272,19 @@ body.docs-nav-collapsed .docs-sidebar {
     transition: none;
   }
 }
+
+/* The pre-release notice (site.prerelease_banner): first thing in the content column, on every page. */
+.docs-prerelease-banner {
+  margin: 0 0 1.5rem;
+  padding: 0.75rem 1rem;
+  background: #fff8e5;
+  border: 1px solid #f0d58a;
+  border-left: 4px solid #d9a400;
+  border-radius: 0.3rem;
+  color: #4a3b00;
+}
+
+.docs-prerelease-banner a {
+  color: inherit;
+  text-decoration: underline;
+}
