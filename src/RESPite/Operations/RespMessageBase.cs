@@ -126,8 +126,8 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
         //    synchronously - LegacyAspNetSynchronizationContext being the one that matters. The
         //    continuation is dispatched rather than invoked, and then the dispatch runs it inline anyway.
         //    v3's answer is the "preventthreadtheft" feature flag, which queues to the
-        //    thread pool pre-emptively; the core will need the same escape hatch, and RespOperation's
-        //    OnCompleted passing UseSchedulingContext by default is where it would go.
+        //    thread pool pre-emptively, and OnCompleted honours the same flag here (see ThreadTheft):
+        //    the captured context is posted to from the pool, never from the completing thread.
         //  * Marc's anecdote, worth recording because it is not discoverable: on early .NET Framework
         //    (net45-era) the TaskCreationOptions equivalent was not reliably honoured. The library still
         //    targets net461/net472, and downlevel this type comes from System.Threading.Tasks.Extensions
@@ -891,6 +891,21 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
         // thread reaches the next line. The stale NoPulse then told that Send's Wait the operation had "entered
         // async mode", and it threw (SetTests.SScan, net481 CI). A stale token sets nothing, and the core rejects it.
         SetFlagFor(token, Flag_NoPulse | Flag_Awaited); // an async consumer will never be blocked in Wait
+
+        // Thread theft: a captured context is resumed by calling its Post from the completing thread - normally the
+        // reader - and a context whose Post runs inline (classic ASP.NET's) would run the caller's code right there.
+        // With the guard on, the context is posted to from the thread pool instead: still the caller's context, as
+        // they asked, but never the reader. Only a context that is not the default one, since the default queues
+        // to the pool already and the core handles a non-default TaskScheduler itself.
+        if ((flags & ValueTaskSourceOnCompletedFlags.UseSchedulingContext) != 0
+            && ThreadTheft.Prevent
+            && SynchronizationContext.Current is { } context
+            && context.GetType() != typeof(SynchronizationContext))
+        {
+            state = ThreadTheft.Wrap(context, continuation, state);
+            continuation = ThreadTheft.Dispatch;
+            flags &= ~ValueTaskSourceOnCompletedFlags.UseSchedulingContext; // so the core queues it to the pool
+        }
 
         _asyncCore.OnCompleted(continuation, state, token, flags);
     }

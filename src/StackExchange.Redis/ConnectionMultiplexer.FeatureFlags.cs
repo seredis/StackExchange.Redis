@@ -204,6 +204,9 @@ public partial class ConnectionMultiplexer
         {
             if (enabled) s_featureFlags |= flags;
             else s_featureFlags &= ~flags;
+
+            // RESPite dispatches the continuations, and cannot see these flags; it is told
+            RESPite.Operations.ThreadTheft.Prevent = PreventThreadTheft;
             s_featureValues.TryRemove(flags, out _); // on or off, at the flag's default
         }
     }
