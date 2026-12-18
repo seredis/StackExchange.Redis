@@ -12,8 +12,8 @@ shipped or BCL types, and removals - called out separately because they touch AP
 **Conventions dropped from every line** (so the shape is visible): the `Async` suffix, the optional
 `CommandFlags flags` and `CancellationToken cancellationToken` parameters (a *required* one is shown), the `this`
 target (it is the heading), namespaces, `!`, and the `ValueTask<T>` wrapper (`→ T`; `→ void` for a bare
-`ValueTask`). `Redis` is dropped from type names (`Key`, `Value`, `Channel`, ...) other than the command groups, `ROS<T>` is `ReadOnlySpan<T>`,
-and a parameter whose name matches its type shows the name only (`key`, `value`, `when`). `[SERnnn]` marks an
+`ValueTask`). `ROS<T>` is `ReadOnlySpan<T>`, and a parameter whose name matches its type, ignoring a `Redis` prefix,
+shows the name only: `key` is `RedisKey key`, `value` is `RedisValue value`, `when` is `When when`. `[SERnnn]` marks an
 `[Experimental]` member.
 
 **Exceptions are flagged, not hidden** - ⚑ marks a member that breaks a convention:
@@ -26,7 +26,7 @@ as async. Where a name has both forms, the synchronous one is marked `(sync)`.
 
 | package | API lines | command groups | group signatures | new types | shipped types touched | shipped-surface lines | experimental lines | removed |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
-| StackExchange.Redis | 871 | 17 | 286 | 96 | 13 | 25 | SER101: 1 | 1 |
+| StackExchange.Redis | 872 | 17 | 286 | 96 | 13 | 26 | SER101: 1 | 1 |
 | RESPite | 54 | 0 | 0 | 7 | 1 | 2 | SER102: 50 | 0 |
 
 ## Exceptions to the conventions
@@ -56,29 +56,29 @@ Group accessors, on any target (`db`, `server`, a batch, a transaction, ...): `A
 #### `RedisArrays` - 16 methods, 23 signatures
 
 ```
-Count       (key) → ArrayIndex
-Delete      (key, ArrayIndex index) → bool
-            (key, ROS<ArrayIndex> indices) → long
-DeleteRange (key, ArrayIndex start, ArrayIndex end) → ArrayIndex
-            (key, ROS<ArrayRange> ranges) → ArrayIndex
-Get         (key, ArrayIndex index) → Value
-            (key, ROS<ArrayIndex> indices) → ReadOnlyLease<Value>
-GetRange    (key, ArrayIndex start, ArrayIndex end) → ReadOnlyLease<Value>
-Grep        (key, ArrayGrepRequest request) → ReadOnlyLease<ArrayEntry>
+Count       (key) → RedisArrayIndex
+Delete      (key, RedisArrayIndex index) → bool
+            (key, ROS<RedisArrayIndex> indices) → long
+DeleteRange (key, RedisArrayIndex start, RedisArrayIndex end) → RedisArrayIndex
+            (key, ROS<RedisArrayRange> ranges) → RedisArrayIndex
+Get         (key, RedisArrayIndex index) → RedisValue
+            (key, ROS<RedisArrayIndex> indices) → ReadOnlyLease<RedisValue>
+GetRange    (key, RedisArrayIndex start, RedisArrayIndex end) → ReadOnlyLease<RedisValue>
+Grep        (key, ArrayGrepRequest request) → ReadOnlyLease<RedisArrayEntry>
 Info        (key, bool full = false) → ArrayInfo
-Insert      (key, value) → ArrayIndex
-            (key, ROS<Value> values) → ArrayIndex
-LastItems   (key, int count, bool reverse = false) → ReadOnlyLease<Value>
-Length      (key) → ArrayIndex
-Next        (key) → ArrayIndex?
-Operation   (key, ArrayIndex start, ArrayIndex end, ArrayOperation operation, Value operand = default) → Value
-Ring        (key, ArrayIndex maxLength, value) → ArrayIndex
-            (key, ArrayIndex maxLength, ROS<Value> values) → ArrayIndex
-Scan        (key, ArrayIndex start, ArrayIndex end, int? limit = null) → ReadOnlyLease<ArrayEntry>
-Seek        (key, ArrayIndex index) → bool
-Set         (key, ArrayIndex index, value) → bool
-            (key, ArrayIndex index, ROS<Value> values) → long
-            (key, ROS<ArrayEntry> entries) → long
+Insert      (key, value) → RedisArrayIndex
+            (key, ROS<RedisValue> values) → RedisArrayIndex
+LastItems   (key, int count, bool reverse = false) → ReadOnlyLease<RedisValue>
+Length      (key) → RedisArrayIndex
+Next        (key) → RedisArrayIndex?
+Operation   (key, RedisArrayIndex start, RedisArrayIndex end, ArrayOperation operation, RedisValue operand = default) → RedisValue
+Ring        (key, RedisArrayIndex maxLength, value) → RedisArrayIndex
+            (key, RedisArrayIndex maxLength, ROS<RedisValue> values) → RedisArrayIndex
+Scan        (key, RedisArrayIndex start, RedisArrayIndex end, int? limit = null) → ReadOnlyLease<RedisArrayEntry>
+Seek        (key, RedisArrayIndex index) → bool
+Set         (key, RedisArrayIndex index, value) → bool
+            (key, RedisArrayIndex index, ROS<RedisValue> values) → long
+            (key, ROS<RedisArrayEntry> entries) → long
 ```
 
 #### `RedisBitmaps` - 7 methods, 8 signatures
@@ -88,7 +88,7 @@ Count     (key, long start = 0, long end = -1, StringIndexType indexType = Byte)
 Field     (key, BitFieldOperation operation) → long?
           (key, ROS<BitFieldOperation> operations) → ReadOnlyLease<long?>
 Get       (key, long offset) → bool
-Operation (Bitwise operation, Key destination, ROS<Key> keys) → long
+Operation (Bitwise operation, RedisKey destination, ROS<RedisKey> keys) → long
 Position  (key, bool bit, long start = 0, long end = -1, StringIndexType indexType = Byte) → long
 Positions (key, bool bit, long start = 0, long end = -1, StringIndexType indexType = Byte, long? limit = null) → ReadOnlyLease<long>
 Set       (key, long offset, bool bit) → bool
@@ -99,25 +99,25 @@ Set       (key, long offset, bool bit) → bool
 ```
 ResetStatistics () → void
 Rewrite         () → void
-Set             (Value setting, value) → void
+Set             (RedisValue setting, value) → void
 ```
 
 #### `RedisDiagnostics` - 16 methods, 16 signatures
 
 ```
 CommandCount         () → long
-Echo                 (Value message) → Value
-Info                 (Value section = default) → IGrouping<string, KeyValuePair<string, string>>[]
-InfoRaw              (Value section = default) → string?
+Echo                 (RedisValue message) → RedisValue
+Info                 (RedisValue section = default) → IGrouping<string, KeyValuePair<string, string>>[]
+InfoRaw              (RedisValue section = default) → string?
 LastSave             () → DateTime
 LatencyDoctor        () → string?
-LatencyHistory       (Value eventName) → LatencyHistoryEntry[]
+LatencyHistory       (RedisValue eventName) → LatencyHistoryEntry[]
 LatencyLatest        () → LatencyLatestEntry[]
-LatencyReset         (ROS<Value> eventNames = default) → long
+LatencyReset         (ROS<RedisValue> eventNames = default) → long
 MemoryAllocatorStats () → string?
 MemoryDoctor         () → string?
 MemoryPurge          () → void
-MemoryStats          () → Result
+MemoryStats          () → RedisResult
 ResetSlowLog         () → void
 SlowLog              (int count = 0) → CommandTrace[]
 Time                 () → DateTime
@@ -128,53 +128,53 @@ Time                 () → DateTime
 ```
 Add            (key, GeoEntry value) → bool
                (key, ROS<GeoEntry> values) → long
-Distance       (key, Value member1, Value member2, GeoUnit unit = Meters) → double?
-Hash           (key, Value member) → string?
-               (key, ROS<Value> members) → ReadOnlyLease<string?>
-Position       (key, Value member) → GeoPosition?
-               (key, ROS<Value> members) → ReadOnlyLease<GeoPosition?>
-Remove         (key, Value member) → bool
+Distance       (key, RedisValue member1, RedisValue member2, GeoUnit unit = Meters) → double?
+Hash           (key, RedisValue member) → string?
+               (key, ROS<RedisValue> members) → ReadOnlyLease<string?>
+Position       (key, RedisValue member) → GeoPosition?
+               (key, ROS<RedisValue> members) → ReadOnlyLease<GeoPosition?>
+Remove         (key, RedisValue member) → bool
 Search         (key, GeoCenter center, GeoSearchShape shape, int count = -1, bool demandClosest = true, Order? order = null, GeoRadiusOptions options = Default) → ReadOnlyLease<GeoRadiusResult>
-SearchAndStore (Key destination, Key sourceKey, GeoCenter center, GeoSearchShape shape, int count = -1, bool demandClosest = true, Order? order = null, bool storeDistances = false) → long
+SearchAndStore (RedisKey destination, RedisKey sourceKey, GeoCenter center, GeoSearchShape shape, int count = -1, bool demandClosest = true, Order? order = null, bool storeDistances = false) → long
 ```
 
 #### `RedisHashes` - 28 methods, 35 signatures
 
 ```
-Delete                 (key, Value field) → bool
-                       (key, ROS<Value> fields) → long
-Exists                 (key, Value field) → bool
-Expire                 (key, ROS<Value> fields, Expiration expiry, ExpireWhen when = Always) → ReadOnlyLease<ExpireResult>
-Get                    (key, Value field) → Value
-                       (key, ROS<Value> fields) → ReadOnlyLease<RespValue>
+Delete                 (key, RedisValue field) → bool
+                       (key, ROS<RedisValue> fields) → long
+Exists                 (key, RedisValue field) → bool
+Expire                 (key, ROS<RedisValue> fields, Expiration expiry, ExpireWhen when = Always) → ReadOnlyLease<ExpireResult>
+Get                    (key, RedisValue field) → RedisValue
+                       (key, ROS<RedisValue> fields) → ReadOnlyLease<RespValue>
 GetAll                 (key) → ReadOnlyLease<HashEntry>
-GetDelete              (key, Value field) → Value
-                       (key, ROS<Value> fields) → ReadOnlyLease<RespValue>
-GetExpireDateTime      (key, ROS<Value> fields) → ReadOnlyLease<long>
-GetLease               (key, Value field) → ReadOnlyLease<byte>?
-GetLeaseDelete         (key, Value field) → ReadOnlyLease<byte>?
-GetLeaseSetExpiry      (key, Value field, Expiration expiry = default) → ReadOnlyLease<byte>?
-GetSetExpiry           (key, Value field, Expiration expiry = default) → Value
-                       (key, ROS<Value> fields, Expiration expiry = default) → ReadOnlyLease<RespValue>
-GetTimeToLive          (key, ROS<Value> fields) → ReadOnlyLease<long>
-Import                 (key, HashImport fieldSet, scoped ROS<Value> values) → void
-Increment              (key, Value field, double value) → double
-                       (key, Value field, long value = 1) → long
+GetDelete              (key, RedisValue field) → RedisValue
+                       (key, ROS<RedisValue> fields) → ReadOnlyLease<RespValue>
+GetExpireDateTime      (key, ROS<RedisValue> fields) → ReadOnlyLease<long>
+GetLease               (key, RedisValue field) → ReadOnlyLease<byte>?
+GetLeaseDelete         (key, RedisValue field) → ReadOnlyLease<byte>?
+GetLeaseSetExpiry      (key, RedisValue field, Expiration expiry = default) → ReadOnlyLease<byte>?
+GetSetExpiry           (key, RedisValue field, Expiration expiry = default) → RedisValue
+                       (key, ROS<RedisValue> fields, Expiration expiry = default) → ReadOnlyLease<RespValue>
+GetTimeToLive          (key, ROS<RedisValue> fields) → ReadOnlyLease<long>
+Import                 (key, HashImport fieldSet, scoped ROS<RedisValue> values) → void
+Increment              (key, RedisValue field, double value) → double
+                       (key, RedisValue field, long value = 1) → long
 Keys                   (key) → ReadOnlyLease<RespValue>
 Length                 (key) → long
-Persist                (key, ROS<Value> fields) → ReadOnlyLease<PersistResult>
-RandomField            (key) → Value
+Persist                (key, ROS<RedisValue> fields) → ReadOnlyLease<PersistResult>
+RandomField            (key) → RedisValue
 RandomFields           (key, long count) → ReadOnlyLease<RespValue>
 RandomFieldsWithValues (key, long count) → ReadOnlyLease<HashEntry>
-Scan                   (key, Value pattern = default, int? pageSize = null, long cursor = 0, int pageOffset = 0) → IAsyncEnumerable<HashEntry>
-ScanNoValues           (key, Value pattern = default, int? pageSize = null, long cursor = 0, int pageOffset = 0) → IAsyncEnumerable<Value>
-ScanNoValuesPage       (key, long cursor = 0, Value pattern = default, int? pageSize = null) → RespScanPage<Value>
-ScanPage               (key, long cursor = 0, Value pattern = default, int? pageSize = null) → RespScanPage<HashEntry>
-Set                    (key, Value field, value, when = Always) → bool
+Scan                   (key, RedisValue pattern = default, int? pageSize = null, long cursor = 0, int pageOffset = 0) → IAsyncEnumerable<HashEntry>
+ScanNoValues           (key, RedisValue pattern = default, int? pageSize = null, long cursor = 0, int pageOffset = 0) → IAsyncEnumerable<RedisValue>
+ScanNoValuesPage       (key, long cursor = 0, RedisValue pattern = default, int? pageSize = null) → RespScanPage<RedisValue>
+ScanPage               (key, long cursor = 0, RedisValue pattern = default, int? pageSize = null) → RespScanPage<HashEntry>
+Set                    (key, RedisValue field, value, when = Always) → bool
                        (key, ROS<HashEntry> entries) → void
-SetWithExpiry          (key, Value field, value, Expiration expiry = default, when = Always) → bool
+SetWithExpiry          (key, RedisValue field, value, Expiration expiry = default, when = Always) → bool
                        (key, ROS<HashEntry> entries, Expiration expiry = default, when = Always) → bool
-StringLength           (key, Value field) → long
+StringLength           (key, RedisValue field) → long
 Values                 (key) → ReadOnlyLease<RespValue>
 ```
 
@@ -182,10 +182,10 @@ Values                 (key) → ReadOnlyLease<RespValue>
 
 ```
 Add    (key, value) → bool
-       (key, ROS<Value> values) → bool
+       (key, ROS<RedisValue> values) → bool
 Length (key) → long
-       (ROS<Key> keys) → long
-Merge  (Key destination, ROS<Key> sourceKeys) → void
+       (ROS<RedisKey> keys) → long
+Merge  (RedisKey destination, ROS<RedisKey> sourceKeys) → void
 ```
 
 #### `RedisKeys` - 26 methods, 30 signatures
@@ -193,14 +193,14 @@ Merge  (Key destination, ROS<Key> sourceKeys) → void
 ```
 Bless        (key, BlessFlags bless) → bool
 BlessFlags   (key) → BlessFlags
-Copy         (Key source, Key destination, int? destinationDatabase = null, bool replace = false) → bool
-DebugObject  (key) → Value
+Copy         (RedisKey source, RedisKey destination, int? destinationDatabase = null, bool replace = false) → bool
+DebugObject  (key) → RedisValue
 Delete       (key) → bool
-             (ROS<Key> targets) → long
+             (ROS<RedisKey> targets) → long
 Dump         (key) → ReadOnlyLease<byte>?
 Encoding     (key) → string?
 Exists       (key) → bool
-             (ROS<Key> targets) → long
+             (ROS<RedisKey> targets) → long
 Expire       (key, Expiration expiry, ExpireWhen when = Always) → bool
 ExpireTime   (key) → DateTime?
 Frequency    (key) → long?
@@ -208,19 +208,19 @@ IdleTime     (key) → TimeSpan?
 Migrate      (key, string host, int port, int toDatabase = 0, TimeSpan timeout = default, MigrateOptions options = None) → void
 Move         (key, int database) → bool
 Persist      (key) → bool
-Random       () → Key
+Random       () → RedisKey
 RefCount     (key) → long?
-Rename       (key, Key newKey, when = Always) → bool
+Rename       (key, RedisKey newKey, when = Always) → bool
 Restore      (key, scoped ROS<byte> value, Expiration expiry = default) → void
-Sort         (key, long skip = 0, long take = -1, order = Ascending, sortType = Numeric, Value by = default, ROS<Value> get = default) → ReadOnlyLease<RespValue>
-SortAndStore (Key destination, key, long skip = 0, long take = -1, order = Ascending, sortType = Numeric, Value by = default, ROS<Value> get = default) → long
+Sort         (key, long skip = 0, long take = -1, order = Ascending, sortType = Numeric, RedisValue by = default, ROS<RedisValue> get = default) → ReadOnlyLease<RespValue>
+SortAndStore (RedisKey destination, key, long skip = 0, long take = -1, order = Ascending, sortType = Numeric, RedisValue by = default, ROS<RedisValue> get = default) → long
 TimeToLive   (key) → TimeSpan?
 Touch        (key) → bool
-             (ROS<Key> targets) → long
-Type         (key) → Type
+             (ROS<RedisKey> targets) → long
+Type         (key) → RedisType
 Unbless      (key, BlessFlags bless) → bool
 Unlink       (key) → bool
-             (ROS<Key> targets) → long
+             (ROS<RedisKey> targets) → long
 ```
 
 #### `RedisKeyspace` - 4 methods, 4 signatures
@@ -235,26 +235,26 @@ Swap     (int first, int second) → void
 #### `RedisLists` - 15 methods, 22 signatures
 
 ```
-GetByIndex   (key, long index) → Value
-InsertAfter  (key, Value pivot, value) → long
-InsertBefore (key, Value pivot, value) → long
-LeftPop      (key) → Value
+GetByIndex   (key, long index) → RedisValue
+InsertAfter  (key, RedisValue pivot, value) → long
+InsertBefore (key, RedisValue pivot, value) → long
+LeftPop      (key) → RedisValue
              (key, long count) → ReadOnlyLease<RespValue>
-             (ROS<Key> keys, long count) → ListPopResult
+             (ROS<RedisKey> keys, long count) → ListPopResult
 LeftPush     (key, value, when = Always) → long
-             (key, ROS<Value> values, when = Always) → long
+             (key, ROS<RedisValue> values, when = Always) → long
 Length       (key) → long
-Move         (Key sourceKey, Key destinationKey, ListSide sourceSide, ListSide destinationSide) → Value
-             (Key sourceKey, Key destinationKey, ListSide sourceSide, ListSide destinationSide, long count, ListMoveCount mode = UpTo, ListMoveOrder order = Bulk) → ReadOnlyLease<RespValue>?
-Position     (key, Value element, long rank = 1, long maxLength = 0) → long
-Positions    (key, Value element, long count, long rank = 1, long maxLength = 0) → ReadOnlyLease<long>
+Move         (RedisKey sourceKey, RedisKey destinationKey, ListSide sourceSide, ListSide destinationSide) → RedisValue
+             (RedisKey sourceKey, RedisKey destinationKey, ListSide sourceSide, ListSide destinationSide, long count, ListMoveCount mode = UpTo, ListMoveOrder order = Bulk) → ReadOnlyLease<RespValue>?
+Position     (key, RedisValue element, long rank = 1, long maxLength = 0) → long
+Positions    (key, RedisValue element, long count, long rank = 1, long maxLength = 0) → ReadOnlyLease<long>
 Range        (key, long start = 0, long stop = -1) → ReadOnlyLease<RespValue>
 Remove       (key, value, long count = 0) → long
-RightPop     (key) → Value
+RightPop     (key) → RedisValue
              (key, long count) → ReadOnlyLease<RespValue>
-             (ROS<Key> keys, long count) → ListPopResult
+             (ROS<RedisKey> keys, long count) → ListPopResult
 RightPush    (key, value, when = Always) → long
-             (key, ROS<Value> values, when = Always) → long
+             (key, ROS<RedisValue> values, when = Always) → long
 SetByIndex   (key, long index, value) → void
 Trim         (key, long start, long stop) → void
 ```
@@ -262,19 +262,19 @@ Trim         (key, long start, long stop) → void
 #### `RedisPubSub` - 4 methods, 4 signatures
 
 ```
-Channels        (Channel pattern = default) → Channel[]
+Channels        (RedisChannel pattern = default) → RedisChannel[]
 PatternCount    () → long
-Publish         (channel, Value message) → long
+Publish         (channel, RedisValue message) → long
 SubscriberCount (channel) → long
 ```
 
 #### `RedisScripts` - 5 methods, 5 signatures
 
 ```
-Evaluate         (string script, ROS<Key> keys = default, ROS<Value> args = default) → RespResult
-EvaluateHash     (scoped ROS<byte> hash, ROS<Key> keys = default, ROS<Value> args = default, bool readOnly = false) → RespResult
-EvaluateReadOnly (string script, ROS<Key> keys = default, ROS<Value> args = default) → RespResult
-Exists           (Value hash) → bool
+Evaluate         (string script, ROS<RedisKey> keys = default, ROS<RedisValue> args = default) → RespResult
+EvaluateHash     (scoped ROS<byte> hash, ROS<RedisKey> keys = default, ROS<RedisValue> args = default, bool readOnly = false) → RespResult
+EvaluateReadOnly (string script, ROS<RedisKey> keys = default, ROS<RedisValue> args = default) → RespResult
+Exists           (RedisValue hash) → bool
 Flush            () → void
 ```
 
@@ -282,99 +282,99 @@ Flush            () → void
 
 ```
 Add               (key, value) → bool
-                  (key, ROS<Value> values) → long
+                  (key, ROS<RedisValue> values) → long
 AddWithExpiry     (key, value, Expiration expiry, when = Always) → bool
-                  (key, ROS<Value> values, Expiration expiry, when = Always) → bool
-Combine           (SetOperation operation, ROS<Key> keys) → ReadOnlyLease<RespValue>
-CombineAndStore   (SetOperation operation, Key destination, ROS<Key> keys) → long
-CombineLength     (SetOperation operation, ROS<Key> keys, long? limit = null, bool approximate = false) → long
+                  (key, ROS<RedisValue> values, Expiration expiry, when = Always) → bool
+Combine           (SetOperation operation, ROS<RedisKey> keys) → ReadOnlyLease<RespValue>
+CombineAndStore   (SetOperation operation, RedisKey destination, ROS<RedisKey> keys) → long
+CombineLength     (SetOperation operation, ROS<RedisKey> keys, long? limit = null, bool approximate = false) → long
 Contains          (key, value) → bool
-                  (key, ROS<Value> values) → ReadOnlyLease<bool>
-Expire            (key, ROS<Value> members, Expiration expiry, ExpireWhen when = Always) → ReadOnlyLease<ExpireResult>
-GetExpireDateTime (key, ROS<Value> members) → ReadOnlyLease<long>
-GetTimeToLive     (key, ROS<Value> members) → ReadOnlyLease<long>
+                  (key, ROS<RedisValue> values) → ReadOnlyLease<bool>
+Expire            (key, ROS<RedisValue> members, Expiration expiry, ExpireWhen when = Always) → ReadOnlyLease<ExpireResult>
+GetExpireDateTime (key, ROS<RedisValue> members) → ReadOnlyLease<long>
+GetTimeToLive     (key, ROS<RedisValue> members) → ReadOnlyLease<long>
 Length            (key) → long
 Members           (key) → ReadOnlyLease<RespValue>
-Move              (Key source, Key destination, value) → bool
-Persist           (key, ROS<Value> members) → ReadOnlyLease<PersistResult>
-Pop               (key) → Value
+Move              (RedisKey source, RedisKey destination, value) → bool
+Persist           (key, ROS<RedisValue> members) → ReadOnlyLease<PersistResult>
+Pop               (key) → RedisValue
                   (key, long count) → ReadOnlyLease<RespValue>
-RandomMember      (key) → Value
+RandomMember      (key) → RedisValue
 RandomMembers     (key, long count) → ReadOnlyLease<RespValue>
 Remove            (key, value) → bool
-                  (key, ROS<Value> values) → long
-Scan              (key, Value pattern = default, int? pageSize = null, long cursor = 0, int pageOffset = 0) → IAsyncEnumerable<Value>
-ScanPage          (key, long cursor = 0, Value pattern = default, int? pageSize = null) → RespScanPage<Value>
+                  (key, ROS<RedisValue> values) → long
+Scan              (key, RedisValue pattern = default, int? pageSize = null, long cursor = 0, int pageOffset = 0) → IAsyncEnumerable<RedisValue>
+ScanPage          (key, long cursor = 0, RedisValue pattern = default, int? pageSize = null) → RespScanPage<RedisValue>
 ```
 
 #### `RedisSortedSets` - 25 methods, 29 signatures
 
 ```
-Add                     (key, Value member, double score, SortedSetWhen when = Always, bool change = false) → bool
+Add                     (key, RedisValue member, double score, SortedSetWhen when = Always, bool change = false) → bool
                         (key, ROS<SortedSetEntry> entries, SortedSetWhen when = Always, bool change = false) → long
-Combine                 (SetOperation operation, ROS<Key> keys, ROS<double> weights = default, aggregate = Sum) → ReadOnlyLease<RespValue>
-CombineAndStore         (SetOperation operation, Key destination, ROS<Key> keys, ROS<double> weights = default, aggregate = Sum) → long
-CombineLength           (ROS<Key> keys, long? limit = null) → long
-CombineWithScores       (SetOperation operation, ROS<Key> keys, ROS<double> weights = default, aggregate = Sum) → ReadOnlyLease<SortedSetEntry>
-Increment               (key, Value member, double value, SortedSetWhen when = Always) → double?
+Combine                 (SetOperation operation, ROS<RedisKey> keys, ROS<double> weights = default, aggregate = Sum) → ReadOnlyLease<RespValue>
+CombineAndStore         (SetOperation operation, RedisKey destination, ROS<RedisKey> keys, ROS<double> weights = default, aggregate = Sum) → long
+CombineLength           (ROS<RedisKey> keys, long? limit = null) → long
+CombineWithScores       (SetOperation operation, ROS<RedisKey> keys, ROS<double> weights = default, aggregate = Sum) → ReadOnlyLease<SortedSetEntry>
+Increment               (key, RedisValue member, double value, SortedSetWhen when = Always) → double?
 Length                  (key) → long
-Move                    (Key source, Key destination, order = Ascending, long? count = null) → ReadOnlyLease<SortedSetEntry>?
-MoveByScore             (Key source, Key destination, double start, double stop, exclude = None, long? count = null) → ReadOnlyLease<SortedSetEntry>?
-MoveMembers             (Key source, Key destination, ROS<Value> members, when = Always) → ReadOnlyLease<SortedSetEntry>?
+Move                    (RedisKey source, RedisKey destination, order = Ascending, long? count = null) → ReadOnlyLease<SortedSetEntry>?
+MoveByScore             (RedisKey source, RedisKey destination, double start, double stop, exclude = None, long? count = null) → ReadOnlyLease<SortedSetEntry>?
+MoveMembers             (RedisKey source, RedisKey destination, ROS<RedisValue> members, when = Always) → ReadOnlyLease<SortedSetEntry>?
 Pop                     (key, order = Ascending) → SortedSetEntry?
                         (key, long count, order = Ascending) → ReadOnlyLease<SortedSetEntry>
-                        (ROS<Key> keys, long count, order = Ascending) → SortedSetPopResult
-RandomMember            (key) → Value
+                        (ROS<RedisKey> keys, long count, order = Ascending) → SortedSetPopResult
+RandomMember            (key) → RedisValue
 RandomMembers           (key, long count) → ReadOnlyLease<RespValue>
 RandomMembersWithScores (key, long count) → ReadOnlyLease<SortedSetEntry>
 Range                   (key, SortedSetRange range, order = Ascending, long skip = 0, long take = -1) → ReadOnlyLease<RespValue>
-RangeAndStore           (Key sourceKey, Key destinationKey, SortedSetRange range, order = Ascending, long skip = 0, long? take = null) → long
+RangeAndStore           (RedisKey sourceKey, RedisKey destinationKey, SortedSetRange range, order = Ascending, long skip = 0, long? take = null) → long
 RangeLength             (key, SortedSetRange range) → long
 RangeWithScores         (key, SortedSetRange range, order = Ascending, long skip = 0, long take = -1) → ReadOnlyLease<SortedSetEntry>
-Rank                    (key, Value member, order = Ascending) → long?
-Remove                  (key, Value member) → bool
-                        (key, ROS<Value> members) → long
+Rank                    (key, RedisValue member, order = Ascending) → long?
+Remove                  (key, RedisValue member) → bool
+                        (key, ROS<RedisValue> members) → long
 RemoveRange             (key, SortedSetRange range) → long
-Scan                    (key, Value pattern = default, int? pageSize = null, long cursor = 0, int pageOffset = 0) → IAsyncEnumerable<SortedSetEntry>
-ScanPage                (key, long cursor = 0, Value pattern = default, int? pageSize = null) → RespScanPage<SortedSetEntry>
-Score                   (key, Value member) → double?
-Scores                  (key, ROS<Value> members) → ReadOnlyLease<double?>
+Scan                    (key, RedisValue pattern = default, int? pageSize = null, long cursor = 0, int pageOffset = 0) → IAsyncEnumerable<SortedSetEntry>
+ScanPage                (key, long cursor = 0, RedisValue pattern = default, int? pageSize = null) → RespScanPage<SortedSetEntry>
+Score                   (key, RedisValue member) → double?
+Scores                  (key, ROS<RedisValue> members) → ReadOnlyLease<double?>
 ```
 
 #### `RedisStreams` - 25 methods, 31 signatures
 
 ```
-Acknowledge              (key, Value group, Value messageId) → long
-                         (key, Value group, ROS<Value> messageIds) → long
-AcknowledgeAndDelete     (key, Value group, StreamTrimMode mode, scoped ROS<Value> messageIds) → ReadOnlyLease<StreamTrimResult>
-Add                      (key, Value name, value, in StreamAddOptions options = default) → Value
-                         (key, scoped ROS<NameValueEntry> fields, in StreamAddOptions options = default) → Value
-AutoClaim                (key, Value group, Value consumer, TimeSpan minIdleTime, Value startAtId, int? count = null) → RespAutoClaimReply
-AutoClaimIdsOnly         (key, Value group, Value consumer, TimeSpan minIdleTime, Value startAtId, int? count = null) → RespAutoClaimIdsOnlyReply
-Claim                    (key, Value group, Value consumer, TimeSpan minIdleTime, scoped ROS<Value> messageIds) → RespRangeReply
-ClaimIdsOnly             (key, Value group, Value consumer, TimeSpan minIdleTime, scoped ROS<Value> messageIds) → ReadOnlyLease<Value>
+Acknowledge              (key, RedisValue group, RedisValue messageId) → long
+                         (key, RedisValue group, ROS<RedisValue> messageIds) → long
+AcknowledgeAndDelete     (key, RedisValue group, StreamTrimMode mode, scoped ROS<RedisValue> messageIds) → ReadOnlyLease<StreamTrimResult>
+Add                      (key, RedisValue name, value, in StreamAddOptions options = default) → RedisValue
+                         (key, scoped ROS<NameValueEntry> fields, in StreamAddOptions options = default) → RedisValue
+AutoClaim                (key, RedisValue group, RedisValue consumer, TimeSpan minIdleTime, RedisValue startAtId, int? count = null) → RespAutoClaimReply
+AutoClaimIdsOnly         (key, RedisValue group, RedisValue consumer, TimeSpan minIdleTime, RedisValue startAtId, int? count = null) → RespAutoClaimIdsOnlyReply
+Claim                    (key, RedisValue group, RedisValue consumer, TimeSpan minIdleTime, scoped ROS<RedisValue> messageIds) → RespRangeReply
+ClaimIdsOnly             (key, RedisValue group, RedisValue consumer, TimeSpan minIdleTime, scoped ROS<RedisValue> messageIds) → ReadOnlyLease<RedisValue>
 Configure                (key, StreamConfiguration configuration) → void
-ConsumerInfo             (key, Value group) → ReadOnlyLease<StreamConsumerInfo>
-CreateConsumerGroup      (key, Value group, Value? position = null, bool createStream = true) → bool
-Delete                   (key, ROS<Value> messageIds) → long
-                         (key, ROS<Value> messageIds, StreamTrimMode mode) → ReadOnlyLease<StreamTrimResult>
-DeleteConsumer           (key, Value group, Value consumer) → long
-DeleteConsumerGroup      (key, Value group) → bool
+ConsumerInfo             (key, RedisValue group) → ReadOnlyLease<StreamConsumerInfo>
+CreateConsumerGroup      (key, RedisValue group, RedisValue? position = null, bool createStream = true) → bool
+Delete                   (key, ROS<RedisValue> messageIds) → long
+                         (key, ROS<RedisValue> messageIds, StreamTrimMode mode) → ReadOnlyLease<StreamTrimResult>
+DeleteConsumer           (key, RedisValue group, RedisValue consumer) → long
+DeleteConsumerGroup      (key, RedisValue group) → bool
 GroupInfo                (key) → ReadOnlyLease<StreamGroupInfo>
 Info                     (key) → StreamInfo
 Length                   (key) → long
-NegativeAcknowledge      (key, Value group, StreamNackMode mode, Value messageId) → long
-                         (key, Value group, StreamNackMode mode, scoped ROS<Value> messageIds) → long
-Pending                  (key, Value group) → RespPendingReply
-PendingMessages          (key, Value group, int count, Value consumer = default, Value? minId = null, Value? maxId = null, TimeSpan? minIdleTime = null) → RespPendingMessagesReply
-Range                    (key, Value? minId = null, Value? maxId = null, int? count = null, Order messageOrder = Ascending) → RespRangeReply
-Read                     (key, Value position, int? count = null) → RespReadReply
+NegativeAcknowledge      (key, RedisValue group, StreamNackMode mode, RedisValue messageId) → long
+                         (key, RedisValue group, StreamNackMode mode, scoped ROS<RedisValue> messageIds) → long
+Pending                  (key, RedisValue group) → RespPendingReply
+PendingMessages          (key, RedisValue group, int count, RedisValue consumer = default, RedisValue? minId = null, RedisValue? maxId = null, TimeSpan? minIdleTime = null) → RespPendingMessagesReply
+Range                    (key, RedisValue? minId = null, RedisValue? maxId = null, int? count = null, Order messageOrder = Ascending) → RespRangeReply
+Read                     (key, RedisValue position, int? count = null) → RespReadReply
                          (scoped ROS<StreamPosition> positions, int? countPerStream = null, int? maxCount = null, int? maxSize = null) → RespMultiReadReply
-ReadGroup                (key, Value group, Value consumer, Value? position = null, int? count = null, bool noAck = false, TimeSpan? claimMinIdleTime = null) → RespReadReply
-                         (scoped ROS<StreamPosition> positions, Value group, Value consumer, int? countPerStream = null, bool noAck = false, TimeSpan? claimMinIdleTime = null, int? maxCount = null, int? maxSize = null) → RespMultiReadReply
-SetConsumerGroupPosition (key, Value group, Value position) → bool
+ReadGroup                (key, RedisValue group, RedisValue consumer, RedisValue? position = null, int? count = null, bool noAck = false, TimeSpan? claimMinIdleTime = null) → RespReadReply
+                         (scoped ROS<StreamPosition> positions, RedisValue group, RedisValue consumer, int? countPerStream = null, bool noAck = false, TimeSpan? claimMinIdleTime = null, int? maxCount = null, int? maxSize = null) → RespMultiReadReply
+SetConsumerGroupPosition (key, RedisValue group, RedisValue position) → bool
 Trim                     (key, long maxLength, bool approximate = false, long? limit = null, StreamTrimMode mode = KeepReferences) → long
-TrimByMinId              (key, Value minId, bool approximate = false, long? limit = null, StreamTrimMode mode = KeepReferences) → long
+TrimByMinId              (key, RedisValue minId, bool approximate = false, long? limit = null, StreamTrimMode mode = KeepReferences) → long
 ```
 
 #### `RedisStrings` - 16 methods, 21 signatures
@@ -383,23 +383,23 @@ TrimByMinId              (key, Value minId, bool approximate = false, long? limi
 Append                              (key, value) → long
 Delete                              (key, ValueCondition when = default) → bool
 Digest                              (key) → ValueCondition?
-Get                                 (key) → Value
-                                    (ROS<Key> keys) → ReadOnlyLease<RespValue>
-GetDelete                           (key) → Value
+Get                                 (key) → RedisValue
+                                    (ROS<RedisKey> keys) → ReadOnlyLease<RespValue>
+GetDelete                           (key) → RedisValue
 GetLease                            (key) → ReadOnlyLease<byte>?
-GetRange                            (key, long start, long end) → Value
-GetSetExpiry                        (key, Expiration expiry) → Value
+GetRange                            (key, long start, long end) → RedisValue
+GetSetExpiry                        (key, Expiration expiry) → RedisValue
 Increment                           (key, double value) → double
                                     (key, double value, Expiration expiry, double? lowerBound = null, double? upperBound = null, IncrementOptions options = None) → StringIncrementResult<double>
                                     (key, long value = 1) → long
                                     (key, long value, Expiration expiry, long? lowerBound = null, long? upperBound = null, IncrementOptions options = None) → StringIncrementResult<long>
 Length                              (key) → long
-LongestCommonSubsequence            (Key first, Key second) → string?
-LongestCommonSubsequenceLength      (Key first, Key second) → long
-LongestCommonSubsequenceWithMatches (Key first, Key second, long minLength = 0) → LCSMatchResult
+LongestCommonSubsequence            (RedisKey first, RedisKey second) → string?
+LongestCommonSubsequenceLength      (RedisKey first, RedisKey second) → long
+LongestCommonSubsequenceWithMatches (RedisKey first, RedisKey second, long minLength = 0) → LCSMatchResult
 Set                                 (key, value, Expiration expiry = default, ValueCondition when = default) → bool
-                                    (ROS<KeyValuePair<Key, Value>> values, Expiration expiry = default, ValueCondition when = default) → bool
-SetAndGet                           (key, value, Expiration expiry = default, ValueCondition when = default) → Value
+                                    (ROS<KeyValuePair<RedisKey, RedisValue>> values, Expiration expiry = default, ValueCondition when = default) → bool
+SetAndGet                           (key, value, Expiration expiry = default, ValueCondition when = default) → RedisValue
 SetRange                            (key, long offset, value) → long
 ```
 
@@ -407,20 +407,20 @@ SetRange                            (key, long offset, value) → long
 
 ```
 Add                  (key, VectorSetAddRequest request) → bool
-Contains             (key, Value member) → bool
+Contains             (key, RedisValue member) → bool
 Dimension            (key) → int
-GetApproximateVector (key, Value member) → ReadOnlyLease<float>?
-GetAttributesJson    (key, Value member) → string?
-GetLinks             (key, Value member) → ReadOnlyLease<Value>?
-GetLinksWithScores   (key, Value member) → ReadOnlyLease<VectorSetLink>?
+GetApproximateVector (key, RedisValue member) → ReadOnlyLease<float>?
+GetAttributesJson    (key, RedisValue member) → string?
+GetLinks             (key, RedisValue member) → ReadOnlyLease<RedisValue>?
+GetLinksWithScores   (key, RedisValue member) → ReadOnlyLease<VectorSetLink>?
 Info                 (key) → VectorSetInfo?
 Length               (key) → long
-RandomMember         (key) → Value
+RandomMember         (key) → RedisValue
 RandomMembers        (key, long count) → ReadOnlyLease<RespValue>
-Range                (key, Value start = default, Value end = default, long count = -1, exclude = None) → ReadOnlyLease<RespValue>
-RangeEnumerate       (key, Value start = default, Value end = default, long pageSize = 100, exclude = None) → IAsyncEnumerable<Value>
-Remove               (key, Value member) → bool
-SetAttributesJson    (key, Value member, string attributesJson) → bool
+Range                (key, RedisValue start = default, RedisValue end = default, long count = -1, exclude = None) → ReadOnlyLease<RespValue>
+RangeEnumerate       (key, RedisValue start = default, RedisValue end = default, long pageSize = 100, exclude = None) → IAsyncEnumerable<RedisValue>
+Remove               (key, RedisValue member) → bool
+SetAttributesJson    (key, RedisValue member, string attributesJson) → bool
 SimilaritySearch     (key, VectorSetSimilaritySearchRequest query) → ReadOnlyLease<VectorSetSimilaritySearchResult>?
 ```
 
@@ -460,7 +460,7 @@ change existing callers can see.
 + StackExchange.Redis.Availability.MultiGroupOptions.Builder
     ClientCache: CacheOptions? { get; set }
 + StackExchange.Redis.CommandFlags
-    = CacheNoLocalServe=8388608, CacheNoLocalStore=16777216, CacheOptIn=2097152, CacheOptOut=1048576
+    = CacheNoLocalServe=8388608, CacheNoLocalStore=16777216, CacheOptIn=2097152, CacheOptOut=1048576, PreferAny=16
 + StackExchange.Redis.ConfigurationOptions
     ClientCache: CacheOptions? { get; set }
 + StackExchange.Redis.ConnectionMultiplexer
@@ -533,10 +533,10 @@ DatabaseTaskExtensions
 Diagnostics
 GeoCenter
     new()
-    static Member(Value member) → GeoCenter
+    static Member(RedisValue member) → GeoCenter
     static Position(double longitude, double latitude) → GeoCenter
     new(GeoPosition position)
-    new(Value member)
+    new(RedisValue member)
     new(string member)
     overrides ToString
 Geospatial
@@ -630,8 +630,8 @@ RespContext
 RespDatabaseContext
     Database: int { get }
     Multiplexer: IConnectionMultiplexer? { get }
-    AppendChannelPrefix(Channel channelPrefix) → RespDatabaseContext
-    AppendKeyPrefix(Key prefix) → RespDatabaseContext
+    AppendChannelPrefix(RedisChannel channelPrefix) → RespDatabaseContext
+    AppendKeyPrefix(RedisKey prefix) → RespDatabaseContext
     AsDatabase(IConnectionMultiplexer multiplexer, object? asyncState = null) → IDatabase
     Blocking() → RespDatabaseContext
     new()
@@ -689,7 +689,7 @@ RespScanPage<T>
     overrides ToString
 RespServerContext
     Multiplexer: IConnectionMultiplexer? { get }
-    AppendChannelPrefix(Channel channelPrefix) → RespServerContext
+    AppendChannelPrefix(RedisChannel channelPrefix) → RespServerContext
     Blocking() → RespServerContext
     new()
     new(RespContext context)
@@ -718,7 +718,7 @@ Sets
 SortedSetRange
     static ByRank(long start = 0, long stop = -1) → SortedSetRange
     static ByScore(double min = -Infinity, double max = Infinity, exclude = None) → SortedSetRange
-    static ByValue(Value min = default, Value max = default, exclude = None) → SortedSetRange
+    static ByValue(RedisValue min = default, RedisValue max = default, exclude = None) → SortedSetRange
     new()
     overrides ToString
 SortedSets
@@ -741,14 +741,14 @@ Streams.RespMultiReadReply
     Count: int { get }
     Streams: RespPairAggregate<RespNamedStream> { get }
     new(RespPayload payload)
-    ToArray() → Stream[]
+    ToArray() → RedisStream[]
     overrides ToString
 Streams.RespNamedStream
     Count: int { get }
     Entries: RespAggregate<RespStreamEntry> { get }
     Name: RespValue { get }
     new()
-    ToRedisStream() → Stream
+    ToRedisStream() → RedisStream
     overrides ToString
 Streams.RespPendingMessagesReply
     Count: int { get }
@@ -819,7 +819,7 @@ CacheOptions
     MaxBytes: long? { get; init }
     MaxEntries: int? { get; init }
     MaxPayloadBytes: int? { get; init }
-    Prefixes: IReadOnlyList<Key> { get; init }
+    Prefixes: IReadOnlyList<RedisKey> { get; init }
     SweepInterval: TimeSpan { get; init }
     TrackingMode: CacheTrackingMode { get; init }
     new()
@@ -914,16 +914,16 @@ RespHandlers
     static Int64: IRespHandler<long> { get }
     static Int64OrMinusOne: IRespHandler<long> { get }
     static NullableInt64: IRespHandler<long?> { get }
-    static NullableValueLease: IRespHandler<ReadOnlyLease<Value>?> { get }
+    static NullableValueLease: IRespHandler<ReadOnlyLease<RedisValue>?> { get }
     static ReadOnlyLease: IRespHandler<ReadOnlyLease<byte>?> { get }
     static Result: IRespHandler<RespResult> { get }
     static SingletonReadOnlyLease: IRespHandler<ReadOnlyLease<byte>?> { get }
-    static SingletonValue: IRespHandler<Value> { get }
+    static SingletonValue: IRespHandler<RedisValue> { get }
     static String: IRespHandler<string?> { get }
     static Success: IRespHandler<bool> { get }
     static TimeSpanFromSeconds: IRespHandler<TimeSpan?> { get }
-    static Value: IRespHandler<Value> { get }
-    static ValueLease: IRespHandler<ReadOnlyLease<Value>> { get }
+    static Value: IRespHandler<RedisValue> { get }
+    static ValueLease: IRespHandler<ReadOnlyLease<RedisValue>> { get }
 RespPayload
     Span: ROS<byte> { get }
     static Create(ROS<byte> value) → RespPayload
@@ -954,8 +954,8 @@ RespRequestBuilder
     AppendBulk(scoped ROS<byte> payload) → void
     AppendFormatted(RespCommand value) → void
     AppendFormatted(RespFragment value) → void
-    AppendFormatted(Channel value) → void
-    AppendFormatted(Key value) → void
+    AppendFormatted(RedisChannel value) → void
+    AppendFormatted(RedisKey value) → void
     AppendFormatted(value) → void
     AppendFormatted(RespKey value) → void
     AppendFormatted(TimeSpan value, string? format) → void
@@ -967,9 +967,9 @@ RespRequestBuilder
     AppendFormatted(int value) → void
     AppendFormatted(long value) → void
     AppendFormatted(long? value) → void
-    AppendFormatted(scoped ROS<Key> value) → void
-    AppendFormatted(scoped ROS<Value> value) → void
-    AppendFormatted(scoped ROS<KeyValuePair<Key, Value>> value) → void
+    AppendFormatted(scoped ROS<RedisKey> value) → void
+    AppendFormatted(scoped ROS<RedisValue> value) → void
+    AppendFormatted(scoped ROS<KeyValuePair<RedisKey, RedisValue>> value) → void
     AppendFormatted(scoped ROS<byte> value) → void
     AppendFormatted(string? value) → void
     AppendFormatted(ulong value) → void
@@ -1057,8 +1057,8 @@ Send<TResult> (ref RespRequestBuilder request, IRespHandler<TResult>? handler = 
 `RespValue`:
 
 ```
-AsRedisKey   () → Key
-AsRedisValue () → Value
+AsRedisKey   () → RedisKey
+AsRedisValue () → RedisValue
 ```
 
 ## RESPite
