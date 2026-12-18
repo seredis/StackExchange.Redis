@@ -108,12 +108,13 @@ namespace StackExchange.Redis
         /// <param name="channel">The <see cref="RedisChannel"/> to determine a slot ID for.</param>
         public int HashSlot(in RedisChannel channel)
         {
-            if (ServerType == ServerType.Standalone || channel.IsNull) return NoSlot;
+            if (ServerType == ServerType.Standalone || channel.IsNull || channel.IsMultiNode) return NoSlot;
 
             ReadOnlySpan<byte> routingSpan = channel.RoutingSpan;
             byte[] prefix;
             return channel.IgnoreChannelPrefix || (prefix = ChannelPrefix).Length == 0
-                ? GetClusterSlot(routingSpan) : GetClusterSlotWithPrefix(prefix, routingSpan);
+                ? GetClusterSlot(routingSpan)
+                : GetClusterSlotWithPrefix(prefix, routingSpan);
 
             static int GetClusterSlotWithPrefix(byte[] prefixRaw, ReadOnlySpan<byte> routingSpan)
             {
@@ -210,6 +211,16 @@ namespace StackExchange.Redis
                 ServerEndPoint? server = multiplexer?.GetServerEndPoint(endpoint, provenance: ServerProvenance.Redirect);
                 if (server != null)
                 {
+                    // a MOVED names the node that now owns the slot, and only a primary can own one. If we still
+                    // believe it is a replica we have not caught up with a failover, and the resend below would be
+                    // refused client-side as a write to a replica - with no MOVED to follow, so nothing else would
+                    // correct it before the next scheduled role check. The next topology refresh remains the
+                    // authority and can overrule this
+                    if (isMoved && ServerType == ServerType.Cluster && server.IsReplica)
+                    {
+                        server.IsReplica = false;
+                    }
+
                     bool retry = false;
                     if ((message.Flags & CommandFlags.NoRedirect) == 0)
                     {
@@ -312,6 +323,18 @@ namespace StackExchange.Redis
             return false;
         }
 
+        /// <summary>
+        /// Whether no slot has an owner, i.e. we hold no cluster topology to route by.
+        /// </summary>
+        /// <remarks>
+        /// Derived from the map rather than tracked separately, which is sound because the map is allocated only by
+        /// <see cref="MapForMutation"/>, immediately before a write; the writers never store <c>null</c> and refuse
+        /// empty ranges (see <see cref="UpdateClusterRange(int, int, ServerEndPoint)"/>); and nothing ever clears an entry -
+        /// retirement declines to drop a server the map still references (<see cref="OwnsAnySlot"/>). So a non-null
+        /// map always covers at least one slot. O(1); <see cref="CountCoveredSlots"/> is the scan, for logging.
+        /// </remarks>
+        internal bool IsSlotMapEmpty => map is null;
+
         internal int CountCoveredSlots()
         {
             var arr = map;
@@ -324,6 +347,11 @@ namespace StackExchange.Redis
 
         internal void UpdateClusterRange(int fromInclusive, int toInclusive, ServerEndPoint server)
         {
+            // never allocate without writing (see IsSlotMapEmpty): SlotRange does not validate ordering, and the
+            // reply-driven paths build ranges straight from what the server sent - an inverted or out-of-range
+            // range is garbage, so ignore it rather than guess at what was meant (or index out of bounds)
+            if (fromInclusive < 0 || toInclusive >= RedisClusterSlotCount || fromInclusive > toInclusive) return;
+
             var arr = MapForMutation();
             for (int i = fromInclusive; i <= toInclusive; i++)
             {

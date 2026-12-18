@@ -291,6 +291,17 @@ internal static class Diagnostics
         description: "The Wait/WaitAll/TryWait helpers block the calling thread while waiting for a reply whose processing also needs the thread-pool; enough of these will starve the pool.",
         helpLinkUri: "https://seredis.dev/SyncOverAsync");
 
+    /// <summary>Configuration text that may include the password, going somewhere it can be seen.</summary>
+    public static readonly DiagnosticDescriptor ConfigurationTextMayIncludePassword = new(
+        id: "SER309",
+        title: "Configuration text may include the password",
+        messageFormat: "'{0}' may include the password; {1}",
+        category: UsageCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "ConfigurationOptions.ToString() and IConnectionMultiplexer.Configuration include the password, so that the text can be used to connect. Written to a log, an exception or a console, that discloses it.",
+        helpLinkUri: HelpLink("SER309"));
+
     /// <summary>
     /// The generated code cannot be compiled at the language version in effect, so nothing was generated.
     /// </summary>

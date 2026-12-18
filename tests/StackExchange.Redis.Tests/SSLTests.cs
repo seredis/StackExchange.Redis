@@ -376,7 +376,9 @@ public class SSLTests(ITestOutputHelper output, SSLTests.SSLServerFixture fixtur
             },
             Ssl = true,
         };
-        Assert.Equal("mycache.rediscache.windows.net", options.SslHost);
+        Assert.Equal("mycache.rediscache.windows.net", options.SslHost); // inferred (#3420: this was null in 3.3.1 - 3.5.x)
+        options.SslHost = "override.rediscache.windows.net";
+        Assert.Equal("override.rediscache.windows.net", options.SslHost);
         options = new ConfigurationOptions()
         {
             EndPoints = { { "121.23.23.45", 15000 } },

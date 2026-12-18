@@ -323,6 +323,27 @@ namespace StackExchange.Redis.Tests
         }
 
         [Fact]
+        public async Task KeyBlessAsync()
+        {
+            await prefixed.KeyBlessAsync("key", BlessFlags.NoEvict, CommandFlags.None);
+            await mock.Received().KeyBlessAsync("prefix:key", BlessFlags.NoEvict, CommandFlags.None);
+        }
+
+        [Fact]
+        public async Task KeyUnblessAsync()
+        {
+            await prefixed.KeyUnblessAsync("key", BlessFlags.NoEvict, CommandFlags.None);
+            await mock.Received().KeyUnblessAsync("prefix:key", BlessFlags.NoEvict, CommandFlags.None);
+        }
+
+        [Fact]
+        public async Task KeyBlessFlagsAsync()
+        {
+            await prefixed.KeyBlessFlagsAsync("key", CommandFlags.None);
+            await mock.Received().KeyBlessFlagsAsync("prefix:key", CommandFlags.None);
+        }
+
+        [Fact]
         public Task KeyRandomAsync()
         {
             return Assert.ThrowsAsync<NotSupportedException>(() => prefixed.KeyRandomAsync());
@@ -435,6 +456,28 @@ namespace StackExchange.Redis.Tests
         {
             await prefixed.ListMoveAsync("key", "destination", ListSide.Left, ListSide.Right, CommandFlags.None);
             await mock.Received().ListMoveAsync("prefix:key", "prefix:destination", ListSide.Left, ListSide.Right, CommandFlags.None);
+        }
+
+        [Fact]
+        public async Task SortedSetMoveAsync()
+        {
+            await prefixed.SortedSetMoveAsync("key", "destination", Order.Descending, 3, CommandFlags.None);
+            await mock.Received().SortedSetMoveAsync("prefix:key", "prefix:destination", Order.Descending, 3, CommandFlags.None);
+        }
+
+        [Fact]
+        public async Task SortedSetMoveByScoreAsync()
+        {
+            await prefixed.SortedSetMoveByScoreAsync("key", "destination", 1, 2, Exclude.Start, 3, CommandFlags.None);
+            await mock.Received().SortedSetMoveByScoreAsync("prefix:key", "prefix:destination", 1, 2, Exclude.Start, 3, CommandFlags.None);
+        }
+
+        [Fact]
+        public async Task SortedSetMoveMembersAsync()
+        {
+            RedisValue[] members = ["a", "b"];
+            await prefixed.SortedSetMoveMembersAsync("key", "destination", members, When.NotExists, CommandFlags.None);
+            await mock.Received().SortedSetMoveMembersAsync("prefix:key", "prefix:destination", members, When.NotExists, CommandFlags.None);
         }
 
         [Fact]
@@ -563,6 +606,29 @@ namespace StackExchange.Redis.Tests
             RedisKey[] keys = ["a", "b"];
             await prefixed.ScriptEvaluateAsync("script", keys, values, CommandFlags.None);
             await mock.Received().ScriptEvaluateAsync(script: "script", keys: IsKeys("prefix:a", "prefix:b"), values: values, flags: CommandFlags.None);
+        }
+
+        // the read-only forms must stay read-only through the prefix: forwarding to ScriptEvaluateAsync sent
+        // EVAL/EVALSHA rather than the _RO commands, which also made the script primary-only
+        [Fact]
+        public async Task ScriptEvaluateReadOnlyAsync_1()
+        {
+            byte[] hash = Array.Empty<byte>();
+            RedisValue[] values = Array.Empty<RedisValue>();
+            RedisKey[] keys = ["a", "b"];
+            await prefixed.ScriptEvaluateReadOnlyAsync(hash, keys, values, CommandFlags.PreferReplica);
+            await mock.Received().ScriptEvaluateReadOnlyAsync(hash, IsKeys("prefix:a", "prefix:b"), values, CommandFlags.PreferReplica);
+            await mock.DidNotReceiveWithAnyArgs().ScriptEvaluateAsync(hash, default, default, default);
+        }
+
+        [Fact]
+        public async Task ScriptEvaluateReadOnlyAsync_2()
+        {
+            RedisValue[] values = Array.Empty<RedisValue>();
+            RedisKey[] keys = ["a", "b"];
+            await prefixed.ScriptEvaluateReadOnlyAsync("script", keys, values, CommandFlags.PreferReplica);
+            await mock.Received().ScriptEvaluateReadOnlyAsync(script: "script", keys: IsKeys("prefix:a", "prefix:b"), values: values, flags: CommandFlags.PreferReplica);
+            await mock.DidNotReceiveWithAnyArgs().ScriptEvaluateAsync(script: "script", keys: default, values: default, flags: default);
         }
 
         [Fact]

@@ -52,6 +52,12 @@ namespace StackExchange.Redis
                 return (float)tmp;
             }
 
+            public static long ParseInt64(string key, string value)
+            {
+                if (!Format.TryParseInt64(value, out long tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires an integer value; the value '{value}' is not recognised.");
+                return tmp;
+            }
+
             internal static bool ParseBoolean(string key, string value)
             {
                 if (!Format.TryParseBoolean(value, out bool tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a boolean value; the value '{value}' is not recognised.");
@@ -71,6 +77,58 @@ namespace StackExchange.Redis
             {
                 if (!Enum.TryParse(value, true, out Proxy tmp)) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a proxy value; the value '{value}' is not recognised.");
                 return tmp;
+            }
+
+            internal static DefaultOptionsProvider ParseDefaultsProvider(string key, string value)
+            {
+                if (!DefaultOptionsProvider.TryGetByName(value, out var provider))
+                {
+                    throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a known defaults provider name; '{value}' is not one of: {DefaultOptionsProvider.GetKnownNames()}.");
+                }
+                return provider;
+            }
+
+            internal static MaintenanceNotificationMode ParseMaintenanceNotifications(string key, string value)
+            {
+                if (!Enum.TryParse(value, true, out MaintenanceNotificationMode tmp) || !Enum.IsDefined(typeof(MaintenanceNotificationMode), tmp))
+                {
+                    throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a MaintenanceNotificationMode value; the value '{value}' is not recognised.");
+                }
+                return tmp;
+            }
+
+            internal static MaintenanceEndpointType ParseMaintenanceEndpointType(string key, string value)
+            {
+                if (!Enum.TryParse(value, true, out MaintenanceEndpointType tmp) || !Enum.IsDefined(typeof(MaintenanceEndpointType), tmp))
+                {
+                    throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a MaintenanceEndpointType value; the value '{value}' is not recognised.");
+                }
+                return tmp;
+            }
+
+            /// <summary>
+            /// Parses one of the maintenance durations, which are expressed in <em>seconds</em> - the unit the
+            /// cross-client contract uses for <c>maintRelaxedTimeout</c>, so a documented value can be pasted
+            /// between clients.
+            /// </summary>
+            /// <remarks>
+            /// Seconds is the odd one out in this file, where every other timeout is milliseconds, and the
+            /// mistake is silent in one direction: a caller who assumes milliseconds and writes 30000 would
+            /// otherwise get an eight-hour relaxed timeout. Hence the upper bound, whose message names the
+            /// unit - it exists to turn that into a diagnosable error rather than a mystery.
+            /// </remarks>
+            internal static TimeSpan ParseMaintenanceSeconds(string key, string value)
+            {
+                const int MaxSeconds = 600;
+                if (!Format.TryParseInt32(value, out int seconds) || seconds < 0)
+                {
+                    throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a non-negative integer number of seconds; the value '{value}' is not valid.");
+                }
+                if (seconds > MaxSeconds)
+                {
+                    throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' is expressed in seconds, and {seconds}s exceeds the maximum of {MaxSeconds}s; note that this option is not in milliseconds.");
+                }
+                return TimeSpan.FromSeconds(seconds);
             }
 
             internal static SslProtocols ParseSslProtocols(string key, string? value)
@@ -99,6 +157,7 @@ namespace StackExchange.Redis
                 ChannelPrefix = "channelPrefix",
                 ConfigChannel = "configChannel",
                 ConfigCheckSeconds = "configCheckSeconds",
+                TopologyRefreshSeconds = "topologyRefreshSeconds",
                 ConnectRetry = "connectRetry",
                 ConnectTimeout = "connectTimeout",
                 DefaultDatabase = "defaultDatabase",
@@ -125,7 +184,15 @@ namespace StackExchange.Redis
                 Tunnel = "tunnel",
                 SetClientLibrary = "setlib",
                 Protocol = "protocol",
+                Defaults = "defaults",
+                MaintenanceNotifications = "maintNotifications",
+                MaintenanceMovingEndpointType = "maintMovingEndpointType",
+                MaintenanceRelaxedTimeout = "maintRelaxedTimeout",
+                MaintenanceRelaxedWindowMax = "maintRelaxedWindowMax",
+                MaintenancePostEventRelaxedDuration = "maintPostEventRelaxed",
                 HighIntegrity = "highIntegrity",
+                MaxReplySize = "maxReplySize",
+                SharedSubscriptionConnection = "sharedSubscriptionConnection",
                 TcpKeepAlive = "tcpKeepAlive";
 
             private static readonly Dictionary<string, string> normalizedOptions = new[]
@@ -137,6 +204,7 @@ namespace StackExchange.Redis
                 ClientName,
                 ConfigChannel,
                 ConfigCheckSeconds,
+                TopologyRefreshSeconds,
                 ConnectRetry,
                 ConnectTimeout,
                 DefaultDatabase,
@@ -162,7 +230,15 @@ namespace StackExchange.Redis
                 Tunnel,
                 SetClientLibrary,
                 Protocol,
+                Defaults,
+                MaintenanceMovingEndpointType,
+                MaintenanceNotifications,
+                MaintenanceRelaxedTimeout,
+                MaintenanceRelaxedWindowMax,
+                MaintenancePostEventRelaxedDuration,
                 HighIntegrity,
+                MaxReplySize,
+                SharedSubscriptionConnection,
                 TcpKeepAlive,
             }.ToDictionary(x => x, StringComparer.OrdinalIgnoreCase);
 
@@ -217,6 +293,15 @@ namespace StackExchange.Redis
             SslProtocolsHasValue = 1UL << 32,
             ProtocolHasValue = 1UL << 33,
             AllowSimulateConnectionFailure = 1UL << 34,
+            MaintenanceNotificationsHasValue = 1UL << 35,
+            MaintenanceMovingEndpointTypeHasValue = 1UL << 40,
+            DefaultsHasValue = 1UL << 36,
+            MaintenanceRelaxedTimeoutHasValue = 1UL << 37,
+            MaintenanceRelaxedWindowMaxHasValue = 1UL << 38,
+            MaintenancePostEventRelaxedDurationHasValue = 1UL << 39,
+            TopologyRefreshSecondsHasValue = 1UL << 41,
+            SharedSubscriptionConnectionHasValue = 1UL << 42,
+            SharedSubscriptionConnectionValue = 1UL << 43,
         }
 
         private OptionFlags optionFlags;
@@ -229,7 +314,10 @@ namespace StackExchange.Redis
 
         private Version? defaultVersion;
 
+        private long? maxReplySize;
+
         private int keepAlive, asyncTimeout, syncTimeout, connectTimeout, responseTimeout, connectRetry, configCheckSeconds, defaultDatabase;
+        private int topologyRefreshSeconds;
 
         private Proxy proxy;
 
@@ -242,6 +330,9 @@ namespace StackExchange.Redis
         private SslProtocols sslProtocols;
 
         private RedisProtocol _protocol;
+        private MaintenanceNotificationMode _maintenanceNotifications;
+        private MaintenanceEndpointType _maintenanceMovingEndpointType;
+        private TimeSpan _maintenanceRelaxedTimeout, _maintenanceRelaxedWindowMax, _maintenancePostEventRelaxedDuration;
 
         private bool HasValue(OptionFlags hasValue) => (optionFlags & hasValue) != 0;
 
@@ -309,12 +400,35 @@ namespace StackExchange.Redis
         public event RemoteCertificateValidationCallback? CertificateValidation;
 
         /// <summary>
+        /// Raised once for every physical connection attempt (initial connect or reconnect, interactive or subscription), reporting
+        /// whether that attempt completed the Redis handshake, and identifying the client certificate selected for it, if any; note
+        /// that this cannot be specified in the configuration-string.
+        /// </summary>
+        /// <remarks>
+        /// Unlike <see cref="ConnectionMultiplexer.ConnectionFailed"/>, this is not suppressed while a server remains unreachable: every
+        /// failed reconnect attempt is reported. Subscribe before connecting, so that initial attempts are observed. Handlers are invoked
+        /// on a worker thread, not on the connection's own thread.
+        /// </remarks>
+        public event EventHandler<ConnectionAttemptCompletedEventArgs>? ConnectionAttemptCompleted;
+
+        /// <summary>
         /// The default (not explicitly configured) options for this connection, fetched based on our parsed endpoints.
         /// </summary>
         public DefaultOptionsProvider Defaults
         {
-            get => defaultOptions ??= DefaultOptionsProvider.GetProvider(EndPoints);
-            set => defaultOptions = value;
+            get
+            {
+                return defaultOptions ??= DefaultOptionsProvider.GetProvider(EndPoints);
+            }
+            set
+            {
+                defaultOptions = value;
+
+                // the getter memoizes an *inferred* provider into the same field, so a flag is the only way to
+                // tell "the caller chose this" from "we worked it out from the endpoints" - and only the former
+                // may be written back out to a configuration string
+                optionFlags |= OptionFlags.DefaultsHasValue;
+            }
         }
 
         /// <summary>
@@ -356,7 +470,7 @@ namespace StackExchange.Redis
         /// <summary>
         /// Indicates whether the connection should be encrypted.
         /// </summary>
-        [Obsolete("Please use .Ssl instead of .UseSsl, will be removed in 3.2.", error: true),
+        [Obsolete("Please use .Ssl instead of .UseSsl, will be removed in 4.0.", error: true),
          Browsable(false),
          EditorBrowsable(EditorBrowsableState.Never)]
         public bool UseSsl
@@ -412,6 +526,23 @@ namespace StackExchange.Redis
         }
 
         /// <summary>
+        /// A Boolean value that specifies whether, under RESP3, pub/sub should share the interactive connection rather than
+        /// using a dedicated subscription connection. Has no effect under RESP2, which always requires a separate connection.
+        /// </summary>
+        /// <remarks>
+        /// Sharing halves the number of connections, but the server classifies any connection with an active subscription
+        /// (including the library's own configuration channel) as a pub/sub client, which by default applies much stricter
+        /// output-buffer limits (<c>client-output-buffer-limit pubsub 32mb 8mb 60</c>). A large reply, or a burst of pipelined
+        /// replies, can then cause the server to close the connection - taking all in-flight commands with it. Only enable this
+        /// if replies are known to be small, or the server's pub/sub output-buffer limits have been relaxed.
+        /// </remarks>
+        public bool SharedSubscriptionConnection
+        {
+            get => HasValue(OptionFlags.SharedSubscriptionConnectionHasValue) ? IsSet(OptionFlags.SharedSubscriptionConnectionValue) : Defaults.SharedSubscriptionConnection;
+            set => SetBooleanWithValue(OptionFlags.SharedSubscriptionConnectionHasValue, OptionFlags.SharedSubscriptionConnectionValue, value);
+        }
+
+        /// <summary>
         /// Create a certificate validation check that checks against the supplied issuer even when not known by the machine.
         /// </summary>
         /// <param name="issuerCertificatePath">The file system path to find the certificate at.</param>
@@ -444,23 +575,30 @@ namespace StackExchange.Redis
 #if NET
         internal static LocalCertificateSelectionCallback CreatePemUserCertificateCallback(string userCertificatePath, string? userKeyPath)
         {
+            var pfx = LoadPemUserCertificate(userCertificatePath, userKeyPath);
+            return (sender, targetHost, localCertificates, remoteCertificate, acceptableIssuers) => pfx;
+        }
+
+        internal static X509Certificate2 LoadPemUserCertificate(string userCertificatePath, string? userKeyPath)
+        {
             // PEM handshakes not universally supported and causes a runtime error about ephemeral certificates; to avoid, export as PFX
             using var pem = X509Certificate2.CreateFromPemFile(userCertificatePath, userKeyPath);
 #pragma warning disable SYSLIB0057 // X509 loading
-            var pfx = new X509Certificate2(pem.Export(X509ContentType.Pfx));
+            return new X509Certificate2(pem.Export(X509ContentType.Pfx));
 #pragma warning restore SYSLIB0057 // X509 loading
-
-            return (sender, targetHost, localCertificates, remoteCertificate, acceptableIssuers) => pfx;
         }
 #endif
 
         internal static LocalCertificateSelectionCallback CreatePfxUserCertificateCallback(string userCertificatePath, string? password, X509KeyStorageFlags storageFlags = X509KeyStorageFlags.DefaultKeySet)
         {
-#pragma warning disable SYSLIB0057 // X509 loading
-            var pfx = new X509Certificate2(userCertificatePath, password ?? "", storageFlags);
-#pragma warning restore SYSLIB0057 // X509 loading
+            var pfx = LoadPfxUserCertificate(userCertificatePath, password, storageFlags);
             return (sender, targetHost, localCertificates, remoteCertificate, acceptableIssuers) => pfx;
         }
+
+        internal static X509Certificate2 LoadPfxUserCertificate(string userCertificatePath, string? password, X509KeyStorageFlags storageFlags = X509KeyStorageFlags.DefaultKeySet)
+#pragma warning disable SYSLIB0057 // X509 loading
+            => new X509Certificate2(userCertificatePath, password ?? "", storageFlags);
+#pragma warning restore SYSLIB0057 // X509 loading
 
         /// <summary>
         /// Create a certificate validation check that checks against the supplied issuer even when not known by the machine.
@@ -473,7 +611,7 @@ namespace StackExchange.Redis
             => TrustIssuerCallback(new X509Certificate2(issuerCertificatePath));
 #pragma warning restore SYSLIB0057 // X509 loading
 
-        private static RemoteCertificateValidationCallback TrustIssuerCallback(X509Certificate2 issuer)
+        internal static RemoteCertificateValidationCallback TrustIssuerCallback(X509Certificate2 issuer)
         {
             if (issuer == null) throw new ArgumentNullException(nameof(issuer));
 
@@ -585,7 +723,10 @@ namespace StackExchange.Redis
                 Proxy.Envoyproxy => CommandMap.Envoyproxy,
                 _ => CommandMap.Default,
             };
-            set => commandMap = value ?? throw new ArgumentNullException(nameof(value));
+            set
+            {
+                commandMap = value ?? throw new ArgumentNullException(nameof(value));
+            }
         }
 
         /// <summary>
@@ -621,7 +762,10 @@ namespace StackExchange.Redis
                 var defaultTimeout = Defaults.ConnectTimeout;
                 return defaultTimeout.HasValue ? (int)defaultTimeout.GetValueOrDefault().TotalMilliseconds : Math.Max(5000, SyncTimeout);
             }
-            set => SetWithValue(OptionFlags.ConnectTimeoutHasValue, ref connectTimeout, value);
+            set
+            {
+                SetWithValue(OptionFlags.ConnectTimeoutHasValue, ref connectTimeout, value);
+            }
         }
 
         /// <summary>
@@ -683,7 +827,7 @@ namespace StackExchange.Redis
         /// Use ThreadPriority.AboveNormal for SocketManager reader and writer threads (true by default).
         /// If <see langword="false"/>, <see cref="ThreadPriority.Normal"/> will be used.
         /// </summary>
-        [Obsolete($"This setting no longer has any effect, please use {nameof(SocketManager.SocketManagerOptions)}.{nameof(SocketManager.SocketManagerOptions.UseHighPrioritySocketThreads)} instead - this setting will be removed in 3.2.", error: true)]
+        [Obsolete($"This setting no longer has any effect, please use {nameof(SocketManager.SocketManagerOptions)}.{nameof(SocketManager.SocketManagerOptions.UseHighPrioritySocketThreads)} instead - this setting will be removed in 4.0.", error: true)]
         [Browsable(false), EditorBrowsable(EditorBrowsableState.Never)]
         public bool HighPrioritySocketThreads
         {
@@ -782,7 +926,7 @@ namespace StackExchange.Redis
         /// <summary>
         /// Specifies whether asynchronous operations should be invoked in a way that guarantees their original delivery order.
         /// </summary>
-        [Obsolete("Not supported; if you require ordered pub/sub, please see " + nameof(ChannelMessageQueue) + " - this will be removed in 3.2.", error: true)]
+        [Obsolete("Not supported; if you require ordered pub/sub, please see " + nameof(ChannelMessageQueue) + " - this will be removed in 4.0.", error: true)]
         [Browsable(false), EditorBrowsable(EditorBrowsableState.Never)]
         public bool PreserveAsyncOrder
         {
@@ -830,7 +974,7 @@ namespace StackExchange.Redis
         /// <summary>
         /// Specifies the time in milliseconds that the system should allow for responses before concluding that the socket is unhealthy.
         /// </summary>
-        [Obsolete("This setting no longer has any effect, and should not be used - will be removed in 3.2.", error: true)]
+        [Obsolete("This setting no longer has any effect, and should not be used - will be removed in 4.0.", error: true)]
         [Browsable(false), EditorBrowsable(EditorBrowsableState.Never)]
         public int ResponseTimeout
         {
@@ -872,12 +1016,43 @@ namespace StackExchange.Redis
         }
 
         /// <summary>
-        /// The target-host to use when validating SSL certificate; setting a value here enables SSL mode.
+        /// The target host to use for SNI and certificate validation; setting a value here enables SSL mode.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// When explicitly configured, this overrides the host for every endpoint. When not, this reports the host
+        /// inferred from <see cref="EndPoints"/> by <see cref="DefaultOptionsProvider.GetSslHostFromEndpoints(EndPointCollection)"/>
+        /// (typically the common host name of the configured endpoints), which is what the configured endpoints, and any
+        /// endpoint known only by its address, use.
+        /// </para>
+        /// <para>
+        /// The exception is an endpoint discovered at runtime and advertised by host name (for example a cluster node):
+        /// unless this is explicitly configured, that endpoint uses its own host name, allowing hostname-routed clusters
+        /// to use a distinct SNI name for each node.
+        /// </para>
+        /// </remarks>
         public string? SslHost
         {
             get => sslHost ?? Defaults.GetSslHostFromEndpoints(EndPoints);
             set => sslHost = value;
+        }
+
+        /// <summary>
+        /// The TLS host name (SNI and certificate validation) for a connection to <paramref name="endpoint"/>: an explicit
+        /// <see cref="SslHost"/>; else, for a <see cref="DnsEndPoint"/> discovered at runtime, its own host; else the host
+        /// inferred from <see cref="EndPoints"/>; else the endpoint's own host or address.
+        /// </summary>
+        /// <remarks>Only meaningful on the configuration the multiplexer was created from, whose <see cref="EndPoints"/> are the configured ones.</remarks>
+        internal string ResolveTlsHostName(EndPoint endpoint)
+        {
+            var host = sslHost; // the explicit value only: the getter's inferred one isn't meant for discovered host names
+            if (host.IsNullOrWhiteSpace() && (endpoint is not DnsEndPoint || EndPoints.Contains(endpoint)))
+            {
+                // an address, or one of the configured endpoints: the provider's inferred host (as it always was, so a
+                // provider that overrides GetSslHostFromEndpoints still applies to the endpoints it was shown)
+                host = Defaults.GetSslHostFromEndpoints(EndPoints);
+            }
+            return Format.GetTlsHostName(endpoint, host);
         }
 
         /// <summary>
@@ -899,6 +1074,24 @@ namespace StackExchange.Redis
         }
 
         /// <summary>
+        /// The maximum size, in bytes, of a single reply from the server, including any nested elements and the
+        /// protocol framing; a reply that exceeds this fails the connection with
+        /// <see cref="ConnectionFailureType.ProtocolFailure"/> instead of being buffered. Zero or negative means no
+        /// configured limit.
+        /// </summary>
+        /// <remarks>
+        /// This bounds the memory a single reply can consume, including from a misbehaving or compromised server.
+        /// The default (<see cref="DefaultOptionsProvider.MaxReplySize"/>) is 2 GiB; lower it to be more cautious.
+        /// Whatever the setting, a single reply can never be larger than the largest array .NET supports (just under
+        /// 2 GiB); a larger one is a protocol failure too.
+        /// </remarks>
+        public long MaxReplySize
+        {
+            get => maxReplySize ?? Defaults.MaxReplySize;
+            set => maxReplySize = value;
+        }
+
+        /// <summary>
         /// Tie-breaker used to choose between primaries (must match the endpoint exactly).
         /// </summary>
         public string TieBreaker
@@ -910,7 +1103,7 @@ namespace StackExchange.Redis
         /// <summary>
         /// The size of the output buffer to use.
         /// </summary>
-        [Obsolete("This setting no longer has any effect, and should not be used - will be removed in 3.2.", error: true)]
+        [Obsolete("This setting no longer has any effect, and should not be used - will be removed in 4.0.", error: true)]
         [Browsable(false), EditorBrowsable(EditorBrowsableState.Never)]
         public int WriteBuffer
         {
@@ -932,13 +1125,58 @@ namespace StackExchange.Redis
             private set => CertificateValidation = value;
         }
 
+        internal EventHandler<ConnectionAttemptCompletedEventArgs>? ConnectionAttemptCompletedHandler
+        {
+            get => ConnectionAttemptCompleted;
+            private set => ConnectionAttemptCompleted = value;
+        }
+
         /// <summary>
-        /// Check configuration every n seconds (every minute by default).
+        /// How often to re-check the replication role of each connected server, in seconds (every minute by
+        /// default), or <c>0</c> to never do so.
         /// </summary>
+        /// <remarks>
+        /// Sends an <c>INFO replication</c> on each *established* interactive connection. That is how a
+        /// primary/replica change is noticed on a deployment that does not announce one, and it doubles as the
+        /// keep-alive for those sockets, which is why the interval is short.
+        /// <para>
+        /// Despite the name, this is not a topology re-read. It asks a server we are already talking to what it
+        /// says about itself, so it reveals nothing about servers we cannot reach, about endpoints that have
+        /// left the deployment, or about cluster slot ownership. <see cref="TopologyRefreshSeconds"/> is the
+        /// setting for that, and is deliberately much less frequent because it costs much more.
+        /// </para>
+        /// </remarks>
         public int ConfigCheckSeconds
         {
             get => HasValue(OptionFlags.ConfigCheckSecondsHasValue) ? configCheckSeconds : (int)Defaults.ConfigCheckInterval.TotalSeconds;
             set => SetWithValue(OptionFlags.ConfigCheckSecondsHasValue, ref configCheckSeconds, value);
+        }
+
+        /// <summary>
+        /// Re-read the deployment's topology every n seconds even when nothing has gone wrong, or <c>0</c> to
+        /// never do so (every 30 minutes by default).
+        /// </summary>
+        /// <remarks>
+        /// A backstop, not the primary mechanism. Topology is normally learned from something happening: a
+        /// redirect from a reachable node, a configuration announcement, a maintenance notification, or a
+        /// connection failing. Each of those needs *somebody* to notice, and the case none of them covers is an
+        /// endpoint that is reachable, answers a handshake, and is no longer part of the deployment - no
+        /// failure, no redirect, nothing announced.
+        /// <para>
+        /// The default is deliberately long, and each refresh is spread by up to 30 seconds of jitter, because
+        /// the cost of this is paid per client: a fleet of them re-reading configuration on the same schedule
+        /// is exactly the stampede that the failure-driven paths are careful to avoid. If you want it off, set
+        /// it to zero.
+        /// </para>
+        /// <para>
+        /// Distinct from <see cref="ConfigCheckSeconds"/>, which despite its name does not re-read topology -
+        /// it sends an <c>INFO replication</c> on an established connection to check a server's role.
+        /// </para>
+        /// </remarks>
+        public int TopologyRefreshSeconds
+        {
+            get => HasValue(OptionFlags.TopologyRefreshSecondsHasValue) ? topologyRefreshSeconds : (int)Defaults.TopologyRefreshInterval.TotalSeconds;
+            set => SetWithValue(OptionFlags.TopologyRefreshSecondsHasValue, ref topologyRefreshSeconds, value);
         }
 
         /// <summary>
@@ -972,6 +1210,7 @@ namespace StackExchange.Redis
             syncTimeout = syncTimeout,
             asyncTimeout = asyncTimeout,
             defaultVersion = defaultVersion,
+            maxReplySize = maxReplySize,
             connectTimeout = connectTimeout,
             user = user,
             sentinelUser = sentinelUser,
@@ -984,12 +1223,14 @@ namespace StackExchange.Redis
             commandMap = commandMap,
             CertificateValidationCallback = CertificateValidationCallback,
             CertificateSelectionCallback = CertificateSelectionCallback,
+            ConnectionAttemptCompletedHandler = ConnectionAttemptCompletedHandler,
             ChannelPrefix = ChannelPrefix.Clone(),
 #pragma warning disable CS0618 // Type or member is obsolete
             SocketManager = SocketManager,
 #pragma warning restore CS0618 // Type or member is obsolete
             connectRetry = connectRetry,
             configCheckSeconds = configCheckSeconds,
+            topologyRefreshSeconds = topologyRefreshSeconds,
             responseTimeout = responseTimeout,
             defaultDatabase = defaultDatabase,
             reconnectRetryPolicy = reconnectRetryPolicy,
@@ -1004,6 +1245,10 @@ namespace StackExchange.Redis
             Tunnel = Tunnel,
             LibraryName = LibraryName,
             _protocol = _protocol,
+            _maintenanceNotifications = _maintenanceNotifications,
+            _maintenanceRelaxedTimeout = _maintenanceRelaxedTimeout,
+            _maintenanceRelaxedWindowMax = _maintenanceRelaxedWindowMax,
+            _maintenancePostEventRelaxedDuration = _maintenancePostEventRelaxedDuration,
             heartbeatInterval = heartbeatInterval,
             WriteMode = WriteMode,
             CircuitBreaker = CircuitBreaker,
@@ -1092,11 +1337,22 @@ namespace StackExchange.Redis
             Append(sb, OptionKeys.ConnectRetry, OptionFlags.ConnectRetryHasValue, in connectRetry);
             Append(sb, OptionKeys.Proxy, OptionFlags.ProxyHasValue, in proxy);
             Append(sb, OptionKeys.ConfigCheckSeconds, OptionFlags.ConfigCheckSecondsHasValue, in configCheckSeconds);
+            Append(sb, OptionKeys.TopologyRefreshSeconds, OptionFlags.TopologyRefreshSecondsHasValue, in topologyRefreshSeconds);
             Append(sb, OptionKeys.ResponseTimeout, OptionFlags.ResponseTimeoutHasValue, in responseTimeout);
             Append(sb, OptionKeys.DefaultDatabase, OptionFlags.DefaultDatabaseHasValue, in defaultDatabase);
             Append(sb, OptionKeys.SetClientLibrary, OptionFlags.SetClientLibraryHasValue, OptionFlags.SetClientLibraryValue);
             Append(sb, OptionKeys.HighIntegrity, OptionFlags.HighIntegrityHasValue, OptionFlags.HighIntegrityValue);
+            if (maxReplySize is { } maxReply) Append(sb, OptionKeys.MaxReplySize, Format.ToString(maxReply));
+            Append(sb, OptionKeys.SharedSubscriptionConnection, OptionFlags.SharedSubscriptionConnectionHasValue, OptionFlags.SharedSubscriptionConnectionValue);
             if (HasValue(OptionFlags.ProtocolHasValue)) Append(sb, OptionKeys.Protocol, FormatProtocol(_protocol));
+            // only when the caller set it *and* it can be named: an inferred provider must not be baked into
+            // the string, or re-parsing would pin a choice that was only ever a guess from the endpoints
+            if (HasValue(OptionFlags.DefaultsHasValue) && defaultOptions?.Name is { } defaultsName) Append(sb, OptionKeys.Defaults, defaultsName);
+            if (HasValue(OptionFlags.MaintenanceNotificationsHasValue)) Append(sb, OptionKeys.MaintenanceNotifications, _maintenanceNotifications.ToString());
+            if (HasValue(OptionFlags.MaintenanceMovingEndpointTypeHasValue)) Append(sb, OptionKeys.MaintenanceMovingEndpointType, _maintenanceMovingEndpointType.ToString());
+            if (HasValue(OptionFlags.MaintenanceRelaxedTimeoutHasValue)) Append(sb, OptionKeys.MaintenanceRelaxedTimeout, FormatMaintenanceSeconds(_maintenanceRelaxedTimeout));
+            if (HasValue(OptionFlags.MaintenanceRelaxedWindowMaxHasValue)) Append(sb, OptionKeys.MaintenanceRelaxedWindowMax, FormatMaintenanceSeconds(_maintenanceRelaxedWindowMax));
+            if (HasValue(OptionFlags.MaintenancePostEventRelaxedDurationHasValue)) Append(sb, OptionKeys.MaintenancePostEventRelaxedDuration, FormatMaintenanceSeconds(_maintenancePostEventRelaxedDuration));
             Append(sb, OptionKeys.TcpKeepAlive, OptionFlags.TcpKeepAliveHasValue, OptionFlags.TcpKeepAliveValue);
             if (Tunnel is { IsInbuilt: true } tunnel)
             {
@@ -1105,7 +1361,8 @@ namespace StackExchange.Redis
             commandMap?.AppendDeltas(sb);
             return sb.ToString();
 
-            static string FormatProtocol(RedisProtocol protocol) => protocol switch {
+            static string FormatProtocol(RedisProtocol protocol) => protocol switch
+            {
                 RedisProtocol.Resp2 => "resp2",
                 RedisProtocol.Resp3 => "resp3",
                 _ => protocol.ToString(),
@@ -1191,6 +1448,7 @@ namespace StackExchange.Redis
             keepAlive = syncTimeout = asyncTimeout = connectTimeout = responseTimeout = connectRetry = configCheckSeconds = defaultDatabase = 0;
             sslProtocols = default;
             defaultVersion = null;
+            maxReplySize = null;
             heartbeatInterval = default;
             EndPoints.Clear();
             commandMap = null;
@@ -1212,6 +1470,8 @@ namespace StackExchange.Redis
 #endif
             Tunnel = null;
             _protocol = default;
+            _maintenanceNotifications = default;
+            _maintenanceRelaxedTimeout = _maintenanceRelaxedWindowMax = _maintenancePostEventRelaxedDuration = default;
             WriteMode = default;
             CircuitBreaker = null;
             RetryPolicy = null;
@@ -1222,7 +1482,9 @@ namespace StackExchange.Redis
             sentinelPassword = null;
         }
 
+#pragma warning disable SER309 // returned as object, but no text is produced
         object ICloneable.Clone() => Clone();
+#pragma warning restore SER309
 
         private ConfigurationOptions DoParse(string configuration, bool ignoreUnknown)
         {
@@ -1295,6 +1557,9 @@ namespace StackExchange.Redis
                         case OptionKeys.ConnectRetry:
                             ConnectRetry = OptionKeys.ParseInt32(key, value);
                             break;
+                        case OptionKeys.TopologyRefreshSeconds:
+                            TopologyRefreshSeconds = OptionKeys.ParseInt32(key, value);
+                            break;
                         case OptionKeys.ConfigCheckSeconds:
                             ConfigCheckSeconds = OptionKeys.ParseInt32(key, value);
                             break;
@@ -1337,6 +1602,12 @@ namespace StackExchange.Redis
                         case OptionKeys.HighIntegrity:
                             HighIntegrity = OptionKeys.ParseBoolean(key, value);
                             break;
+                        case OptionKeys.MaxReplySize:
+                            MaxReplySize = OptionKeys.ParseInt64(key, value);
+                            break;
+                        case OptionKeys.SharedSubscriptionConnection:
+                            SharedSubscriptionConnection = OptionKeys.ParseBoolean(key, value);
+                            break;
                         case OptionKeys.TcpKeepAlive:
                             TcpKeepAlive = OptionKeys.ParseBoolean(key, value);
                             break;
@@ -1367,6 +1638,24 @@ namespace StackExchange.Redis
                             break;
                         case OptionKeys.Protocol:
                             SetWithValue(OptionFlags.ProtocolHasValue, ref _protocol, OptionKeys.ParseRedisProtocol(key, value));
+                            break;
+                        case OptionKeys.Defaults:
+                            Defaults = OptionKeys.ParseDefaultsProvider(key, value);
+                            break;
+                        case OptionKeys.MaintenanceNotifications:
+                            SetWithValue(OptionFlags.MaintenanceNotificationsHasValue, ref _maintenanceNotifications, OptionKeys.ParseMaintenanceNotifications(key, value));
+                            break;
+                        case OptionKeys.MaintenanceMovingEndpointType:
+                            SetWithValue(OptionFlags.MaintenanceMovingEndpointTypeHasValue, ref _maintenanceMovingEndpointType, OptionKeys.ParseMaintenanceEndpointType(key, value));
+                            break;
+                        case OptionKeys.MaintenanceRelaxedTimeout:
+                            SetWithValue(OptionFlags.MaintenanceRelaxedTimeoutHasValue, ref _maintenanceRelaxedTimeout, OptionKeys.ParseMaintenanceSeconds(key, value));
+                            break;
+                        case OptionKeys.MaintenanceRelaxedWindowMax:
+                            SetWithValue(OptionFlags.MaintenanceRelaxedWindowMaxHasValue, ref _maintenanceRelaxedWindowMax, OptionKeys.ParseMaintenanceSeconds(key, value));
+                            break;
+                        case OptionKeys.MaintenancePostEventRelaxedDuration:
+                            SetWithValue(OptionFlags.MaintenancePostEventRelaxedDurationHasValue, ref _maintenancePostEventRelaxedDuration, OptionKeys.ParseMaintenanceSeconds(key, value));
                             break;
                         // Deprecated options we ignore...
                         case OptionKeys.HighPrioritySocketThreads:
@@ -1420,6 +1709,116 @@ namespace StackExchange.Redis
             set => Set(OptionFlags.ProtocolHasValue, ref _protocol, value);
         }
 
+        /// <summary>
+        /// Whether to ask servers to send maintenance notifications; note that
+        /// <see cref="MaintenanceNotificationMode.Enabled"/> means <i>required</i> and <b>rejects connections
+        /// that cannot deliver them</b> - <see cref="MaintenanceNotificationMode.Auto"/> is the best-effort
+        /// mode.
+        /// </summary>
+        /// <remarks>
+        /// Requires RESP3, and only Redis Enterprise and Redis Cloud emit them - so the default is
+        /// <see cref="MaintenanceNotificationMode.Disabled"/> rather than spending an extra handshake command
+        /// asking every server in existence a question almost none of them understand.
+        /// <para>
+        /// One exception to <see cref="MaintenanceNotificationMode.Enabled"/> meaning "reject the connection":
+        /// inside a multi-group (geo-redundant) connection the feature is not activated at all, whatever this
+        /// is set to. Combining the two is in development and not yet supported, so the connection succeeds
+        /// without it and a warning says so - failing instead would make an explicit opt-in impossible to
+        /// configure for a group. Expect the restriction to be lifted.
+        /// </para>
+        /// </remarks>
+        public MaintenanceNotificationMode MaintenanceNotifications
+        {
+            get => HasValue(OptionFlags.MaintenanceNotificationsHasValue) ? _maintenanceNotifications : Defaults.MaintenanceNotifications;
+            set => SetWithValue(OptionFlags.MaintenanceNotificationsHasValue, ref _maintenanceNotifications, value);
+        }
+
+        /// <summary>
+        /// Which form of address a server should name when it announces that an endpoint is moving.
+        /// </summary>
+        /// <remarks>
+        /// Sent as <c>moving-endpoint-type</c> on the maintenance-notification opt-in.
+        /// <see cref="MaintenanceEndpointType.ServerDefault"/> (the default) sends no preference at all, which
+        /// is what the client has always done - and every <c>MOVING</c> observed that way carried no address, so
+        /// a client that wants a named replacement should ask for one. Prefer an FQDN form under TLS: an address
+        /// cannot be validated against a certificate carrying only DNS names.
+        /// </remarks>
+        public MaintenanceEndpointType MaintenanceMovingEndpointType
+        {
+            get => HasValue(OptionFlags.MaintenanceMovingEndpointTypeHasValue)
+                ? _maintenanceMovingEndpointType
+                : Defaults.MaintenanceMovingEndpointType;
+            set
+            {
+                SetWithValue(OptionFlags.MaintenanceMovingEndpointTypeHasValue, ref _maintenanceMovingEndpointType, value);
+            }
+        }
+
+        /// <summary>
+        /// The value command timeouts are relaxed <em>to</em> while a server has announced a disruption.
+        /// </summary>
+        /// <remarks>
+        /// This is a floor, never a reduction: the effective timeout inside a window is
+        /// <c>max(configured, this)</c>, so a caller with a generous timeout keeps it. Expressed in seconds in
+        /// a configuration string (<c>maintRelaxedTimeout=10</c>), matching the cross-client contract - note
+        /// that this is unlike every other timeout here, which are milliseconds. Only command timeouts are
+        /// relaxed; keep-alive, the heartbeat and connection-failure detection are deliberately untouched, so
+        /// a server that dies mid-maintenance is still noticed on the usual schedule.
+        /// </remarks>
+        public TimeSpan MaintenanceRelaxedTimeout
+        {
+            get => HasValue(OptionFlags.MaintenanceRelaxedTimeoutHasValue) ? _maintenanceRelaxedTimeout : Defaults.MaintenanceRelaxedTimeout;
+            set => SetWithValue(OptionFlags.MaintenanceRelaxedTimeoutHasValue, ref _maintenanceRelaxedTimeout, value);
+        }
+
+        /// <summary>
+        /// The longest a relaxed window may last, however long the server said the disruption would take.
+        /// </summary>
+        /// <remarks>
+        /// A backstop for a closing notification that never arrives, and <em>our invention</em> - the
+        /// notification contract names no upper bound. A window that never closes is worse than one that
+        /// closes early, since relaxation delays the point at which a genuinely slow server surfaces as a
+        /// timeout. Expressed in seconds in a configuration string.
+        /// </remarks>
+        public TimeSpan MaintenanceRelaxedWindowMax
+        {
+            get => HasValue(OptionFlags.MaintenanceRelaxedWindowMaxHasValue)
+                ? _maintenanceRelaxedWindowMax
+                : Defaults.MaintenanceRelaxedWindowMax ?? Multiply(MaintenanceRelaxedTimeout, 3);
+            set
+            {
+                SetWithValue(OptionFlags.MaintenanceRelaxedWindowMaxHasValue, ref _maintenanceRelaxedWindowMax, value);
+            }
+        }
+
+        /// <summary>
+        /// How long to keep timeouts relaxed after a disruption reports that it has finished.
+        /// </summary>
+        /// <remarks>
+        /// Also <em>our invention</em>. A closing notification means the server-side operation completed, not
+        /// that the server is back to normal latency - and the moment after it completes is precisely when
+        /// every other client that received the same notification re-engages, so the load spike arrives
+        /// slightly after the all-clear. Does <em>not</em> apply when a window ended by hitting
+        /// <see cref="MaintenanceRelaxedWindowMax"/>: in that case nothing told us the event finished, and
+        /// extending past the backstop would defeat it. Expressed in seconds in a configuration string.
+        /// </remarks>
+        public TimeSpan MaintenancePostEventRelaxedDuration
+        {
+            get => HasValue(OptionFlags.MaintenancePostEventRelaxedDurationHasValue)
+                ? _maintenancePostEventRelaxedDuration
+                : Defaults.MaintenancePostEventRelaxedDuration ?? Multiply(MaintenanceRelaxedTimeout, 2);
+            set
+            {
+                SetWithValue(OptionFlags.MaintenancePostEventRelaxedDurationHasValue, ref _maintenancePostEventRelaxedDuration, value);
+            }
+        }
+
+        // TimeSpan * int is netstandard2.1+, so this is ticks arithmetic to keep the down-level TFMs building
+        private static TimeSpan Multiply(TimeSpan value, int factor) => TimeSpan.FromTicks(value.Ticks * factor);
+
+        private static string FormatMaintenanceSeconds(TimeSpan value)
+            => ((int)value.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
         internal BufferedStreamWriter.WriteMode WriteMode { get; set; }
 
         /// <summary>
@@ -1430,7 +1829,6 @@ namespace StackExchange.Redis
         /// <see cref="ConnectionGroupMember.CircuitBreaker"/>, else this, else
         /// <see cref="MultiGroupOptions.CircuitBreaker"/>.
         /// </remarks>
-        [Experimental(Experiments.GeoRedundantFailover, UrlFormat = Experiments.UrlFormat)]
         public CircuitBreaker? CircuitBreaker { get; set; }
 
         /// <summary>
@@ -1440,7 +1838,6 @@ namespace StackExchange.Redis
         /// <remarks>
         /// For a member of a connection group, <see cref="MultiGroupOptions.RetryPolicy"/> applies instead.
         /// </remarks>
-        [Experimental(Experiments.GeoRedundantFailover, UrlFormat = Experiments.UrlFormat)]
         public RetryPolicy? RetryPolicy { get; set; }
 
         internal bool AllowSimulateConnectionFailure

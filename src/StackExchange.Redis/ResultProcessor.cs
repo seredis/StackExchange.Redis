@@ -57,6 +57,7 @@ namespace StackExchange.Redis
             TrackSubscriptions = new TrackSubscriptionsProcessor(null),
             Tracer = new TracerProcessor(false),
             EstablishConnection = new TracerProcessor(true),
+            MaintenanceNotifications = new MaintenanceNotificationsProcessor(),
             BackgroundSaveStarted = new ExpectBasicStringProcessor(Literals.background_saving_started.Hash, startsWith: true),
             BackgroundSaveAOFStarted = new ExpectBasicStringProcessor(Literals.background_aof_rewriting_started.Hash, startsWith: true);
 
@@ -109,6 +110,8 @@ namespace StackExchange.Redis
         public static readonly ResultProcessor<ExpireResult[]> ExpireResultArray = new ExpireResultArrayProcessor();
 
         public static readonly ResultProcessor<PersistResult[]> PersistResultArray = new PersistResultArrayProcessor();
+
+        public static readonly ResultProcessor<BlessFlags> BlessFlags = new BlessFlagsProcessor();
 
         public static readonly ResultProcessor<RedisChannel[]>
             RedisChannelArrayLiteral = new RedisChannelArrayProcessor(RedisChannel.RedisChannelOptions.None);
@@ -253,7 +256,7 @@ namespace StackExchange.Redis
             SetException(message, new RedisConnectionException(fail, message.Flags, errorMessage));
 
         public static void ServerFail(Message message, RedisErrorKind kind, string errorMessage) =>
-            SetException(message, new RedisServerException(kind, message.Flags, errorMessage));
+            SetException(message, message.CreateServerException(kind, errorMessage));
 
         public static void SetException(Message? message, Exception ex)
         {
@@ -285,6 +288,9 @@ namespace StackExchange.Redis
             var copy = reader;
             if (SetResultCore(connection, message, ref reader))
             {
+                // Loading suppression expires on its own after LoadingProbeIntervalMilliseconds. Do not clear
+                // it from a successful reply: Redis answers AUTH/HELLO/INFO/ECHO/SUBSCRIBE/etc. while still
+                // loading, so a hand-maintained exclusion list would clear too early and drift from upstream.
                 bridge?.Multiplexer.Trace("Completed with success: " + copy.GetOverview() + " (" + GetType().Name + ")", ToString());
             }
             else
@@ -307,6 +313,23 @@ namespace StackExchange.Redis
                 case RedisErrorKind.WrongPass:
                     bridge?.Multiplexer.SetAuthSuspect(new RedisServerException(errorKind, message.Flags, reader.GetOverview()));
                     break;
+                case RedisErrorKind.ReadOnly:
+                    // a node we still treat as a primary says it is a replica: the role view is stale
+                    if (bridge?.ServerEndPoint is { IsReplica: false } demoted)
+                    {
+                        if (bridge.Multiplexer.IsSentinelManaged)
+                        {
+                            // Only mark the local role here; the sentinel owner's heartbeat resolves the primary
+                            // (sentinel-clients: Handle reconnections), and no reconfigure starts on this IO path.
+                            demoted.MarkAsReplicaWithoutReconfigure();
+                        }
+                        else
+                        {
+                            // no sentinel to ask: re-read roles now rather than at the periodic check (ConfigCheckSeconds)
+                            demoted.OnReadOnlyReply();
+                        }
+                    }
+                    break;
             }
 
             var server = bridge?.ServerEndPoint;
@@ -323,7 +346,7 @@ namespace StackExchange.Redis
                 log = false;
                 string[] parts = reader.ReadString()!.Split(StringSplits.Space, 3);
                 if (Format.TryParseInt32(parts[1], out int hashSlot)
-                    && Format.TryParseEndPoint(parts[2], out var endpoint)
+                    && Format.TryParseServerEndPoint(parts[2], out var endpoint)
                     && IsUnroutableRedirect(endpoint))
                 {
                     // the slot moved, but the reply does not say where to: a hostname-preferring node
@@ -340,7 +363,7 @@ namespace StackExchange.Redis
                         : "The server redirected to an endpoint that does not identify a node that can be connected to; a topology refresh has been requested. ";
                 }
                 else if (Format.TryParseInt32(parts[1], out hashSlot)
-                    && Format.TryParseEndPoint(parts[2], out endpoint))
+                    && Format.TryParseServerEndPoint(parts[2], out endpoint))
                 {
                     // Check if MOVED points to same endpoint
                     bool isSameEndpoint = Equals(server?.EndPoint, endpoint);
@@ -399,6 +422,16 @@ namespace StackExchange.Redis
                 }
             }
 
+            // a replica answering LOADING is connected but cannot serve. Take it out of selection and, when this
+            // command was willing to run elsewhere, write it there. Each further LOADING reply does the same, so
+            // a PreferReplica read walks every loading replica and then the primary. A loading primary is left
+            // selectable: it is the only legal target for a write, and the error still surfaces.
+            if (errorKind == RedisErrorKind.Loading && server is not null
+                && TryReissueAwayFromLoadingReplica(message, server))
+            {
+                return false;
+            }
+
             if (string.IsNullOrWhiteSpace(err))
             {
                 err = reader.ReadString()!;
@@ -419,6 +452,69 @@ namespace StackExchange.Redis
             }
 
             return true;
+        }
+
+        private static bool CanReissueAfterLoading(Message message)
+        {
+            // internal and NoRedirect commands (heartbeats, handshake, commands queued inside a transaction)
+            // stay on the server that answered; the transaction commands themselves must not be split across nodes
+            if (message.IsInternalCall || message is IMultiMessage) return false;
+            if ((message.Flags & CommandFlags.NoRedirect) != 0) return false;
+
+            // server-specific commands are tied to the endpoint that was asked: IServer (see RedisServer.FixFlags),
+            // a resumed SCAN cursor, CLIENT LIST, SLOWLOG etc. Re-issuing elsewhere would silently report another
+            // node's state as this one's, so the LOADING error must surface instead
+            if ((message.Flags & Message.CommandServerSpecific) != 0) return false;
+
+            switch (message.Command)
+            {
+                case RedisCommand.MULTI:
+                case RedisCommand.EXEC:
+                case RedisCommand.DISCARD:
+                case RedisCommand.WATCH:
+                case RedisCommand.UNWATCH:
+                    return false;
+                default:
+                    return true;
+            }
+        }
+
+        /// <summary>
+        /// Marks a replica that answered <c>LOADING</c> and writes <paramref name="message"/> to the next server
+        /// selection would choose now that this one is skipped.
+        /// </summary>
+        /// <returns><c>true</c> when the message was written elsewhere and must not be completed from this reply.</returns>
+        private static bool TryReissueAwayFromLoadingReplica(Message message, ServerEndPoint server)
+        {
+            if (!server.IsReplica) return false;
+
+            server.SuppressWhileLoading();
+            if (!CanReissueAfterLoading(message)) return false;
+
+            ServerEndPoint? next;
+            try
+            {
+                next = server.Multiplexer.SelectServer(message);
+            }
+            catch (Exception ex)
+            {
+                server.Multiplexer.Trace("Unable to reissue after LOADING: " + ex.Message);
+                return false;
+            }
+
+            if (next is null || ReferenceEquals(next, server)) return false;
+
+            message.SetResponseReceived();
+            message.PrepareToResend(next, false);
+#pragma warning disable CS0618 // Type or member is obsolete - same path MOVED uses to reissue from the read loop
+            var written = next.TryWriteSync(message) == WriteResult.Success;
+#pragma warning restore CS0618
+            if (written)
+            {
+                server.Multiplexer.Trace(message.Command + " re-issued after LOADING to " + next, "LOADING");
+            }
+
+            return written;
         }
 
         protected abstract bool SetResultCore(PhysicalConnection connection, Message message, ref RespReader reader);
@@ -538,6 +634,28 @@ namespace StackExchange.Redis
             private ConnectionMultiplexer.Subscription? Subscription { get; }
             public TrackSubscriptionsProcessor(ConnectionMultiplexer.Subscription? sub) => Subscription = sub;
 
+            public override bool SetResult(PhysicalConnection connection, Message message, ref RespReader reader)
+            {
+                // When the server replies with an error (e.g. BUSY, LOADING) to an unsubscribe of a retired
+                // subscription, mark it for retry on the next heartbeat/restore pass. This runs on every reply,
+                // including fire-and-forget unsubscribes that have no caller observing a task.
+                if (Subscription is { IsRetired: true } retired
+                    && message is Message.CommandChannelBase { Channel: var channel }
+                    && message.Command is RedisCommand.UNSUBSCRIBE or RedisCommand.PUNSUBSCRIBE or RedisCommand.SUNSUBSCRIBE)
+                {
+                    var copy = reader;
+                    copy.MovePastBof();
+                    if (copy.IsError && connection.BridgeCouldBeNull is { ServerEndPoint: { } ep, Multiplexer: { } muxer })
+                    {
+                        retired.RecordRetiringEndpoint(ep);
+                        retired.MarkUnsubscribeRetryNeeded();
+                        muxer.TrackRetiringSubscription(retired, channel);
+                    }
+                }
+
+                return base.SetResult(connection, message, ref reader);
+            }
+
             protected override bool SetResultCore(PhysicalConnection connection, Message message, ref RespReader reader)
             {
                 if (reader.IsAggregate)
@@ -564,10 +682,91 @@ namespace StackExchange.Redis
                                     case RedisCommand.SUBSCRIBE:
                                     case RedisCommand.SSUBSCRIBE:
                                     case RedisCommand.PSUBSCRIBE:
-                                        Subscription?.AddEndpoint(ep);
+                                        if (Subscription is { } sub && !sub.TryAdoptEndpoint(ep))
+                                        {
+                                            // the subscription is either retired (unsubscribed while this subscribe
+                                            // was in flight) or already confirmed on a different live server (stray
+                                            // from an overlapping restore, #3336); remove the server-side registration
+                                            // it created, or it would deliver stray/duplicate messages indefinitely
+                                            // (fire-and-forget: we are on the read loop, so we must not block)
+                                            if (message is Message.CommandChannelBase channelMessage
+                                                && connection.BridgeCouldBeNull?.Multiplexer is { } muxer)
+                                            {
+                                                if (sub.IsRetired)
+                                                {
+                                                    muxer.TrackRetiringSubscription(sub, channelMessage.Channel);
+                                                    if (!sub.TryConsumePendingUnsubscribe(ep))
+                                                    {
+                                                        // No unsubscribe was queued behind this in-flight subscribe;
+                                                        // issue it now (if one *was* queued, skip sending a duplicate
+                                                        // and rely on SetResult / ObserveUnsubscribeFault should it fail).
+                                                        muxer.TryUnsubscribeRetiringServer(sub, channelMessage.Channel, ep);
+                                                        if (!sub.IsConnectedAny())
+                                                        {
+                                                            muxer.UntrackRetiringSubscription(sub);
+                                                        }
+                                                    }
+                                                }
+                                                else
+                                                {
+                                                    // Stray registration on ep for a live subscription confirmed on
+                                                    // another server (#3336 / #3375 item 3): track it as a retired
+                                                    // single-node record so that if ep declines the unsubscribe (e.g.
+                                                    // BUSY), the heartbeat/restore path retries it until confirmed.
+                                                    var stray = new ConnectionMultiplexer.SingleNodeSubscription(CommandFlags.None);
+                                                    stray.TryAdoptEndpoint(ep);
+                                                    stray.MarkRetired();
+                                                    muxer.TrackRetiringSubscription(stray, channelMessage.Channel);
+                                                    muxer.TryUnsubscribeRetiringServer(stray, channelMessage.Channel, ep);
+                                                    if (!stray.IsConnectedAny())
+                                                    {
+                                                        muxer.UntrackRetiringSubscription(stray);
+                                                    }
+                                                }
+                                            }
+                                        }
+
                                         break;
                                     default:
-                                        Subscription?.TryRemoveEndpoint(ep);
+                                        if (Subscription is { } unsub)
+                                        {
+                                            unsub.TryRemoveEndpoint(ep);
+                                            var unsubMuxer = connection.BridgeCouldBeNull?.Multiplexer;
+                                            if (unsubMuxer is not null)
+                                            {
+                                                if (unsub.IsRetired && !unsub.IsConnectedAny())
+                                                {
+                                                    unsubMuxer.UntrackRetiringSubscription(unsub);
+                                                }
+
+                                                // Self-correcting unsubscribe: if an older/retired subscription's
+                                                // UNSUBSCRIBE landed on ep after a newer active subscription for the
+                                                // same channel moved onto ep (e.g. via a restore), the server has now
+                                                // dropped the channel while the active subscription still thinks it is
+                                                // on ep. Clear ep from active and re-subscribe it (fire-and-forget: we
+                                                // are on the read loop, so we must not block).
+                                                if (message is Message.CommandChannelBase unsubChannelMessage
+                                                    && unsubMuxer.TryGetSubscription(unsubChannelMessage.Channel, out var active)
+                                                    && !ReferenceEquals(active, unsub)
+                                                    && !active.IsRetired
+                                                    && active.TryRemoveEndpoint(ep))
+                                                {
+                                                    try
+                                                    {
+                                                        active.EnsureSubscribedToServer(
+                                                            unsubMuxer.DefaultSubscriber,
+                                                            unsubChannelMessage.Channel,
+                                                            CommandFlags.FireAndForget,
+                                                            internalCall: true);
+                                                    }
+                                                    catch (Exception ex)
+                                                    {
+                                                        unsubMuxer.OnInternalError(ex);
+                                                    }
+                                                }
+                                            }
+                                        }
+
                                         break;
                                 }
                             }
@@ -1151,6 +1350,22 @@ namespace StackExchange.Redis
                 // Handle HELLO command (returns array/map of key-value pairs)
                 if (message?.Command == RedisCommand.HELLO && reader.IsAggregate)
                 {
+                    // "version" means different things depending on "server": Redis (and Garnet, which presents as
+                    // "redis" and adds "garnet_version") report the Redis API version, but Valkey reports *its own*
+                    // version ("server" => "valkey", "version" => "9.1.2", while INFO still says redis_version:7.2.4),
+                    // so we can only decide what to do with "version" once the whole map has been read (#3278).
+                    bool serverIsRedis = true; // absent means redis (older servers)
+                    // "mode" and "role" describe the *server*, and only the interactive connection does discovery:
+                    // the subscription connection's handshake is HELLO alone, with no INFO to follow, so a proxy
+                    // whose HELLO disagrees with its INFO (AMR says "cluster" to one and "standalone" to the other,
+                    // #3284) would otherwise have the last word every time pub/sub reconnects on its own
+                    bool helloFromInteractive = connection.BridgeCouldBeNull?.ConnectionType == ConnectionType.Interactive;
+                    ProductVariant? helloVariant = null, vendorVariant = null;
+                    string? vendorVersion = null;
+                    // a snapshot of the "version" value (IsScalar when present), so we can read it as a Version or a
+                    // string once we know which it is
+                    RespReader helloVersion = default;
+
                     var iter = reader.AggregateChildren();
                     while (iter.MoveNext())
                     {
@@ -1166,9 +1381,40 @@ namespace StackExchange.Redis
 
                             switch (field)
                             {
-                                case HelloField.Version when iter.Value.TryParseScalar(Format.TryParseVersion!, out Version version):
-                                    server.Version = version;
-                                    Log?.LogInformationAutoConfiguredHelloServerVersion(new(server), version);
+                                case HelloField.Server:
+                                    if (iter.Value.TryParseScalar(&ProductVariantMetadata.TryParse, out ProductVariant parsedVariant))
+                                    {
+                                        helloVariant = parsedVariant;
+                                        serverIsRedis = parsedVariant is ProductVariant.Redis;
+                                    }
+                                    else
+                                    {
+                                        serverIsRedis = false;
+                                        Log?.LogInformationAutoConfiguredHelloUnknownServer(new(server), iter.Value.ReadString() ?? "");
+                                    }
+                                    break;
+                                case HelloField.Version:
+                                    helloVersion = iter.Value;
+                                    break;
+                                case HelloField.GarnetVersion:
+                                    vendorVariant = ProductVariant.Garnet;
+                                    vendorVersion = iter.Value.ReadString();
+                                    break;
+                                case HelloField.ValkeyVersion:
+                                    vendorVariant = ProductVariant.Valkey;
+                                    vendorVersion = iter.Value.ReadString();
+                                    break;
+                                case HelloField.DragonflyVersion:
+                                    vendorVariant = ProductVariant.Dragonfly;
+                                    vendorVersion = iter.Value.ReadString();
+                                    break;
+                                case HelloField.MemuraiVersion:
+                                    vendorVariant = ProductVariant.Memurai;
+                                    vendorVersion = iter.Value.ReadString();
+                                    break;
+                                case HelloField.RedictVersion:
+                                    vendorVariant = ProductVariant.Redict;
+                                    vendorVersion = iter.Value.ReadString();
                                     break;
                                 case HelloField.Proto when iter.Value.TryReadInt64(out var i64):
                                     connection.SetProtocol(i64 >= 3 ? RedisProtocol.Resp3 : RedisProtocol.Resp2);
@@ -1183,15 +1429,17 @@ namespace StackExchange.Redis
                                 // note: "mode" and "role" describe a *server*, so we only trust them when we're
                                 // talking to one directly; a proxy may answer HELLO from an arbitrary backend node
                                 // (envoy 1.39 does), and taking that at face value would flip us into cluster mode
-                                // or mark the proxy as a replica
+                                // or mark the proxy as a replica - and only from the interactive connection (above)
                                 case HelloField.Mode
-                                    when server.ServerType.SupportsAutoConfigure()
+                                    when helloFromInteractive
+                                        && server.ServerType.SupportsAutoConfigure()
                                         && iter.Value.TryParseScalar(&ServerTypeMetadata.TryParse, out ServerType serverType):
                                     server.ServerType = serverType;
                                     Log?.LogInformationAutoConfiguredHelloServerType(new(server), serverType);
                                     break;
                                 case HelloField.Role
-                                    when server.ServerType.SupportsAutoConfigure()
+                                    when helloFromInteractive
+                                        && server.ServerType.SupportsAutoConfigure()
                                         && iter.Value.TryParseScalar(&KnownRoleMetadata.TryParse, out bool isReplica):
                                     server.IsReplica = isReplica;
                                     server.RoleKnownFromHello = true; // so we don't need the key-based fallback probe
@@ -1203,6 +1451,40 @@ namespace StackExchange.Redis
                         }
                     }
 
+                    if (serverIsRedis)
+                    {
+                        // "version" is the Redis API version; a "{vendor}_version" field, if any, identifies the product
+                        Version? version;
+                        unsafe
+                        {
+                            // (the null test is for the compiler: the function-pointer form loses the NotNullWhen annotation)
+                            if (helloVersion.IsScalar && helloVersion.TryParseScalar(&Format.TryParseVersion, out version) && version is not null)
+                            {
+                                server.Version = version;
+                                Log?.LogInformationAutoConfiguredHelloServerVersion(new(server), version);
+                            }
+                        }
+                        if (vendorVariant is { } fromField && !string.IsNullOrWhiteSpace(vendorVersion))
+                        {
+                            server.SetProductVariant(fromField, vendorVersion!);
+                            Log?.LogInformationAutoConfiguredHelloProductVariant(new(server), fromField, vendorVersion!);
+                        }
+                    }
+                    else if (helloVariant is { } fromServer)
+                    {
+                        // a known non-Redis server: "version" is the vendor's own version, and the Redis API version
+                        // (if the server reports one at all) comes from INFO's redis_version
+                        var productVersion = vendorVariant == fromServer && !string.IsNullOrWhiteSpace(vendorVersion)
+                            ? vendorVersion!
+                            : helloVersion.IsScalar ? helloVersion.ReadString() : null;
+                        if (!string.IsNullOrWhiteSpace(productVersion))
+                        {
+                            server.SetProductVariant(fromServer, productVersion!);
+                            Log?.LogInformationAutoConfiguredHelloProductVariant(new(server), fromServer, productVersion!);
+                        }
+                    }
+
+                    // (an unrecognized server falls through: we can't know what its "version" means, so we leave it alone)
                     SetResult(message, true);
                     return true;
                 }
@@ -1278,7 +1560,7 @@ namespace StackExchange.Redis
                         var bridge = connection.BridgeCouldBeNull;
                         var config = Parse(connection, nodes);
 
-                        // re multi-db: https://github.com/StackExchange/StackExchange.Redis/issues/2642
+                        // re multi-db: https://github.com/seredis/StackExchange.Redis/issues/2642
                         if (bridge != null && !connection.MultiDatabasesOverride)
                         {
                             bridge.ServerEndPoint.ServerType = ServerType.Cluster;
@@ -1741,6 +2023,27 @@ namespace StackExchange.Redis
                         },
                         scalar: true);
                     SetResult(message, arr!);
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        // BLESS GET: an array of active flag names; empty (not nil) for an unblessed key
+        private sealed class BlessFlagsProcessor : ResultProcessor<BlessFlags>
+        {
+            protected override bool SetResultCore(PhysicalConnection connection, Message message, ref RespReader reader)
+            {
+                if (reader.IsAggregate && !reader.IsNull)
+                {
+                    var result = StackExchange.Redis.BlessFlags.None;
+                    var iter = reader.AggregateChildren();
+                    while (iter.MoveNext())
+                    {
+                        // tokens from a newer server that we don't model are ignored, not fatal
+                        if (iter.Value.Is("NO-EVICT"u8)) result |= StackExchange.Redis.BlessFlags.NoEvict;
+                    }
+                    SetResult(message, result);
                     return true;
                 }
                 return false;
@@ -3257,6 +3560,44 @@ The coordinates as an array of two items x,y (longitude,latitude).
                 }
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Handles the reply to the maintenance-notification opt-in, which we send speculatively: a server that
+        /// doesn't know the subcommand replies with an error, and that is an expected outcome rather than a
+        /// fault. So the error is absorbed here rather than going through the common error path, which would
+        /// raise an <see cref="ConnectionMultiplexer.ErrorMessage"/> to the consumer for something we asked for
+        /// on their behalf.
+        /// </summary>
+        private sealed class MaintenanceNotificationsProcessor : ResultProcessor<bool>
+        {
+            public override bool SetResult(PhysicalConnection connection, Message message, ref RespReader reader)
+            {
+                reader.MovePastBof();
+                var server = connection.BridgeCouldBeNull?.ServerEndPoint;
+                if (reader.IsError)
+                {
+                    server?.OnMaintenanceNotificationsRefused(connection, reader.ReadString() ?? "declined");
+                    SetResult(message, false);
+                    return true;
+                }
+
+                if (reader.IsScalar && Literals.OK.Hash.IsCS(reader.TryGetSpan(out var span) ? span : reader.Buffer(stackalloc byte[16])))
+                {
+                    server?.OnMaintenanceNotificationsAccepted(connection);
+                    SetResult(message, true);
+                    return true;
+                }
+
+                // anything else: treat as "not available" rather than a protocol fault; being liberal in what
+                // we accept matters more here than pinning an unverifiable reply shape
+                server?.OnMaintenanceNotificationsRefused(connection, $"unexpected reply: {reader.GetOverview()}");
+                SetResult(message, false);
+                return true;
+            }
+
+            protected override bool SetResultCore(PhysicalConnection connection, Message message, ref RespReader reader)
+                => throw new NotSupportedException(); // SetResult is fully overridden
         }
 
         private sealed class TracerProcessor(bool establishConnection) : ResultProcessor<bool>

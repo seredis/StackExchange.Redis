@@ -66,6 +66,15 @@ namespace StackExchange.Redis
         private ServerType serverType;
         private TracerKeyCache? tracerKeyCache;
         private volatile UnselectableFlags unselectableReasons;
+
+        /// <summary>
+        /// How long a replica that answered <c>LOADING</c> stays out of selection before a command may try it
+        /// again. A reply that proves the server is no longer loading clears this early.
+        /// </summary>
+        internal const int LoadingProbeIntervalMilliseconds = 2000;
+
+        // tick count until which this server is left out of selection because it answered LOADING; 0 means not suppressed
+        private int _loadingSuppressedUntil;
         private Version version;
 
         internal void ResetNonConnected()
@@ -111,8 +120,8 @@ namespace StackExchange.Redis
         private RedisServer? _defaultServer;
         public RedisServer GetRedisServer(object? asyncState)
             => asyncState is null
-            ? (_defaultServer ??= new RedisServer(this, null)) // reuse and memoize
-            : new RedisServer(this, asyncState);
+                ? (_defaultServer ??= new RedisServer(this, null)) // reuse and memoize
+                : new RedisServer(this, asyncState);
 
         public EndPoint EndPoint { get; }
 
@@ -142,7 +151,16 @@ namespace StackExchange.Redis
 
         public bool IsConnecting => interactive?.IsConnecting == true;
         public bool IsConnected => interactive?.IsConnected == true;
-        public bool IsSubscriberConnected => KnowOrAssumeResp3() ? IsConnected : subscription?.IsConnected == true;
+        public bool IsSubscriberConnected => SharesSubscriptionConnection() ? IsConnected : subscription?.IsConnected == true;
+
+        /// <summary>
+        /// Whether pub/sub shares the interactive connection: only under RESP3, and only when opted into via
+        /// <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>. Otherwise subscriptions get a dedicated
+        /// connection, as they always do under RESP2 - because the server classifies any connection with a live
+        /// subscription as a pub/sub client, applying the (much tighter) pub/sub output-buffer limits to it; see #3263.
+        /// </summary>
+        public bool SharesSubscriptionConnection() => Multiplexer.RawConfig.SharedSubscriptionConnection && KnowOrAssumeResp3();
+
         public bool KnowOrAssumeResp3()
         {
             var protocol = interactive?.Protocol;
@@ -152,6 +170,24 @@ namespace StackExchange.Redis
         }
 
         public bool SupportsSubscriptions => Multiplexer.CommandMap.IsAvailable(RedisCommand.SUBSCRIBE);
+
+        /// <summary>
+        /// Whether the dedicated subscription connection should be opened as part of activating this endpoint, rather
+        /// than on first use. That connection is lazy by default: it only costs a socket (and a reconnect, on every
+        /// failover) once there is something to subscribe to, which at activation time means the configuration channel,
+        /// or subscriptions that already exist (and may need to move to this endpoint).
+        /// </summary>
+        internal bool RequiresEagerSubscriptionConnection => SupportsSubscriptions && !SharesSubscriptionConnection()
+            && (Multiplexer.ConfigurationChangedChannel is not null || Multiplexer.GetSubscriptionsCount() != 0);
+
+        /// <summary>
+        /// Whether the subscription side of this endpoint is as connected as it needs to be: subscriptions are not
+        /// supported, or share the interactive connection, or the dedicated subscription connection has not been
+        /// asked for yet (it is created on demand), or it is up. This is the "second leg" check for connect waits:
+        /// an absent connection is not a disconnected one.
+        /// </summary>
+        internal bool IsSubscriberConnectedOrNotRequired
+            => !SupportsSubscriptions || SharesSubscriptionConnection() || subscription is not { IsConnected: false };
         public bool SupportsPrimaryWrites => supportsPrimaryWrites ??= !IsReplica || !ReplicaReadOnly || AllowReplicaWrites;
 
         private readonly List<TaskCompletionSource<string>> _pendingConnectionMonitors = new List<TaskCompletionSource<string>>();
@@ -214,7 +250,21 @@ namespace StackExchange.Redis
         }
 
         internal State InteractiveConnectionState => interactive?.ConnectionState ?? State.Disconnected;
-        internal State SubscriptionConnectionState => KnowOrAssumeResp3() ? InteractiveConnectionState : subscription?.ConnectionState ?? State.Disconnected;
+        internal State SubscriptionConnectionState => SharesSubscriptionConnection() ? InteractiveConnectionState : subscription?.ConnectionState ?? State.Disconnected;
+
+        /// <summary>
+        /// <see cref="SubscriptionConnectionState"/> for logs, distinguishing a dedicated subscription connection that
+        /// has simply not been needed yet (it is created on demand) from one that is down.
+        /// </summary>
+        internal string SubscriptionConnectionStateDescription
+        {
+            get
+            {
+                if (SharesSubscriptionConnection()) return InteractiveConnectionState.ToString();
+                var sub = subscription;
+                return sub is null ? "NotRequired" : sub.ConnectionState.ToString();
+            }
+        }
 
         public long OperationCount => (interactive?.OperationCount ?? 0) + (subscription?.OperationCount ?? 0);
 
@@ -232,6 +282,12 @@ namespace StackExchange.Redis
             set => SetConfig(ref isReplica, value);
         }
 
+        internal void MarkAsReplicaWithoutReconfigure()
+        {
+            Volatile.Write(ref isReplica, true);
+            ClearMemoized();
+        }
+
         public bool ReplicaReadOnly
         {
             get => replicaReadOnly;
@@ -240,7 +296,10 @@ namespace StackExchange.Redis
 
         public bool AllowReplicaWrites
         {
-            get => allowReplicaWrites;
+            get
+            {
+                return allowReplicaWrites;
+            }
             set
             {
                 allowReplicaWrites = value;
@@ -331,7 +390,22 @@ namespace StackExchange.Redis
             => !Multiplexer.ServerSelectionStrategy.OwnsAnySlot(this)
             && (subscription?.SubscriptionCount ?? 0) == 0
             && (interactive?.SubscriptionCount ?? 0) == 0
-            && GetOutstandingCount() == 0;
+            && !HasCallerWork();
+
+        /// <summary>
+        /// Whether a *caller* is waiting on anything here, which is the only kind of work that should stop us
+        /// retiring a server.
+        /// </summary>
+        /// <remarks>
+        /// Deliberately not <see cref="GetOutstandingCount"/>, which counts everything. A node the topology has
+        /// stopped listing still receives our autoconfigure probes on every pass, and nothing answers them, so
+        /// they accumulate in its backlog: measured at ~170 per pass, growing without bound. Counting those
+        /// made the node look busy *because* we were looking for it, so it could never be retired - the
+        /// precondition defeated itself in exactly the case pruning exists for. Keep-alive traffic has the same
+        /// property, and is excluded by the same test, since both set the internal-call flag.
+        /// </remarks>
+        internal bool HasCallerWork()
+            => interactive?.HasCallerWork() == true || subscription?.HasCallerWork() == true;
 
         /// <summary>
         /// Work this server still owes an answer on: written-and-awaiting-response, plus anything queued in
@@ -360,18 +434,23 @@ namespace StackExchange.Redis
             SetUnselectable(UnselectableFlags.Retiring);
             log?.LogInformationRetiringServer(new(EndPoint), reason);
 
+            // Drain what a *caller* is waiting for, not everything outstanding. Our own probes to a node that
+            // has gone away will never be answered, so draining on the total means always waiting out the full
+            // timeout before letting go - measured: a departed node accumulates our autoconfigure traffic
+            // indefinitely (500+ and climbing), so the drain never once completed early. Callers are who the
+            // drain exists for; nobody is waiting on our keep-alives.
             // Stopwatch rather than TickCount64: the latter does not exist on the down-level targets
             var watch = ValueStopwatch.StartNew();
-            int outstanding;
-            while ((outstanding = GetOutstandingCount()) > 0 && watch.ElapsedMilliseconds < drainTimeout.TotalMilliseconds)
+            while (HasCallerWork() && watch.ElapsedMilliseconds < drainTimeout.TotalMilliseconds)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(20)).ForAwait();
             }
 
-            if (outstanding > 0)
+            if (HasCallerWork())
             {
-                // deliberately reported: an abandoned command is exactly what a caller will be asking about
-                log?.LogInformationRetiringServerAbandoned(new(EndPoint), outstanding);
+                // deliberately reported: an abandoned command is exactly what a caller will be asking about.
+                // The count is the total, since that is what is actually being dropped on the floor
+                log?.LogInformationRetiringServerAbandoned(new(EndPoint), GetOutstandingCount());
             }
 
             Dispose();
@@ -395,10 +474,10 @@ namespace StackExchange.Redis
             switch (type)
             {
                 case ConnectionType.Interactive:
-                case ConnectionType.Subscription when KnowOrAssumeResp3():
-                    return interactive ?? (create ? interactive = CreateBridge(ConnectionType.Interactive, log) : null);
+                case ConnectionType.Subscription when SharesSubscriptionConnection():
+                    return interactive ?? (create ? GetOrCreateBridge(ref interactive, ConnectionType.Interactive, log) : null);
                 case ConnectionType.Subscription:
-                    return subscription ?? (create ? subscription = CreateBridge(ConnectionType.Subscription, log) : null);
+                    return subscription ?? (create ? GetOrCreateBridge(ref subscription, ConnectionType.Subscription, log) : null);
                 default:
                     return null;
             }
@@ -423,9 +502,9 @@ namespace StackExchange.Redis
                     break;
             }
 
-            return (message.IsForSubscriptionBridge && !KnowOrAssumeResp3())
-                ? subscription ??= CreateBridge(ConnectionType.Subscription, null)
-                : interactive ??= CreateBridge(ConnectionType.Interactive, null);
+            return (message.IsForSubscriptionBridge && !SharesSubscriptionConnection())
+                ? subscription ?? GetOrCreateBridge(ref subscription, ConnectionType.Subscription, null)
+                : interactive ?? GetOrCreateBridge(ref interactive, ConnectionType.Interactive, null);
         }
 
         /// <summary>
@@ -438,7 +517,7 @@ namespace StackExchange.Redis
             if (isDisposed) return false;
 
             // deliberately not via GetBridge: that consults the same expectation that got us here
-            var target = subscription ??= CreateBridge(ConnectionType.Subscription, null);
+            var target = subscription ?? GetOrCreateBridge(ref subscription, ConnectionType.Subscription, null);
             if (target is null || ReferenceEquals(target, from)) return false;
 
             target.AcceptRerouted(message);
@@ -456,13 +535,13 @@ namespace StackExchange.Redis
                 case RedisCommand.PUNSUBSCRIBE:
                 case RedisCommand.SSUBSCRIBE:
                 case RedisCommand.SUNSUBSCRIBE:
-                    if (!KnowOrAssumeResp3())
+                    if (!SharesSubscriptionConnection())
                     {
-                        return subscription ?? (create ? subscription = CreateBridge(ConnectionType.Subscription, null) : null);
+                        return subscription ?? (create ? GetOrCreateBridge(ref subscription, ConnectionType.Subscription, null) : null);
                     }
                     break;
             }
-            return interactive ?? (create ? interactive = CreateBridge(ConnectionType.Interactive, null) : null);
+            return interactive ?? (create ? GetOrCreateBridge(ref interactive, ConnectionType.Interactive, null) : null);
         }
 
         public RedisFeatures GetFeatures() => new RedisFeatures(version);
@@ -506,6 +585,7 @@ namespace StackExchange.Redis
                 {
                     Multiplexer.UpdateClusterRange(configuration);
                 }
+                Multiplexer.ApplyClusterRoles(configuration, ClusterTopology);
                 Multiplexer.Trace("Resolving genealogy...");
                 UpdateNodeRelations(configuration);
                 Multiplexer.Trace("Cluster configured");
@@ -732,7 +812,8 @@ namespace StackExchange.Redis
             try
             {
                 var tmp = GetBridge(connectionType, create: false);
-                if (tmp == null || !tmp.IsConnected || !Multiplexer.CommandMap.IsAvailable(RedisCommand.QUIT))
+                if (tmp == null || !tmp.IsConnected || !Multiplexer.CommandMap.IsAvailable(RedisCommand.QUIT)
+                    || (connectionType == ConnectionType.Subscription && ReferenceEquals(tmp, interactive))) // shared: QUIT once, via Interactive
                 {
                     return Task.CompletedTask;
                 }
@@ -758,7 +839,10 @@ namespace StackExchange.Redis
         private string? runId;
         internal string? RunId
         {
-            get => runId;
+            get
+            {
+                return runId;
+            }
             set
             {
                 // We only care about changes
@@ -899,8 +983,28 @@ namespace StackExchange.Redis
 
         internal UnselectableFlags GetUnselectableFlags() => unselectableReasons;
 
+        /// <summary>
+        /// Leave this server out of selection until <see cref="LoadingProbeIntervalMilliseconds"/> have passed.
+        /// Refreshed on every <c>LOADING</c> reply, so a replica that is still loading stays out.
+        /// </summary>
+        internal void SuppressWhileLoading()
+        {
+            var until = unchecked(Environment.TickCount + LoadingProbeIntervalMilliseconds);
+            if (until == 0) until = 1; // 0 is the "not suppressed" sentinel
+            Volatile.Write(ref _loadingSuppressedUntil, until);
+        }
+
+        private bool IsLoadingSuppressed()
+        {
+            var until = Volatile.Read(ref _loadingSuppressedUntil);
+            return until != 0 && unchecked(Environment.TickCount - until) < 0;
+        }
+
         internal bool IsSelectable(RedisCommand command, bool allowDisconnected = false)
         {
+            // Skip while the LOADING probe window is open (including a primary that was just promoted).
+            if (IsLoadingSuppressed()) return false;
+
             // Until we've connected at least once, we're going to have a DidNotRespond unselectable reason present
             var bridge = unselectableReasons == 0 || (allowDisconnected && unselectableReasons == UnselectableFlags.DidNotRespond)
                 ? GetBridge(command, true)
@@ -926,7 +1030,7 @@ namespace StackExchange.Redis
             if (bridge == interactive)
             {
                 CompletePendingConnectionMonitors("Disconnected");
-                if (Protocol is RedisProtocol.Resp3)
+                if (SharesSubscriptionConnection())
                 {
                     Multiplexer.UpdateSubscriptions();
                 }
@@ -969,6 +1073,94 @@ namespace StackExchange.Redis
             return Task.CompletedTask;
         }
 
+        /// <summary>
+        /// How many consecutive failures to connect justify re-reading the topology.
+        /// </summary>
+        /// <remarks>
+        /// Three: enough to rule out a single transient refusal, few enough that recovery is seconds. The
+        /// number matters less than that there *is* one - the failure this addresses lasted 37 hours.
+        /// </remarks>
+        private const int ConnectFailuresBeforeRefresh = 3;
+
+        private int _lastConnectFailureRefreshTicks;
+
+        /// <summary>
+        /// Called when a connection attempt to this endpoint has failed, with the consecutive failure count.
+        /// </summary>
+        /// <remarks>
+        /// The gap this closes: every existing path that re-reads the topology needs somebody *else* to notice
+        /// first - a notification, a <c>MOVED</c> from a reachable node, a peer's config broadcast. A client
+        /// with quiet healthy connections and one endpoint that only ever refuses has nobody to tell it, so it
+        /// dials the dead address indefinitely. That is not hypothetical: a customer's client did exactly that
+        /// for 37 hours across a Redis Cloud node replacement.
+        /// <para>
+        /// Rate-limited to <see cref="ConfigurationOptions.ConfigCheckSeconds"/>, deliberately reusing the
+        /// knob that already means "how often may we re-read configuration" rather than inventing one. The
+        /// limit is the part that makes this safe: the existing gate exists to stop a stampede - a dead
+        /// endpoint, times a retry loop, times every client in a fleet, each issuing <c>CLUSTER NODES</c> - and
+        /// removing the gate without replacing the restraint would trade a stuck client for a thundering herd.
+        /// </para>
+        /// <para>
+        /// It repeats rather than firing once, because one refresh is not guaranteed to help: the topology may
+        /// not have been updated server-side yet. A permanently dead endpoint therefore prompts a re-read at
+        /// most once per interval until something changes, which is what makes recovery eventual rather than
+        /// lucky.
+        /// </para>
+        /// <para>
+        /// Not under sentinel: there, the sentinel owner follows the topology (see the comment in the body).
+        /// </para>
+        /// </remarks>
+        internal void OnRepeatedConnectFailure(int consecutiveFailures)
+        {
+            if (consecutiveFailures < ConnectFailuresBeforeRefresh || isDisposed) return;
+
+            // nothing to learn about an endpoint we have already decided to let go of
+            if ((unselectableReasons & UnselectableFlags.Retiring) != 0) return;
+
+            // Under sentinel, sentinel is what can say a node has gone, not a re-read of the endpoints we already hold;
+            // the sentinel owner's replica reconcile and primary recovery act on it. A re-read here would not merely be
+            // wasted: it dials this same dead node, so it holds the reconfigure gate for up to a connect timeout, and
+            // repeated every interval that starves the replica reconcile - which stands aside while the gate is held -
+            // so the dead replica is never retired.
+            if (Multiplexer.IsSentinelManaged) return;
+
+            var interval = Math.Max(Multiplexer.RawConfig.ConfigCheckSeconds, 5) * 1000;
+            var now = Environment.TickCount;
+            var last = Volatile.Read(ref _lastConnectFailureRefreshTicks);
+            if (last != 0 && unchecked(now - last) < interval) return;
+
+            if (Interlocked.CompareExchange(ref _lastConnectFailureRefreshTicks, NudgeFromZeroTicks(now), last) != last) return;
+
+            Multiplexer.Logger?.LogInformationRefreshingAfterConnectFailures(new(this), consecutiveFailures);
+            Multiplexer.ReconfigureIfNeeded(EndPoint, fromBroadcast: false, $"{consecutiveFailures} consecutive connect failures");
+        }
+
+        /// <summary>Zero means "never", so a tick count that lands on it moves by one.</summary>
+        private static int NudgeFromZeroTicks(int ticks) => ticks == 0 ? 1 : ticks;
+
+        /// <summary>
+        /// Subscribes to the configuration-change broadcast on a RESP3 interactive connection that is shared with
+        /// pub/sub (<see cref="ConfigurationOptions.SharedSubscriptionConnection"/>). Then there is no separate
+        /// subscription connection, and so no subscription handshake - which is where a dedicated subscription
+        /// connection subscribes to it. Left at that, the channel would silently have no subscriber, and the manual
+        /// <c>PUBLISH</c> that clients have long used to announce a topology change would reach nobody.
+        /// </summary>
+        /// <remarks>
+        /// Done once the connection is known to be RESP3 rather than as part of the handshake: a connection
+        /// that fell back to RESP2 must not be put into subscriber mode.
+        /// </remarks>
+        private void SubscribeToConfigurationChannel(PhysicalBridge bridge)
+        {
+            var channel = Multiplexer.ConfigurationChangedChannel;
+            if (channel is null || !SupportsSubscriptions || !Multiplexer.CommandMap.IsAvailable(RedisCommand.SUBSCRIBE)) return;
+
+            var msg = Message.Create(-1, CommandFlags.FireAndForget, RedisCommand.SUBSCRIBE, RedisChannel.Literal(channel));
+            msg.SetSource(ResultProcessor.TrackSubscriptions, null);
+#pragma warning disable CS0618 // Type or member is obsolete
+            bridge.TryWriteSync(msg, isReplica);
+#pragma warning restore CS0618
+        }
+
         internal void OnFullyEstablished(PhysicalConnection connection, string source)
         {
             try
@@ -981,22 +1173,38 @@ namespace StackExchange.Redis
 
                     // is *this specific* connection using RESP3? (without reference to config preferences)
                     bool isResp3 = connection?.Protocol is >= RedisProtocol.Resp3;
-                    if (bridge == subscription || isResp3)
+                    // and if so, is pub/sub sharing it? (if not, subscriptions live on a dedicated connection)
+                    bool shared = isResp3 && bridge == interactive && Multiplexer.RawConfig.SharedSubscriptionConnection;
+
+                    if (connection is not null && bridge == interactive)
+                    {
+                        ReconcileMaintenanceNotifications(connection);
+                    }
+                    if (bridge == subscription || shared)
                     {
                         // Note: this MUST be fire and forget, because we might be in the middle of a Sync processing
                         // TracerProcessor which is executing this line inside a SetResultCore().
                         // Since we're issuing commands inside a SetResult path in a message, we'd create a deadlock by waiting.
                         Multiplexer.EnsureSubscriptions(CommandFlags.FireAndForget);
+                        if (shared)
+                        {
+                            SubscribeToConfigurationChannel(bridge);
+                        }
                     }
-                    else if (SupportsSubscriptions && Multiplexer.RawConfig.Protocol > RedisProtocol.Resp2)
+                    else if (bridge == interactive && !isResp3
+                        && Multiplexer.RawConfig.SharedSubscriptionConnection && Multiplexer.RawConfig.Protocol > RedisProtocol.Resp2
+                        && RequiresEagerSubscriptionConnection)
                     {
-                        // interactive, and we wanted RESP3+, but we didn't get it; spin up pub/sub
+                        // interactive, and we wanted to share it with pub/sub under RESP3+, but we didn't get it; spin up
+                        // pub/sub if there is something for it to do (when not sharing, ActivateServer has already done so, as
+                        // under RESP2); otherwise it gets created on first use, like any other dedicated subscription connection
                         Activate(ConnectionType.Subscription, null);
                     }
-                    if (IsConnected && (IsSubscriberConnected || !SupportsSubscriptions || isResp3))
+                    if (IsConnected && (shared || IsSubscriberConnectedOrNotRequired))
                     {
-                        // Only connect on the second leg - we can accomplish this by checking both
-                        // Or the first leg, if we're only making 1 connection because subscriptions aren't supported
+                        // Only complete on the second leg - we can accomplish this by checking both
+                        // Or the first leg, if we're only making 1 connection: because subscriptions aren't supported,
+                        // or share this connection, or because the dedicated subscription connection hasn't been needed yet
                         CompletePendingConnectionMonitors(source);
                     }
 
@@ -1041,6 +1249,72 @@ namespace StackExchange.Redis
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Issues <c>INFO replication</c> without ever blocking the calling thread on the write lock: it is written
+        /// inline if the lock is free, and otherwise once the lock is released. For callers on the read loop, which
+        /// must not wait for a writer that may itself be waiting for replies (see <see cref="CheckInfoReplication"/>
+        /// for the blocking form, which is only safe off the read loop).
+        /// </summary>
+        internal void CheckInfoReplicationWithoutBlocking()
+        {
+            var pending = CheckInfoReplicationAsync();
+            if (!pending.IsCompletedSuccessfully)
+            {
+                pending.AsTask().RedisFireAndForget();
+            }
+        }
+
+        internal async ValueTask<bool> CheckInfoReplicationAsync()
+        {
+            if (!version.IsAtLeast(RedisFeatures.v2_8_0) || !Multiplexer.CommandMap.IsAvailable(RedisCommand.INFO)
+                || GetBridge(ConnectionType.Interactive, false) is not PhysicalBridge bridge) return false;
+
+            var msg = Message.Create(-1, CommandFlags.FireAndForget | CommandFlags.NoRedirect, RedisCommand.INFO, RedisLiterals.replication);
+            msg.SetInternalCall();
+            msg.SetSource(ResultProcessor.AutoConfigure, null);
+            if (await bridge.TryWriteAsync(msg, isReplica, bypassBacklog: true).ForAwait() != WriteResult.Success) return false;
+            lastInfoReplicationCheckTicks = Environment.TickCount;
+            ResetExponentiallyReplicationCheck();
+            return true;
+        }
+
+        /// <summary>
+        /// Called when this node refuses a command with <c>READONLY</c>. If we are still treating it as a primary,
+        /// our view of the roles is stale: typically a switch with no dropped connection (<c>REPLICAOF</c>), which
+        /// otherwise goes unnoticed until the next periodic <c>INFO replication</c> - and every write until then is
+        /// refused. Not used for a sentinel-managed connection, which marks the node as a replica and lets the sentinel
+        /// heartbeat resolve the primary instead.
+        /// </summary>
+        /// <remarks>
+        /// Re-reads the role of every connected node, not just this one: if it was demoted, another node was
+        /// presumably promoted, and we already think that one is a replica - a reconfigure does not re-read the role
+        /// of a node it is already connected to, so it would find no primary. A role change then triggers the usual
+        /// reconfigure. At most once a second per multiplexer, since every refused write reports here.
+        /// </remarks>
+        internal void OnReadOnlyReply()
+        {
+            // a known replica refusing a write is expected; and cluster replicas answer MOVED, not READONLY
+            if (isReplica || isDisposed || serverType == ServerType.Cluster) return;
+            if (!Multiplexer.TryClaimReadOnlyRoleCheck()) return;
+
+            Multiplexer.Logger?.LogInformationReadOnlyFromPrimary(new(this));
+
+            // off the read loop: this runs while processing a reply
+            ThreadPool.QueueUserWorkItem(
+                static state =>
+                {
+                    var muxer = (ConnectionMultiplexer)state!;
+                    foreach (var server in muxer.GetServerSnapshot())
+                    {
+                        if (server.ServerType != ServerType.Sentinel && server.IsConnected && !server.IsDisposed)
+                        {
+                            server.CheckInfoReplication();
+                        }
+                    }
+                },
+                Multiplexer);
         }
 
         private int lastInfoReplicationCheckTicks;
@@ -1217,13 +1491,39 @@ namespace StackExchange.Redis
             return default;
         }
 
-        private PhysicalBridge? CreateBridge(ConnectionType type, ILogger? log)
+        /// <summary>
+        /// Lazily creates (and starts connecting) the bridge in <paramref name="field"/>, safely against a concurrent
+        /// caller doing the same - e.g. <c>ActivateServer</c> on the caller's thread racing <c>OnFullyEstablished</c>
+        /// on an IO thread.
+        /// </summary>
+        /// <remarks>
+        /// The bridge is published to <paramref name="field"/> <i>before</i> it starts connecting, and only the
+        /// winner of the publish connects. Connecting first lets the handshake complete before the field is set
+        /// (against a fast server, or when this thread is descheduled), and the completion paths identify the
+        /// connection by comparing its bridge with these fields (<see cref="OnFullyEstablished"/>): an interactive
+        /// connection that is not yet <c>interactive</c> skips its per-connection setup, such as reconciling the
+        /// maintenance-notification opt-in - leaving a refused <see cref="MaintenanceNotificationMode.Enabled"/>
+        /// connection usable, or a RESP2 downgrade reported as having notifications. Publishing first also means a
+        /// lost race never opens a connection only to close it again.
+        /// </remarks>
+        private PhysicalBridge? GetOrCreateBridge(ref PhysicalBridge? field, ConnectionType type, ILogger? log)
         {
+            var existing = Volatile.Read(ref field);
+            if (existing is not null) return existing;
+
             if (Multiplexer.IsDisposed) return null;
+            var created = new PhysicalBridge(this, type, Multiplexer.TimeoutMilliseconds);
+
+            existing = Interlocked.CompareExchange(ref field, created, null);
+            if (existing is not null)
+            {
+                created.Dispose(); // lost the race: use the winner; this one never connected
+                return existing;
+            }
+
             Multiplexer.Trace(type.ToString());
-            var bridge = new PhysicalBridge(this, type, Multiplexer.TimeoutMilliseconds);
-            bridge.TryConnect(log);
-            return bridge;
+            created.TryConnect(log);
+            return created;
         }
 
         /// <summary>
@@ -1296,6 +1596,10 @@ namespace StackExchange.Redis
                 // forget what the previous connection's HELLO told us; re-established below, if this one repeats it
                 // (the subscription handshake is deliberately left out of this: it doesn't do the discovery step)
                 RoleKnownFromHello = false;
+
+                // likewise per-connection: re-armed from this handshake's reply, if we ask
+                _maintenanceNotificationsActive = _maintenanceNotificationsRequested = false;
+                _maintenanceNotificationsRefusal = null;
             }
 
             // HELLO serves two purposes: negotiating RESP3, and reporting details we would otherwise need INFO or
@@ -1387,6 +1691,35 @@ namespace StackExchange.Redis
                 msg = Message.Create(-1, CommandFlags.FireAndForget | Message.NoFlushFlag, RedisCommand.CLIENT, RedisLiterals.ID);
                 msg.SetInternalCall();
                 await WriteDirectOrQueueFireAndForgetAsync(connection, msg, autoConfig ??= ResultProcessor.AutoConfigureProcessor.Create(log)).ForAwait();
+
+                // A suppressed opt-in has to be visible: a caller who wrote maintNotifications=Enabled asked for
+                // a guarantee and is not getting it, and the alternative to saying so is a deployment where
+                // the feature is silently absent and nothing explains why.
+                if (isInteractive && Multiplexer.IsGroupMember
+                    && Multiplexer.RawConfig.MaintenanceNotifications != MaintenanceNotificationMode.Disabled)
+                {
+                    log?.LogWarningMaintenanceNotificationsSuppressedForGroup(
+                        new(this), Multiplexer.RawConfig.MaintenanceNotifications);
+                }
+
+                if (ShouldRequestMaintenanceNotifications(isInteractive, negotiateResp3))
+                {
+                    _maintenanceNotificationsRequested = true;
+                    // speculative in the same way as the AUTH above: we don't yet know what HELLO negotiated,
+                    // so we ask whenever we asked for RESP3, and ReconcileMaintenanceNotifications sorts out a
+                    // downgrade once the reply has been processed. A bare ON is explicitly valid: the server
+                    // then picks the endpoint type, which is what we want until we derive one ourselves.
+                    log?.LogInformationRequestingMaintenanceNotifications(new(this), MaintenanceMode);
+
+                    // A bare ON leaves the endpoint type to the server, and every MOVING observed that way
+                    // carried no address at all - so when a caller asks for a specific form, say so.
+                    var endpointType = MaintenanceMovingEndpointTypeLiteral(connection);
+                    msg = endpointType.IsNull
+                        ? Message.Create(-1, CommandFlags.FireAndForget | Message.NoFlushFlag, RedisCommand.CLIENT, RedisLiterals.MAINT_NOTIFICATIONS, RedisLiterals.ON)
+                        : Message.Create(-1, CommandFlags.FireAndForget | Message.NoFlushFlag, RedisCommand.CLIENT, [RedisLiterals.MAINT_NOTIFICATIONS, RedisLiterals.ON, RedisLiterals.moving_endpoint_type, endpointType]);
+                    msg.SetInternalCall();
+                    await WriteDirectOrQueueFireAndForgetAsync(connection, msg, ResultProcessor.MaintenanceNotifications).ForAwait();
+                }
             }
 
             var bridge = connection.BridgeCouldBeNull;

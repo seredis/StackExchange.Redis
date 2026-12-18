@@ -1,0 +1,274 @@
+/* Documentation chrome layered on top of jekyll-theme-cayman. Kept additive and scoped to
+   the classes below so future Cayman stylesheet updates still flow through unchanged. */
+
+:root {
+  --docs-sidebar-width: 260px;
+  --docs-accent: #157878;
+}
+
+body {
+  padding-left: var(--docs-sidebar-width);
+  transition: padding-left 0.2s ease;
+}
+
+body.docs-nav-collapsed {
+  --docs-sidebar-width: 0px;
+}
+
+/* Desktop: a fixed sidebar that can be collapsed from the header button. */
+.docs-sidebar {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  width: var(--docs-sidebar-width);
+  overflow-y: auto;
+  background: #fff;
+  border-right: 1px solid #e5e5e5;
+  transition: width 0.2s ease, transform 0.2s ease;
+}
+
+body.docs-nav-collapsed .docs-sidebar {
+  transform: translateX(-100%);
+  border-right: 0;
+}
+
+.docs-nav-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-start;
+  padding: 0.5rem;
+  background: #fff;
+}
+
+.docs-nav-close,
+.docs-nav-open {
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0 0.4rem;
+  border: 1px solid #d5d5d5;
+  border-radius: 4px;
+  background: #fff;
+  color: var(--docs-accent);
+  cursor: pointer;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.docs-nav-close:hover,
+.docs-nav-close:focus,
+.docs-nav-open:hover,
+.docs-nav-open:focus {
+  border-color: var(--docs-accent);
+  background: #eaf4f4;
+}
+
+.docs-nav-open {
+  position: fixed;
+  top: 1rem;
+  left: 0.5rem;
+  z-index: 25;
+  display: none;
+}
+
+.docs-nav {
+  padding: 0.5rem 0 3rem;
+}
+
+.docs-nav-heading {
+  margin: 1.5rem 1.25rem 0.5rem;
+  color: #6b7780;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.docs-nav-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-nav-list li {
+  margin: 0;
+  padding: 0;
+}
+
+.docs-nav-list a {
+  display: block;
+  padding: 0.4rem 1.25rem;
+  border-left: 3px solid transparent;
+  color: #31434b;
+  font-size: 0.92rem;
+  line-height: 1.35;
+  text-decoration: none;
+}
+
+.docs-nav-list a:hover,
+.docs-nav-list a:focus {
+  background: #f2f7f7;
+  color: var(--docs-accent);
+  text-decoration: none;
+}
+
+.docs-nav-list a[aria-current="page"] {
+  border-left-color: var(--docs-accent);
+  background: #eaf4f4;
+  color: var(--docs-accent);
+  font-weight: 700;
+}
+
+.docs-nav-toggle {
+  position: absolute;
+  top: 1.1rem;
+  right: 1.5rem;
+  z-index: 30;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  cursor: pointer;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.docs-nav-toggle:hover,
+.docs-nav-toggle:focus {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.docs-nav-toggle-icon::before {
+  content: "\2630"; /* hamburger */
+}
+
+@media (min-width: 901px) {
+  /* Desktop controls live at the left edge: × inside the panel, » when it is collapsed. */
+  .docs-nav-toggle {
+    display: none;
+  }
+
+  body.docs-nav-collapsed .docs-nav-open {
+    display: block;
+  }
+
+  .main-content {
+    padding-left: 3rem;
+    padding-right: 3rem;
+  }
+}
+
+.docs-nav-scrim {
+  display: none;
+}
+
+/* Mobile / tablet: the same sidebar becomes an off-canvas drawer. */
+@media (max-width: 900px) {
+  body {
+    padding-left: 0;
+  }
+
+  .docs-sidebar {
+    width: min(280px, 85vw);
+    transform: translateX(-100%);
+    box-shadow: 2px 0 12px rgba(0, 0, 0, 0.2);
+  }
+
+  body.docs-nav-open .docs-sidebar {
+    transform: translateX(0);
+  }
+
+  body.docs-nav-open .docs-nav-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 15;
+    background: rgba(0, 0, 0, 0.4);
+  }
+
+  .docs-nav-toggle {
+    top: 0.9rem;
+    right: 1rem;
+  }
+
+  .docs-nav-close,
+  .docs-nav-open {
+    display: none;
+  }
+}
+
+/* Previous / next links at the foot of each page. */
+.main-content .docs-pager {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 3rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid #e5e5e5;
+}
+
+.main-content .docs-pager-link {
+  flex: 1 1 12rem;
+  max-width: 48%;
+  padding: 0.85rem 1.1rem;
+  border: 1px solid #d5d5d5;
+  border-radius: 4px;
+  color: #31434b;
+  text-decoration: none;
+}
+
+.main-content .docs-pager-link.next {
+  margin-left: auto;
+  text-align: right;
+}
+
+.main-content .docs-pager-link:hover,
+.main-content .docs-pager-link:focus {
+  border-color: var(--docs-accent);
+  color: var(--docs-accent);
+  text-decoration: none;
+}
+
+.docs-pager-label {
+  display: block;
+  color: var(--docs-accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.docs-pager-title {
+  display: block;
+  margin-top: 0.25rem;
+  font-weight: 700;
+}
+
+@media (max-width: 600px) {
+  .main-content .docs-pager {
+    flex-direction: column;
+  }
+
+  .main-content .docs-pager-link {
+    flex: 0 0 auto;
+    max-width: none;
+  }
+
+  .main-content .docs-pager-link.next {
+    margin-left: 0;
+    text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body,
+  .docs-sidebar {
+    transition: none;
+  }
+}

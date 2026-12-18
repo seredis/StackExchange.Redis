@@ -12,12 +12,15 @@ The split to keep:
 - `notes/` — internal handover material. Not built, not published, not indexed.
 
 Notes are grouped by topic in a subdirectory, and the files inside are named for their content
-rather than repeating the topic — `notes/otel/findings.md`, not `notes/otel/otel-findings.md`.
+rather than repeating the topic — `notes/lag-aware/findings.md`, not
+`notes/lag-aware/lag-aware-findings.md`.
 
 When something in here graduates into advice for users, write it up in `docs/` and leave the note
 as the record of *why*.
 
 ## Topics
 
+- [`lag-aware/`](lag-aware/) — Redis Enterprise lag-aware availability checks, and whether they
+  belong in the geo-redundant failover health checks.
 - [`otel/`](otel/) — OpenTelemetry: what the ecosystem does today, and the plan for in-box
   traces and metrics.

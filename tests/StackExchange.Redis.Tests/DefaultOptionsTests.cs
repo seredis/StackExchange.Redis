@@ -87,19 +87,162 @@ public class DefaultOptionsTests(ITestOutputHelper output) : TestBase(output)
     }
 
     [Theory]
-    [InlineData(RedisProtocol.Resp2)]
-    [InlineData(RedisProtocol.Resp3)]
-    public async Task AzureManagedRedisConnectsWithoutSubscriptionConnection(RedisProtocol protocol)
+    [InlineData("amr", typeof(AzureManagedRedisOptionsProvider))]
+    [InlineData("AMR", typeof(AzureManagedRedisOptionsProvider))] // names are case-insensitive, like every other key
+    [InlineData("azure", typeof(AzureOptionsProvider))]
+    [InlineData("rediscloud", typeof(RedisCloudOptionsProvider))]
+    [InlineData("enterprise", typeof(RedisEnterpriseOptionsProvider))]
+    public void DefaultsProviderCanBeNamedInAConfigurationString(string name, Type expected)
+    {
+        // the on-premise case is why this exists: an Enterprise cluster has whatever DNS its operator gave it,
+        // so IsMatch can never recognize it, and until now the only way to select a provider was to write code
+        var options = ConfigurationOptions.Parse($"localhost,defaults={name}");
+        Assert.IsType(expected, options.Defaults);
+
+        // and it round-trips, because it was chosen rather than inferred
+        var text = options.ToString();
+        Output.WriteLine(text);
+        Assert.Contains($"defaults={name.ToLowerInvariant()}", text);
+        Assert.IsType(expected, ConfigurationOptions.Parse(text).Defaults);
+    }
+
+    [Fact]
+    public void ProviderToStringPrefersTheName()
+    {
+        // for logs: "amr" rather than a namespace-qualified type name
+        Assert.Equal("amr", new AzureManagedRedisOptionsProvider().ToString());
+        Assert.Equal("enterprise", new RedisEnterpriseOptionsProvider().ToString());
+
+        // ...and an unnameable one still says something useful, which is exactly why serialization tests
+        // Name rather than ToString: this is never null
+        var custom = new TestOptionsProvider(".custom");
+        Assert.Null(custom.Name);
+        Assert.Contains(nameof(TestOptionsProvider), custom.ToString());
+    }
+
+    [Fact]
+    public void UnknownDefaultsProviderNameIsRejectedWithTheAlternatives()
+    {
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => ConfigurationOptions.Parse("localhost,defaults=sideways"));
+        Output.WriteLine(ex.Message);
+        Assert.Contains("enterprise", ex.Message); // the message lists what it would have accepted
+        Assert.Contains("rediscloud", ex.Message);
+    }
+
+    [Fact]
+    public void AnInferredDefaultsProviderIsNotSerialized()
+    {
+        // the trap this guards: the Defaults getter memoizes an inferred provider into the same field an
+        // explicit set writes, so without tracking *how* it got there, merely reading the property would make
+        // an endpoint-derived guess look like a decision - and re-parsing the string would then pin it
+        var options = ConfigurationOptions.Parse("contoso.cloud.redislabs.com");
+        Assert.IsType<RedisCloudOptionsProvider>(options.Defaults); // inferred, and memoized by that read
+
+        Assert.DoesNotContain("defaults=", options.ToString());
+        Assert.DoesNotContain("defaults=", options.Clone().ToString());
+    }
+
+    [Fact]
+    public void AnExplicitDefaultsProviderSurvivesCloning()
+    {
+        var options = ConfigurationOptions.Parse("localhost,defaults=enterprise");
+        var clone = options.Clone();
+
+        Assert.IsType<RedisEnterpriseOptionsProvider>(clone.Defaults);
+        Assert.Contains("defaults=enterprise", clone.ToString());
+    }
+
+    [Fact]
+    public void AnUnnameableProviderIsNotSerializedEvenWhenExplicit()
+    {
+        // a custom provider is still perfectly usable in code; it just cannot be expressed as a string, the
+        // same way an inbuilt tunnel can be and a custom one cannot
+        var options = ConfigurationOptions.Parse("localhost");
+        options.Defaults = new TestOptionsProvider(".unnameable");
+
+        Assert.Null(options.Defaults.Name);
+        Assert.DoesNotContain("defaults=", options.ToString());
+    }
+
+    [Theory]
+    [InlineData("redis-12345.c1.eu-west-1-2.ec2.cloud.redislabs.com")]
+    [InlineData("contoso.CLOUD.REDISLABS.COM")] // case-insensitive, as the sibling providers are
+    [InlineData("redis-12345.c1.us-east-1-2.ec2.cloud.redis.io")] // newer routing scheme
+    [InlineData("contoso.redislabs.com")] // older subscriptions, addressed directly
+    public void IsMatchOnRedisCloudDomain(string hostName)
+    {
+        var epc = new EndPointCollection(new List<EndPoint>() { new DnsEndPoint(hostName, 0) });
+        var provider = DefaultOptionsProvider.GetProvider(epc);
+        Assert.IsType<RedisCloudOptionsProvider>(provider);
+    }
+
+    [Fact]
+    public void RedisCloudDoesNotInheritTheAzureManagedAssumptions()
+    {
+        // the two deployments look similar and are not: AMR is TLS-only with a 7.4 floor, Redis Cloud is
+        // neither, so copying those two would break plaintext databases and over-claim the server version
+        var epc = new EndPointCollection(new List<EndPoint>() { new DnsEndPoint("contoso.cloud.redislabs.com", 0) });
+        var cloud = DefaultOptionsProvider.GetProvider(epc);
+        var amr = new AzureManagedRedisOptionsProvider();
+
+        Assert.True(amr.GetDefaultSsl(epc));
+        Assert.False(cloud.GetDefaultSsl(epc));
+        Assert.Equal(RedisFeatures.v7_4_0, amr.DefaultVersion);
+        Assert.Equal(DefaultOptionsProvider.BaseDefaultVersion, cloud.DefaultVersion);
+
+        // ...but it does share the parts that are about being a proxied, hosted deployment
+        Assert.Equal(RedisProtocol.Resp3, cloud.Protocol);
+        Assert.Equal("", cloud.ConfigurationChannel);
+        Assert.False(cloud.AbortOnConnectFail);
+    }
+
+    [Theory]
+    [InlineData("contoso.redis.azure.net", MaintenanceNotificationMode.Auto)] // AMR
+    [InlineData("contoso.cloud.redislabs.com", MaintenanceNotificationMode.Auto)] // Redis Cloud
+    [InlineData("contoso.redis.cache.windows.net", MaintenanceNotificationMode.Disabled)] // classic Azure: stays off
+    [InlineData("contoso.example.com", MaintenanceNotificationMode.Disabled)] // and so does anything unrecognized
+    public void MaintenanceNotificationDefaultPerProvider(string hostName, MaintenanceNotificationMode expected)
+    {
+        // The recognized hosted families enlist automatically, which is the whole point of the providers: a
+        // connection string that names nothing but the hostname gets the feature. Auto rather than Enabled so
+        // that a deployment which cannot deliver keeps working - the opt-in is refused and the feature stays
+        // off. The last two rows stay Disabled because nothing recognizes them either way, and they are what
+        // stops this test passing merely because everything returns the same answer.
+        var epc = new EndPointCollection(new List<EndPoint>() { new DnsEndPoint(hostName, 0) });
+        var provider = DefaultOptionsProvider.GetProvider(epc);
+        Output.WriteLine($"{hostName} -> {provider.GetType().Name}");
+        Assert.Equal(expected, provider.MaintenanceNotifications);
+
+        // ...and it arrives through the options, not just off the provider
+        var options = new ConfigurationOptions { EndPoints = { new DnsEndPoint(hostName, 0) } };
+        Assert.Equal(expected, options.MaintenanceNotifications);
+    }
+
+    /// <summary>
+    /// A dedicated subscription connection unless pub/sub is explicitly allowed to share the RESP3 interactive one;
+    /// either way the interactive connection must not be left subscribed (and so classed as pub/sub by the server).
+    /// The dedicated connection is lazy: with nothing to subscribe to (AMR disables the configuration channel), a
+    /// client that never uses pub/sub is a single "normal" connection, and the second socket only appears on first use.
+    /// </summary>
+    [Theory]
+    [InlineData(RedisProtocol.Resp2, false)]
+    [InlineData(RedisProtocol.Resp3, false)]
+    [InlineData(RedisProtocol.Resp2, true)]
+    [InlineData(RedisProtocol.Resp3, true)]
+    public async Task AzureManagedRedisConnectionCount(RedisProtocol protocol, bool sharedSubscriptionConnection)
     {
         using var serverObj = new InProcessTestServer(Output, new DnsEndPoint("contoso.redis.azure.net", 10000), useSsl: true);
         var config = serverObj.GetClientConfig();
         config.ClientName = Guid.NewGuid().ToString().Replace("-", "");
         config.Protocol = protocol;
+        config.SharedSubscriptionConnection = sharedSubscriptionConnection;
+        Assert.Equal("", config.ConfigurationChannel); // the premise: nothing to subscribe to at startup
 
         await using var conn = await ConnectionMultiplexer.ConnectAsync(config, Writer);
 
         var server = conn.GetServer(conn.GetEndPoints().Single());
-        var interactiveId = ((IInternalConnectionMultiplexer)conn).GetConnectionId(server.EndPoint, ConnectionType.Interactive);
+        var mux = (IInternalConnectionMultiplexer)conn;
+        var interactiveId = mux.GetConnectionId(server.EndPoint, ConnectionType.Interactive);
         var clients = await server.ClientListAsync();
         var namedClients = clients.Where(x => x.Name == config.ClientName).ToArray();
 
@@ -112,11 +255,64 @@ public class DefaultOptionsTests(ITestOutputHelper output) : TestBase(output)
         Assert.Equal(0, self.ShardedSubscriptionCount);
         Assert.Equal(protocol, self.Protocol);
 
-        var expectedCount = protocol is RedisProtocol.Resp3 ? 1 : 2;
-        Assert.Equal(expectedCount, serverObj.ClientCount);
-        Assert.Equal(expectedCount, namedClients.Length);
+        // nobody has subscribed to anything yet: one connection, whatever the protocol or sharing mode
+        Assert.Equal(1, serverObj.ClientCount);
+        Assert.Single(namedClients);
+        var subscriptionId = mux.GetConnectionId(server.EndPoint, ConnectionType.Subscription);
+        if (protocol is RedisProtocol.Resp3 && sharedSubscriptionConnection)
+        {
+            Assert.Equal(interactiveId, subscriptionId); // shared: pub/sub *is* the interactive connection
+        }
+        else
+        {
+            Assert.Null(subscriptionId); // dedicated: not opened yet
+        }
 
-        await AssertCanPubSubAsync(conn, $"{nameof(AzureManagedRedisConnectsWithoutSubscriptionConnection)}:{protocol}");
+        await AssertCanPubSubAsync(conn, $"{nameof(AzureManagedRedisConnectionCount)}:{protocol}:{sharedSubscriptionConnection}");
+
+        // first use opened the dedicated connection, unless pub/sub shares the RESP3 interactive one
+        var expectedCount = protocol is RedisProtocol.Resp3 && sharedSubscriptionConnection ? 1 : 2;
+        Assert.Equal(expectedCount, serverObj.ClientCount);
+        clients = await server.ClientListAsync();
+        Assert.Equal(expectedCount, clients.Count(x => x.Name == config.ClientName));
+        self = Assert.Single(clients, x => x.Id == interactiveId);
+        Assert.Equal(ClientType.Normal, self.ClientType); // still: the subscription came and went on the other one
+    }
+
+    /// <summary>
+    /// The configuration channel is something to subscribe to the moment we connect, so when one is configured the
+    /// dedicated subscription connection is opened eagerly, as part of connecting, not on first use.
+    /// </summary>
+    [Theory]
+    [InlineData(RedisProtocol.Resp2)]
+    [InlineData(RedisProtocol.Resp3)]
+    public async Task ConfigurationChannelOpensSubscriptionConnectionEagerly(RedisProtocol protocol)
+    {
+        using var serverObj = new InProcessTestServer(Output, new DnsEndPoint("redis.contoso.com", 10000), useSsl: true);
+        var config = serverObj.GetClientConfig();
+        config.ClientName = Guid.NewGuid().ToString().Replace("-", "");
+        config.Protocol = protocol;
+        config.ConfigurationChannel = nameof(ConfigurationChannelOpensSubscriptionConnectionEagerly);
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config, Writer);
+
+        var server = conn.GetServer(conn.GetEndPoints().Single());
+        var mux = (IInternalConnectionMultiplexer)conn;
+        var interactiveId = mux.GetConnectionId(server.EndPoint, ConnectionType.Interactive);
+        var subscriptionId = mux.GetConnectionId(server.EndPoint, ConnectionType.Subscription);
+        Assert.NotNull(interactiveId);
+        Assert.NotNull(subscriptionId);
+        Assert.NotEqual(interactiveId, subscriptionId);
+        Assert.Equal(2, serverObj.ClientCount);
+
+        var clients = await server.ClientListAsync();
+        Assert.Equal(2, clients.Count(x => x.Name == config.ClientName));
+        var interactive = Assert.Single(clients, x => x.Id == interactiveId);
+        var subscription = Assert.Single(clients, x => x.Id == subscriptionId);
+        Assert.Equal(ClientType.Normal, interactive.ClientType);
+        Assert.Equal(0, interactive.SubscriptionCount);
+        Assert.Equal(ClientType.PubSub, subscription.ClientType);
+        Assert.Equal(1, subscription.SubscriptionCount); // the configuration channel
     }
 
     [Fact]

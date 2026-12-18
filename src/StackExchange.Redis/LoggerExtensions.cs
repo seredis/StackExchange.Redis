@@ -1,14 +1,17 @@
-using System;
+﻿using System;
 using System.Net;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using StackExchange.Redis.Maintenance;
 
 namespace StackExchange.Redis;
 
 internal static partial class LoggerExtensions
 {
-    // Helper structs for complex ToString() calls
+    // Helper structs for complex ToString() calls. Pass these, never the objects themselves: a structured-logging
+    // provider may serialize an object's whole graph, and some graphs reach the configuration string, password
+    // included (via ConnectionMultiplexer.Configuration, for example). These expose nothing but ToString().
     internal readonly struct EndPointLogValue(EndPoint? endpoint)
     {
         public override string ToString() => Format.ToString(endpoint);
@@ -22,6 +25,16 @@ internal static partial class LoggerExtensions
     internal readonly struct ConfigurationOptionsLogValue(ConfigurationOptions options)
     {
         public override string ToString() => options.ToString(includePassword: false);
+    }
+
+    internal readonly struct BridgeLogValue(PhysicalBridge bridge)
+    {
+        public override string ToString() => bridge.ToString();
+    }
+
+    internal readonly struct ServerCountersLogValue(ServerCounters counters)
+    {
+        public override string ToString() => counters.ToString();
     }
 
     // manual extensions
@@ -70,6 +83,7 @@ internal static partial class LoggerExtensions
     // awkwardly they read. If a name genuinely must change, pin the old one via the attribute's EventName.
     [LoggerMessage(
         Level = LogLevel.Error,
+        EventId = 127,
         Message = "Connection failed: {EndPoint} ({ConnectionType}, {FailureType}): {ErrorMessage}")]
     internal static partial void LogErrorConnectionFailed(this ILogger logger, Exception? exception, EndPointLogValue endPoint, ConnectionType connectionType, ConnectionFailureType failureType, string errorMessage);
 
@@ -222,7 +236,7 @@ internal static partial class LoggerExtensions
         Level = LogLevel.Information,
         EventId = 25,
         Message = "  {EndPoint}: Endpoint is (Interactive: {InteractiveState}, Subscription: {SubscriptionState})")]
-    internal static partial void LogInformationEndpointState(this ILogger logger, EndPointLogValue endPoint, PhysicalBridge.State interactiveState, PhysicalBridge.State subscriptionState);
+    internal static partial void LogInformationEndpointState(this ILogger logger, EndPointLogValue endPoint, PhysicalBridge.State interactiveState, string subscriptionState);
 
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -280,6 +294,18 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
+        EventId = 133,
+        Message = "{ClusterCount} server(s) identify as a cluster but no slot map is available; routing as standalone")]
+    internal static partial void LogInformationClusterWithoutSlotMap(this ILogger logger, int clusterCount);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 143,
+        Message = "{Server}: refused a command with READONLY while treated as a primary; re-reading server roles")]
+    internal static partial void LogInformationReadOnlyFromPrimary(this ILogger logger, ServerEndPointLogValue server);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
         EventId = 35,
         Message = "No subscription changes necessary")]
     internal static partial void LogInformationNoSubscriptionChanges(this ILogger logger);
@@ -328,9 +354,33 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
+        EventId = 128,
+        Message = "{Server}: CLUSTER SLOTS was refused ({ErrorMessage}); continuing with CLUSTER NODES alone")]
+    internal static partial void LogInformationClusterSlotsRefused(this ILogger logger, ServerEndPointLogValue server, string errorMessage);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 129,
+        Message = "{Server}: CLUSTER NODES was refused ({ErrorMessage}); no cluster topology is available")]
+    internal static partial void LogInformationClusterNodesRefused(this ILogger logger, ServerEndPointLogValue server, string errorMessage);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
         EventId = 111,
         Message = "Registering {EndPoint} without connecting: serves no slots")]
     internal static partial void LogInformationRegisteringInertNode(this ILogger logger, EndPointLogValue endPoint);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 116,
+        Message = "Registering {EndPoint} from the slot map")]
+    internal static partial void LogInformationRegisteringSlotMapNode(this ILogger logger, EndPointLogValue endPoint);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 117,
+        Message = "Activating {EndPoint}: reached the connect wait with no connection open")]
+    internal static partial void LogInformationActivatingUndialledServer(this ILogger logger, EndPointLogValue endPoint);
 
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -349,6 +399,12 @@ internal static partial class LoggerExtensions
         EventId = 112,
         Message = "Retiring {EndPoint}: {Reason}")]
     internal static partial void LogInformationRetiringServer(this ILogger logger, EndPointLogValue endPoint, string reason);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 144,
+        Message = "Adding replica {EndPoint} that sentinel lists for {ServiceName}")]
+    internal static partial void LogInformationAddingSentinelReplica(this ILogger logger, EndPointLogValue endPoint, string serviceName);
 
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -616,6 +672,18 @@ internal static partial class LoggerExtensions
         Message = "{Server}: Auto-configured (HELLO) role: {Role}")]
     internal static partial void LogInformationAutoConfiguredHelloRole(this ILogger logger, ServerEndPointLogValue server, string role);
 
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 131,
+        Message = "{Server}: Auto-configured (HELLO) product: {Variant} {Version}")]
+    internal static partial void LogInformationAutoConfiguredHelloProductVariant(this ILogger logger, ServerEndPointLogValue server, ProductVariant variant, string version);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 132,
+        Message = "{Server}: Auto-configured (HELLO) unrecognized server '{ServerName}'; ignoring its version")]
+    internal static partial void LogInformationAutoConfiguredHelloUnknownServer(this ILogger logger, ServerEndPointLogValue server, string serverName);
+
     // PhysicalBridge logging methods
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -645,7 +713,7 @@ internal static partial class LoggerExtensions
         Level = LogLevel.Information,
         EventId = 91,
         Message = "Resurrecting {Bridge} (retry: {RetryCount})")]
-    internal static partial void LogInformationResurrecting(this ILogger logger, PhysicalBridge bridge, long retryCount);
+    internal static partial void LogInformationResurrecting(this ILogger logger, BridgeLogValue bridge, long retryCount);
 
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -716,7 +784,7 @@ internal static partial class LoggerExtensions
         Level = LogLevel.Information,
         EventId = 102,
         Message = "Server summary: {ServerSummary}, counters: {ServerCounters}, profile: {ServerProfile}")]
-    internal static partial void LogInformationServerSummary(this ILogger logger, string serverSummary, ServerCounters serverCounters, string serverProfile);
+    internal static partial void LogInformationServerSummary(this ILogger logger, string serverSummary, ServerCountersLogValue serverCounters, string serverProfile);
 
     [LoggerMessage(
         Level = LogLevel.Information,
@@ -755,7 +823,7 @@ internal static partial class LoggerExtensions
     // established" arrived under one id on netfx and another on modern TFMs, for no gain to anyone.
     [LoggerMessage(
         Level = LogLevel.Information,
-        EventId = 99,
+        EventId = 126,
         Message = "TLS connection established successfully using protocol: {SslProtocol}, cipher suite: {CipherSuite}")]
     internal static partial void LogInformationTLSConnectionEstablished(this ILogger logger, System.Security.Authentication.SslProtocols sslProtocol, System.Net.Security.TlsCipherSuite cipherSuite);
 #endif
@@ -765,4 +833,70 @@ internal static partial class LoggerExtensions
         EventId = 110,
         Message = "{BridgeName}: Transport connected (encrypted: {IsEncrypted})")]
     internal static partial void LogInformationTransportConnected(this ILogger logger, string bridgeName, bool isEncrypted);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 124,
+        Message = "{Server}: Requesting maintenance notifications ({Mode})")]
+    internal static partial void LogInformationRequestingMaintenanceNotifications(this ILogger logger, ServerEndPointLogValue server, MaintenanceNotificationMode mode);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 125,
+        Message = "{Server}: Maintenance notifications accepted")]
+    internal static partial void LogInformationMaintenanceNotificationsAccepted(this ILogger logger, ServerEndPointLogValue server);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 118,
+        Message = "{Server}: Maintenance notifications refused ({Reason})")]
+    internal static partial void LogInformationMaintenanceNotificationsRefused(this ILogger logger, ServerEndPointLogValue server, string reason);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 123,
+        Message = "{Server}: Maintenance notifications ({Mode}) are not requested: this connection is a member of a multi-group configuration, where the feature is not yet supported")]
+    internal static partial void LogWarningMaintenanceNotificationsSuppressedForGroup(this ILogger logger, ServerEndPointLogValue server, MaintenanceNotificationMode mode);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 122,
+        Message = "{Server}: Maintenance handoff did not establish a replacement within the announced {WindowMilliseconds}ms (interactive: {Interactive}, subscription: {Subscription})")]
+    internal static partial void LogWarningMaintenanceHandoffMissedDeadline(this ILogger logger, ServerEndPointLogValue server, long windowMilliseconds, bool interactive, bool subscription);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 121,
+        Message = "{Server}: Maintenance notification: {Type} seq={Sequence}{CatchUp}")]
+    internal static partial void LogInformationMaintenanceNotificationReceived(this ILogger logger, ServerEndPointLogValue server, MaintenanceNotificationType type, long sequence, string catchUp);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 119,
+        Message = "{Server}: Maintenance handoff: {Outcome}")]
+    internal static partial void LogInformationMaintenanceHandoff(this ILogger logger, ServerEndPointLogValue server, string outcome);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 120,
+        Message = "{Server}: Re-reading topology after {Failures} consecutive connect failures")]
+    internal static partial void LogInformationRefreshingAfterConnectFailures(this ILogger logger, ServerEndPointLogValue server, int failures);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 130,
+        Message = "Lag-aware health check could not ask {RestEndpoint}: {Reason}")]
+    internal static partial void LogWarningLagAwareInconclusive(this ILogger logger, string restEndpoint, string reason);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 141,
+        Message = "{Server}: AUTH issued via IServer.Execute could not be applied to the subscription connection; it will authenticate with the configured credentials when it next reconnects")]
+    internal static partial void LogWarningMirroredAuthFailed(this ILogger logger, Exception exception, ServerEndPointLogValue server);
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 142,
+        Message = "ReauthenticateAsync could not re-authenticate {Target}; continuing with the others")]
+    internal static partial void LogWarningReauthenticateFailed(this ILogger logger, Exception exception, string target);
 }

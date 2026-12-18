@@ -1,0 +1,106 @@
+# Navigation for https://seredis.dev. This is the single source of truth for both the
+# sidebar and the previous/next pager: the order below is the order readers walk through,
+# and the `section` value starts a new group in the sidebar. To add a page to the docs,
+# add one entry here; pages not listed still get the sidebar and pager, but no pager entry.
+- title: Overview
+  url: /
+  section: Getting started
+- title: Server
+  url: /Server
+  section: Getting started
+- title: Authentication
+  url: /Authentication
+  section: Getting started
+- title: Basic usage
+  url: /Basics
+  section: Getting started
+- title: Async timeouts
+  url: /AsyncTimeouts
+  section: Getting started
+- title: Configuration
+  url: /Configuration
+  section: Getting started
+- title: Client-side geographic failover
+  url: /Failover
+  section: Getting started
+- title: Pipelines and multiplexers
+  url: /PipelinesMultiplexers
+  section: Getting started
+- title: Keys, values and channels
+  url: /KeysValues
+  section: Working with Redis
+- title: Transactions
+  url: /Transactions
+  section: Working with Redis
+- title: Compare-and-swap / compare-and-delete
+  url: /CompareAndSwap
+  section: Working with Redis
+- title: Events
+  url: /Events
+  section: Working with Redis
+- title: Pub/Sub message order
+  url: /PubSubOrder
+  section: Working with Redis
+- title: Pub/Sub key notifications
+  url: /KeyspaceNotifications
+  section: Working with Redis
+- title: Hot keys
+  url: /HotKeys
+  section: Working with Redis
+- title: Using RESP3
+  url: /Resp3
+  section: Working with Redis
+- title: Server maintenance event
+  url: /ServerMaintenanceEvent
+  section: Working with Redis
+- title: Streams
+  url: /Streams
+  section: Working with Redis
+- title: Arrays
+  url: /Arrays
+  section: Working with Redis
+- title: Vector sets
+  url: /VectorSets
+  section: Working with Redis
+- title: Hash import
+  url: /HImport
+  section: Working with Redis
+- title: Hash tags and slots
+  url: /HashTags
+  section: Working with Redis
+- title: Cluster slot statistics
+  url: /ClusterSlotStats
+  section: Working with Redis
+- title: Where are KEYS / SCAN / FLUSH*?
+  url: /KeysScan
+  section: Working with Redis
+- title: Profiling
+  url: /Profiling
+  section: Diagnostics
+- title: Scripting
+  url: /Scripting
+  section: Diagnostics
+- title: Ad-hoc commands
+  url: /Execute
+  section: Diagnostics
+- title: Command coverage
+  url: /CommandCoverage
+  section: Diagnostics
+- title: Testing
+  url: /Testing
+  section: Diagnostics
+- title: Timeouts
+  url: /Timeouts
+  section: Diagnostics
+- title: Thread theft
+  url: /ThreadTheft
+  section: Diagnostics
+- title: Sync over async
+  url: /SyncOverAsync
+  section: Diagnostics
+- title: RESP logging
+  url: /RespLogging
+  section: Diagnostics
+- title: Analyzer rules
+  url: /rules/
+  section: Diagnostics

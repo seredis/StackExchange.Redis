@@ -112,11 +112,76 @@ namespace StackExchange.Redis.Server
                         throw new KeyNotFoundException($"Unable to remove slot {hashSlot} from old owner");
                     }
                     target.AddSlot(hashSlot);
+
+                    if (NotifyOnMigrate)
+                    {
+                        AnnounceMigration(hashSlot, pair.Value, target);
+                    }
+
                     return true;
                 }
             }
             throw new KeyNotFoundException($"Source node not found for slot {hashSlot}");
         }
+        /// <summary>
+        /// Promotes <paramref name="replica"/> in place of its primary, as a completed <c>CLUSTER FAILOVER</c> does:
+        /// it takes the old primary's slots, the old primary becomes a replica of it, and any other replicas of
+        /// the old primary follow. Nothing is announced; a client finds out from a <c>-MOVED</c>, or by asking.
+        /// </summary>
+        public void Failover(EndPoint replica)
+        {
+            if (ServerType != ServerType.Cluster) throw new InvalidOperationException($"Server mode is {ServerType}");
+            if (!TryGetNode(replica ?? throw new ArgumentNullException(nameof(replica)), out var promoted)) throw new KeyNotFoundException($"Node not found: {Format.ToString(replica)}");
+            var demoted = GetPrimaryOf(promoted) ?? throw new InvalidOperationException($"Not a replica: {Format.ToString(replica)}");
+
+            var slots = demoted.Slots.ToArray();
+            foreach (var pair in _nodes)
+            {
+                if (pair.Value.PrimaryId == demoted.Id) pair.Value.PrimaryId = promoted.Id;
+            }
+            promoted.PrimaryId = null;
+            promoted.Flags &= ~NodeFlags.Replica;
+            promoted.UpdateSlots(slots);
+
+            demoted.PrimaryId = promoted.Id;
+            demoted.Flags |= NodeFlags.Replica;
+            demoted.UpdateSlots([]);
+            Log($"failover: {Format.ToString(replica)} promoted, {demoted.Host}:{demoted.Port} demoted");
+        }
+
+        /// <summary>
+        /// Makes <paramref name="node"/> replicate <paramref name="primary"/> - or a primary again, when <paramref name="primary"/>
+        /// is <c>null</c> - as <c>REPLICAOF</c> does on a standalone server. Nothing is announced and no connection is dropped;
+        /// a client finds out from <c>ROLE</c> or <c>INFO replication</c>, or not at all. Both nodes are left serving
+        /// the whole keyspace, as every standalone node does - including one added by <see cref="AddEmptyNode(EndPoint, NodeFlags)"/>,
+        /// which otherwise owns no slots and would redirect every key.
+        /// </summary>
+        public void SetReplicaOf(EndPoint node, EndPoint primary)
+        {
+            if (ServerType == ServerType.Cluster) throw new InvalidOperationException($"Server mode is {ServerType}; use {nameof(Failover)}");
+            if (!TryGetNode(node ?? throw new ArgumentNullException(nameof(node)), out var target)) throw new KeyNotFoundException($"Node not found: {Format.ToString(node)}");
+            Node primaryNode = null;
+            if (primary is not null)
+            {
+                if (!TryGetNode(primary, out primaryNode)) throw new KeyNotFoundException($"Node not found: {Format.ToString(primary)}");
+                if (ReferenceEquals(primaryNode, target)) throw new ArgumentException("A node cannot replicate itself", nameof(primary));
+            }
+
+            target.UpdateSlots(null);
+            if (primaryNode is null)
+            {
+                target.PrimaryId = null;
+                target.Flags &= ~NodeFlags.Replica;
+            }
+            else
+            {
+                primaryNode.UpdateSlots(null);
+                target.PrimaryId = primaryNode.Id;
+                target.Flags |= NodeFlags.Replica;
+            }
+            Log($"replicaof: {Format.ToString(node)} now replicates {(primary is null ? "no one" : Format.ToString(primary))}");
+        }
+
         public bool Migrate(Span<byte> key, EndPoint to) => Migrate(ServerSelectionStrategy.GetClusterSlot(key), to);
         public bool Migrate(in RedisKey key, EndPoint to) => Migrate(GetHashSlot(key), to);
 
@@ -318,7 +383,29 @@ namespace StackExchange.Redis.Server
         public EndPoint AddEmptyNode(EndPoint endpoint, AnnouncedAddress announced, NodeFlags flags = NodeFlags.None)
             => AddEmptyNodeCore(endpoint, flags, announced);
 
-        private EndPoint AddEmptyNodeCore(EndPoint endpoint, NodeFlags flags, AnnouncedAddress? announced)
+        /// <summary>
+        /// Add a node that replicates <paramref name="primary"/>, so it is reported as a replica by both
+        /// <c>CLUSTER NODES</c> (as <c>slave &lt;primary-id&gt;</c>) and <c>CLUSTER SLOTS</c> (following its
+        /// primary in every slot range that primary owns).
+        /// </summary>
+        /// <remarks>
+        /// A replica serves no slots of its own, so it is invisible to a client that reads only the slot
+        /// ownership; it is the <c>SLOTS</c> entries after the primary that make it discoverable.
+        /// </remarks>
+        public EndPoint AddReplicaNode(EndPoint endpoint, EndPoint primary)
+        {
+            if (!TryGetNode(primary ?? throw new ArgumentNullException(nameof(primary)), out var primaryNode))
+            {
+                throw new ArgumentException($"No such node: {Format.ToString(primary)}", nameof(primary));
+            }
+
+            // the link is passed in rather than set afterwards, for the same reason the announced address is:
+            // publication has to be the last step, or a topology read can land in the window where this node
+            // still looks like a slotless primary - which is exactly the shape other tests set up deliberately
+            return AddEmptyNodeCore(endpoint, NodeFlags.Replica, announced: null, primaryId: primaryNode.Id);
+        }
+
+        private EndPoint AddEmptyNodeCore(EndPoint endpoint, NodeFlags flags, AnnouncedAddress? announced, string primaryId = null)
         {
             if (endpoint is null) throw new ArgumentNullException(nameof(endpoint));
             if (announced is { } requested && requested != AnnouncedAddress.Empty && endpoint is DnsEndPoint)
@@ -331,6 +418,7 @@ namespace StackExchange.Redis.Server
 
             var node = new Node(this, endpoint, flags);
             if (announced is { } value) node.Announced = value;
+            node.PrimaryId = primaryId;
             node.UpdateSlots([]); // explicit empty range (rather than implicit "all nodes")
             ApplyNameOnlyIdentity(endpoint, node);
 
@@ -340,6 +428,38 @@ namespace StackExchange.Redis.Server
                 throw new ArgumentException($"Node already exists: {Format.ToString(endpoint)}", nameof(endpoint));
             }
             return endpoint;
+        }
+
+        /// <summary>
+        /// Removes a node from the cluster entirely, as <c>CLUSTER FORGET</c> does: it stops appearing in
+        /// <c>CLUSTER SLOTS</c> and in <c>CLUSTER NODES</c>, and any name it answered to stops resolving.
+        /// </summary>
+        /// <remarks>
+        /// Refuses while it still owns slots, which is also what a real cluster does - a node has to have its
+        /// slots migrated away before it can be forgotten, and allowing it here would produce a topology with
+        /// unowned slots that says nothing useful about client behaviour.
+        /// <para>
+        /// This exists to distinguish the two conditions a client has to tell apart: a node that currently
+        /// serves nothing is still a cluster member and may be given slots again, whereas a node that has
+        /// *left* is one whose connection should be given up.
+        /// </para>
+        /// </remarks>
+        public bool RemoveNode(EndPoint endpoint)
+        {
+            if (endpoint is null) throw new ArgumentNullException(nameof(endpoint));
+            if (!_nodes.TryGetValue(endpoint, out var node)) return false;
+            if (node.HasAnySlot) throw new InvalidOperationException($"Node still owns slots: {Format.ToString(endpoint)}");
+
+            if (!_nodes.TryRemove(endpoint, out _)) return false;
+
+            // and every alias that pointed at it, or a stale name would resolve to a node that is gone
+            foreach (var pair in _aliases)
+            {
+                if (ReferenceEquals(pair.Value, node)) _aliases.TryRemove(pair.Key, out _);
+            }
+
+            Log($"node removed from the cluster: {Format.ToString(endpoint)}");
+            return true;
         }
 
         public EndPoint AddEmptyNode(NodeFlags flags = NodeFlags.None)
@@ -424,14 +544,55 @@ namespace StackExchange.Redis.Server
         public string Password { get; set; } = "";
 
         /// <summary>
-        /// When set, every command is rejected with a <c>LOADING</c> error, mimicking a server that is
-        /// still loading its dataset into memory.
+        /// When set, commands are rejected with <c>LOADING</c>, mimicking a server that is still loading
+        /// its dataset into memory. The commands Redis still answers in that state are allowed through;
+        /// see <see cref="IsAllowedWhileLoading"/>. Applies to every node. A single node can be loading
+        /// on its own via <see cref="Node.IsLoading"/>.
         /// </summary>
         public bool IsLoading { get; set; }
 
+        /// <summary>
+        /// Commands Redis accepts while loading the dataset (<c>LOADING</c> / <c>CMD_LOADING</c> in
+        /// upstream <c>src/commands/*.json</c>). <c>PING</c> is deliberately absent: Redis refuses it
+        /// while loading, and the client uses it as a keepalive/tracer that surfaces <c>LOADING</c>.
+        /// </summary>
+        internal static bool IsAllowedWhileLoading(RedisCommand command) => command is
+            RedisCommand.AUTH
+            or RedisCommand.HELLO
+            or RedisCommand.INFO
+            or RedisCommand.CONFIG
+            or RedisCommand.REPLICAOF
+            or RedisCommand.SLAVEOF
+            or RedisCommand.COMMAND
+            or RedisCommand.SHUTDOWN
+            or RedisCommand.DEBUG
+            or RedisCommand.ECHO
+            or RedisCommand.SELECT
+            or RedisCommand.SUBSCRIBE
+            or RedisCommand.PSUBSCRIBE
+            or RedisCommand.SSUBSCRIBE
+            or RedisCommand.UNSUBSCRIBE
+            or RedisCommand.PUNSUBSCRIBE
+            or RedisCommand.SUNSUBSCRIBE
+            or RedisCommand.PUBLISH
+            or RedisCommand.SPUBLISH
+            or RedisCommand.CLIENT
+            or RedisCommand.ROLE
+            or RedisCommand.CLUSTER
+            or RedisCommand.TIME
+            or RedisCommand.READONLY
+            or RedisCommand.MULTI
+            or RedisCommand.EXEC
+            or RedisCommand.DISCARD
+            or RedisCommand.WATCH
+            or RedisCommand.UNWATCH
+            or RedisCommand.QUIT
+            or RedisCommand.LATENCY
+            or RedisCommand.SLOWLOG;
+
         public override TypedRedisValue Execute(RedisClient client, in RedisRequest request)
         {
-            if (IsLoading)
+            if ((IsLoading || client.Node is { IsLoading: true }) && !IsAllowedWhileLoading(request.KnownCommand))
             {
                 return TypedRedisValue.Error("LOADING");
             }
@@ -538,23 +699,52 @@ namespace StackExchange.Redis.Server
             client.IsAuthenticated = isAuthed;
             client.Name = name;
 
-            var reply = TypedRedisValue.Rent(14, out var span, RespPrefix.Map);
+            var extras = HelloExtraFields;
+            var reply = TypedRedisValue.Rent(14 + (2 * extras.Count), out var span, RespPrefix.Map);
             span[0] = TypedRedisValue.BulkString("server");
-            span[1] = TypedRedisValue.BulkString("redis");
+            span[1] = TypedRedisValue.BulkString(HelloServerName);
             span[2] = TypedRedisValue.BulkString("version");
-            span[3] = TypedRedisValue.BulkString(VersionString);
-            span[4] = TypedRedisValue.BulkString("proto");
-            span[5] = TypedRedisValue.Integer(proto32);
-            span[6] = TypedRedisValue.BulkString("id");
-            span[7] = TypedRedisValue.Integer(client.Id);
-            span[8] = TypedRedisValue.BulkString("mode");
-            span[9] = TypedRedisValue.BulkString(ServerModeValue);
-            span[10] = TypedRedisValue.BulkString("role");
-            span[11] = TypedRedisValue.BulkString("master");
-            span[12] = TypedRedisValue.BulkString("modules");
-            span[13] = TypedRedisValue.EmptyArray(RespPrefix.Array);
+            span[3] = TypedRedisValue.BulkString(HelloVersionString);
+            int index = 4;
+            foreach (var pair in extras)
+            {
+                span[index++] = TypedRedisValue.BulkString(pair.Key);
+                span[index++] = TypedRedisValue.BulkString(pair.Value);
+            }
+            span[index++] = TypedRedisValue.BulkString("proto");
+            span[index++] = TypedRedisValue.Integer(proto32);
+            span[index++] = TypedRedisValue.BulkString("id");
+            span[index++] = TypedRedisValue.Integer(client.Id);
+            span[index++] = TypedRedisValue.BulkString("mode");
+            span[index++] = TypedRedisValue.BulkString(HelloModeValue);
+            span[index++] = TypedRedisValue.BulkString("role");
+            span[index++] = TypedRedisValue.BulkString(GetPrimaryOf(client?.Node) is null ? "master" : "replica");
+            span[index++] = TypedRedisValue.BulkString("modules");
+            span[index] = TypedRedisValue.EmptyArray(RespPrefix.Array);
             return reply;
         }
+
+        /// <summary>
+        /// The <c>server</c> reported by <c>HELLO</c>; Redis (and Garnet) report <c>redis</c>, Valkey reports <c>valkey</c>.
+        /// </summary>
+        protected virtual string HelloServerName => "redis";
+
+        /// <summary>
+        /// The <c>version</c> reported by <c>HELLO</c>; this is the Redis API version when <see cref="HelloServerName"/>
+        /// is <c>redis</c>, but Valkey reports its own version here.
+        /// </summary>
+        protected virtual string HelloVersionString => VersionString;
+
+        /// <summary>
+        /// Additional fields reported by <c>HELLO</c> (Garnet adds <c>garnet_version</c>, for example).
+        /// </summary>
+        protected virtual IReadOnlyList<KeyValuePair<string, string>> HelloExtraFields => [];
+
+        /// <summary>
+        /// The <c>mode</c> reported by <c>HELLO</c>; by default the same as <c>INFO</c>'s <c>redis_mode</c>, but a
+        /// proxy can disagree with itself (see #3284), so tests can override this independently.
+        /// </summary>
+        protected virtual string HelloModeValue => ServerModeValue;
 
         [RedisCommand(-3)]
         protected virtual TypedRedisValue Sadd(RedisClient client, in RedisRequest request)
@@ -652,6 +842,19 @@ namespace StackExchange.Redis.Server
             return TypedRedisValue.OK;
         }
 
+        // no read/write distinction is enforced (the topology decides who answers), but a client that has put a
+        // replica connection into read mode must be able to take it out again when that node is promoted
+        [RedisCommand(1)]
+        protected virtual TypedRedisValue Readonly(RedisClient client, in RedisRequest request) => TypedRedisValue.OK;
+
+        [RedisCommand(1)]
+        protected virtual TypedRedisValue Readwrite(RedisClient client, in RedisRequest request) => TypedRedisValue.OK;
+
+        // accepted and ignored: topology is whatever the test says it is, but a client that calls ReplicaOf expects
+        // an answer (and then broadcasts the change)
+        [RedisCommand(3)]
+        protected virtual TypedRedisValue Replicaof(RedisClient client, in RedisRequest request) => TypedRedisValue.OK;
+
         [RedisCommand(1)]
         protected virtual TypedRedisValue Unwatch(RedisClient client, in RedisRequest request)
         {
@@ -722,6 +925,99 @@ namespace StackExchange.Redis.Server
             else if (request.IsString(2, "off"u8)) client.SkipReplies = 0; // reply to everything
             else if (request.IsString(2, "skip"u8)) client.SkipReplies = 2; // this one, and the next one
             else return TypedRedisValue.Error("ERR syntax error");
+            return TypedRedisValue.OK;
+        }
+
+        /// <summary>
+        /// How this server answers <c>CLIENT MAINT_NOTIFICATIONS</c>. Real servers vary: Enterprise supports
+        /// it, OSS and Valkey and Garnet do not, and Enterprise can have the feature flag off - so a client
+        /// must cope with all three, and a test must be able to ask for all three.
+        /// </summary>
+        public enum MaintenanceNotificationSupport
+        {
+            /// <summary>Accept the opt-in and reply <c>+OK</c>.</summary>
+            Supported = 0,
+
+            /// <summary>Reply with an error, as a server that has never heard of the subcommand does.</summary>
+            UnknownSubcommand,
+
+            /// <summary>Reply with an error, as a server whose feature flag is off does.</summary>
+            Disabled,
+        }
+
+        /// <summary>
+        /// How this server answers the maintenance-notification opt-in; <see cref="MaintenanceNotificationSupport.Supported"/>
+        /// by default, so that any test may opt in and see it accepted.
+        /// </summary>
+        public MaintenanceNotificationSupport MaintenanceNotifications { get; set; }
+
+        /// <summary>
+        /// The <c>moving-endpoint-type</c> values this server accepts.
+        /// </summary>
+        /// <remarks>
+        /// Configurable because a deployment need not offer all of them - an internal address is meaningless to
+        /// a client outside the network, and a deployment with no public DNS cannot offer an external FQDN. A
+        /// client that asks for one it cannot have gets an error, and that is an ordinary refusal: the feature
+        /// stays off and the connection carries on.
+        /// </remarks>
+        public string[] SupportedMovingEndpointTypes { get; set; } =
+            ["internal-ip", "internal-fqdn", "external-ip", "external-fqdn", "none"];
+
+        // CLIENT MAINT_NOTIFICATIONS <ON|OFF> [parameter value ...], where parameter names follow a
+        // $type-$setting convention and moving-endpoint-type is the only one defined so far. A bare ON is
+        // explicitly valid and means "use the server defaults", so the parameter list is optional and
+        // unrecognized parameters are an error rather than something to ignore - the client is asking the
+        // server to do something specific, and silently not doing it would be worse than refusing
+        private static bool IsKeyword(in RedisRequest request, int index, string keyword)
+            => string.Equals(request.GetString(index), keyword, StringComparison.OrdinalIgnoreCase);
+
+        [RedisCommand(-3, nameof(RedisCommand.CLIENT), "maint_notifications", LockFree = true)]
+        protected virtual TypedRedisValue ClientMaintNotifications(RedisClient client, in RedisRequest request)
+        {
+            switch (MaintenanceNotifications)
+            {
+                case MaintenanceNotificationSupport.UnknownSubcommand:
+                    return request.UnknownSubcommandOrArgumentCount();
+                case MaintenanceNotificationSupport.Disabled:
+                    return TypedRedisValue.Error("ERR maintenance notifications are disabled on this server");
+            }
+
+            // keywords are matched case-insensitively, as a real server does; clients differ here (go-redis
+            // sends lowercase, we send the same uppercase form we use for every other keyword), and a fake
+            // that only accepted one of them would fail a client for something a real server allows
+            bool on;
+            if (IsKeyword(request, 2, "on")) on = true;
+            else if (IsKeyword(request, 2, "off")) on = false;
+            else return TypedRedisValue.Error("ERR syntax error");
+
+            string movingEndpointType = null;
+            for (int i = 3; i < request.Count; i += 2)
+            {
+                if (i + 1 >= request.Count) return TypedRedisValue.Error("ERR syntax error");
+
+                if (IsKeyword(request, i, "moving-endpoint-type"))
+                {
+                    movingEndpointType = request.GetString(i + 1)?.ToLowerInvariant();
+                    if (movingEndpointType is null || Array.IndexOf(SupportedMovingEndpointTypes, movingEndpointType) < 0)
+                    {
+                        return TypedRedisValue.Error($"ERR unsupported moving-endpoint-type '{movingEndpointType}'");
+                    }
+                }
+                else
+                {
+                    return TypedRedisValue.Error($"ERR unknown parameter '{request.GetString(i)}'");
+                }
+            }
+
+            client.MaintenanceNotifications = on;
+            client.MovingEndpointType = on ? movingEndpointType : null;
+            client.MaintenanceNotificationOptInCount++;
+            if (on)
+            {
+                OnMaintenanceOptIn();
+                ReplayRetainedCompletion(client); // the catch-up channel, immediately after this +OK
+            }
+            Log($"[{client}] maintenance notifications {(on ? "on" : "off")}, moving-endpoint-type: {movingEndpointType ?? "(server default)"}");
             return TypedRedisValue.OK;
         }
 
@@ -811,7 +1107,7 @@ namespace StackExchange.Redis.Server
                 if ((node.Flags & NodeFlags.PFail) != 0) sb.Append(",fail?");
                 if ((node.Flags & NodeFlags.NoAddress) != 0) sb.Append(",noaddr");
                 if ((node.Flags & NodeFlags.NoFailover) != 0) sb.Append(",nofailover");
-                sb.Append(" - 0 0 1 connected");
+                sb.Append(" ").Append(string.IsNullOrEmpty(node.PrimaryId) ? "-" : node.PrimaryId).Append(" 0 0 1 connected");
                 foreach (var range in node.Slots)
                 {
                     sb.Append(" ").Append(range.ToString());
@@ -826,39 +1122,85 @@ namespace StackExchange.Redis.Server
         {
             if (!IsClusterEnabled(out TypedRedisValue fault)) return fault;
 
+            // Lock-free, so the topology can change under us (e.g. Migrate from a test while the client's own
+            // reconfigure asks). Read each node's ranges exactly once and size the reply from that snapshot:
+            // counting from one read and filling from another leaves the array too long when two ranges merge,
+            // and a nil element faults the writer - and with it the client's connection.
+            var snapshot = new List<(Node Node, SlotRange[] Ranges)>();
             int count = 0, index = 0;
-            foreach (var pair in _nodes)
+            foreach (var pair in _nodes.OrderBy(x => x.Key, EndPointComparer.Instance))
             {
-                count += pair.Value.Slots.Length;
+                var ranges = pair.Value.Slots.ToArray();
+                snapshot.Add((pair.Value, ranges));
+                count += ranges.Length;
             }
             var perspective = client?.Node ?? (TryGetNode(DefaultEndPoint, out var fallback) ? fallback : null);
             var slots = TypedRedisValue.Rent(count, out var slotsSpan, RespPrefix.Array);
-            foreach (var pair in _nodes.OrderBy(x => x.Key, EndPointComparer.Instance))
+            foreach (var (node, ranges) in snapshot)
             {
-                var node = pair.Value;
-                GetHost(pair.Key, out int port);
-                foreach (var range in node.Slots)
+                // a slot range names its primary first and then every replica of that primary; a replica
+                // serves no ranges itself, so it is reported here or not at all
+                var replicas = GetReplicasOf(node);
+                foreach (var range in ranges)
                 {
-                    if (index >= count) break; // someone changed things while we were working
-                    slotsSpan[index++] = TypedRedisValue.Rent(3, out var slotSpan, RespPrefix.Array);
+                    slotsSpan[index++] = TypedRedisValue.Rent(3 + replicas.Count, out var slotSpan, RespPrefix.Array);
                     slotSpan[0] = TypedRedisValue.Integer(range.From);
                     slotSpan[1] = TypedRedisValue.Integer(range.To);
-                    // the metadata element itself only exists from 7.0; older servers stop at the node id
-                    slotSpan[2] = TypedRedisValue.Rent(SupportsHostnames ? 4 : 3, out var nodeSpan, RespPrefix.Array);
-
-                    // note the first field is positionally "the endpoint" and its *content* is whichever
-                    // form is preferred, so it may well be a hostname rather than an address
-                    nodeSpan[0] = GetAnnouncedEndpoint(perspective ?? node, node);
-                    nodeSpan[1] = TypedRedisValue.Integer(port);
-                    nodeSpan[2] = TypedRedisValue.BulkString(node.Id);
-                    if (SupportsHostnames)
+                    slotSpan[2] = DescribeNode(node);
+                    for (int i = 0; i < replicas.Count; i++)
                     {
-                        nodeSpan[3] = GetEndpointMetadata(perspective ?? node, node);
+                        slotSpan[3 + i] = DescribeNode(replicas[i]);
                     }
                 }
             }
             return slots;
+
+            TypedRedisValue DescribeNode(Node node)
+            {
+                // the metadata element itself only exists from 7.0; older servers stop at the node id
+                var result = TypedRedisValue.Rent(SupportsHostnames ? 4 : 3, out var nodeSpan, RespPrefix.Array);
+
+                // note the first field is positionally "the endpoint" and its *content* is whichever
+                // form is preferred, so it may well be a hostname rather than an address
+                nodeSpan[0] = GetAnnouncedEndpoint(perspective ?? node, node);
+                nodeSpan[1] = TypedRedisValue.Integer(node.Port);
+                nodeSpan[2] = TypedRedisValue.BulkString(node.Id);
+                if (SupportsHostnames)
+                {
+                    nodeSpan[3] = GetEndpointMetadata(perspective ?? node, node);
+                }
+                return result;
+            }
         }
+
+        /// <summary>The nodes that replicate <paramref name="primary"/>, in endpoint order.</summary>
+        private IReadOnlyList<Node> GetReplicasOf(Node primary)
+        {
+            List<Node> replicas = null;
+            if (!string.IsNullOrEmpty(primary.Id))
+            {
+                foreach (var pair in _nodes.OrderBy(x => x.Key, EndPointComparer.Instance))
+                {
+                    if (pair.Value.PrimaryId == primary.Id) (replicas ??= new List<Node>()).Add(pair.Value);
+                }
+            }
+            return replicas ?? EmptyNodes;
+        }
+
+        /// <summary>The node <paramref name="node"/> replicates, or <c>null</c> when it is a primary.</summary>
+        private Node GetPrimaryOf(Node node)
+        {
+            if (node is null || string.IsNullOrEmpty(node.PrimaryId)) return null;
+            foreach (var pair in _nodes)
+            {
+                if (pair.Value.Id == node.PrimaryId) return pair.Value;
+            }
+            return null;
+        }
+
+        // not a shared List<Node>: that would be handed out to callers, and one accidental Add would
+        // corrupt every later reply
+        private static readonly IReadOnlyList<Node> EmptyNodes = Array.Empty<Node>();
 
         // the metadata map is documented as the *complement* of the primary position: ip when the
         // preferred type is not ip, hostname when the node has one and the preferred type is not
@@ -1020,11 +1362,25 @@ namespace StackExchange.Redis.Server
             public int Port { get; }
             public string Id { get; } = NewId();
 
+            /// <summary>
+            /// The id of the node this one replicates, or <c>null</c> when it is a primary; this is what
+            /// <c>CLUSTER NODES</c> reports in the parent-id field, and what groups replicas under their
+            /// primary in <c>CLUSTER SLOTS</c>.
+            /// </summary>
+            public string PrimaryId { get; internal set; }
+
             private SlotRange[] _slots;
 
             private readonly RedisServer _server;
             public RedisServer Server => _server;
-            public NodeFlags Flags { get; }
+            public NodeFlags Flags { get; internal set; }
+
+            /// <summary>
+            /// When set, this node rejects commands with <c>LOADING</c>, except the ones Redis still answers
+            /// while it is loading the dataset. Independent of <see cref="RedisServer.IsLoading"/>, which
+            /// applies to every node.
+            /// </summary>
+            public bool IsLoading { get; set; }
             public Node(RedisServer server, EndPoint endpoint, NodeFlags flags)
             {
                 Host = GetHost(endpoint, out var port);
@@ -1034,6 +1390,12 @@ namespace StackExchange.Redis.Server
             }
 
             public void UpdateSlots(SlotRange[] slots) => _slots = slots;
+
+            /// <summary>
+            /// Whether this node serves anything at all; note a <c>null</c> slot set means "all slots"
+            /// (the single-node default), not "none".
+            /// </summary>
+            public bool HasAnySlot => _slots is null || _slots.Length != 0;
             public ReadOnlySpan<SlotRange> Slots => _slots ?? SlotRange.SharedAllSlots;
             public bool CheckCrossSlot => _server.CheckCrossSlot;
 
@@ -1544,22 +1906,28 @@ namespace StackExchange.Redis.Server
         [RedisCommand(-1, LockFree = true, MaxArgs = 2)]
         protected virtual TypedRedisValue Info(RedisClient client, in RedisRequest request)
         {
-            var info = Info(request.Count == 1 ? null : request.GetString(1));
+            var info = Info(request.Count == 1 ? null : request.GetString(1), client);
             return TypedRedisValue.BulkString(info);
         }
-        protected virtual string Info(string selected)
+
+        /// <param name="selected">The section requested, or <c>null</c> for all of them.</param>
+        /// <param name="client">
+        /// The asking client, whose <see cref="RedisClient.Node"/> is the node answering; <c>null</c> when
+        /// there is no such context, in which case the server's own perspective is used.
+        /// </param>
+        protected virtual string Info(string selected, RedisClient client = null)
         {
             var sb = new StringBuilder();
             bool IsMatch(string section) => string.IsNullOrWhiteSpace(selected)
                 || string.Equals(section, selected, StringComparison.OrdinalIgnoreCase);
-            if (IsMatch("Server")) Info(sb, "Server");
-            if (IsMatch("Clients")) Info(sb, "Clients");
-            if (IsMatch("Memory")) Info(sb, "Memory");
-            if (IsMatch("Persistence")) Info(sb, "Persistence");
-            if (IsMatch("Stats")) Info(sb, "Stats");
-            if (IsMatch("Replication")) Info(sb, "Replication");
-            if (IsMatch("Cluster")) Info(sb, "Cluster");
-            if (IsMatch("Keyspace")) Info(sb, "Keyspace");
+            if (IsMatch("Server")) Info(sb, "Server", client);
+            if (IsMatch("Clients")) Info(sb, "Clients", client);
+            if (IsMatch("Memory")) Info(sb, "Memory", client);
+            if (IsMatch("Persistence")) Info(sb, "Persistence", client);
+            if (IsMatch("Stats")) Info(sb, "Stats", client);
+            if (IsMatch("Replication")) Info(sb, "Replication", client);
+            if (IsMatch("Cluster")) Info(sb, "Cluster", client);
+            if (IsMatch("Keyspace")) Info(sb, "Keyspace", client);
             return sb.ToString();
         }
 
@@ -1615,7 +1983,7 @@ namespace StackExchange.Redis.Server
 
         protected virtual string ServerModeKey => "redis_mode";
 
-        protected virtual void Info(StringBuilder sb, string section)
+        protected virtual void Info(StringBuilder sb, string section, RedisClient client = null)
         {
             StringBuilder AddHeader()
             {
@@ -1653,7 +2021,20 @@ namespace StackExchange.Redis.Server
                         .Append("total_commands_processed:").Append(TotalCommandsProcesed).AppendLine();
                     break;
                 case "Replication":
-                    AddHeader().AppendLine("role:master");
+                    // a node that replicates another has to say so consistently: CLUSTER NODES/SLOTS calling
+                    // it a replica while it introduces itself as a primary is a contradiction, and role is
+                    // one of the things autoconfigure reads back from the node itself
+                    if (GetPrimaryOf(client?.Node) is { } replicationPrimary)
+                    {
+                        AddHeader().AppendLine("role:slave")
+                            .Append("master_host:").Append(replicationPrimary.Host).AppendLine()
+                            .Append("master_port:").Append(replicationPrimary.Port).AppendLine()
+                            .AppendLine("master_link_status:up");
+                    }
+                    else
+                    {
+                        AddHeader().AppendLine("role:master");
+                    }
                     break;
                 case "Cluster":
                     AddHeader().Append("cluster_enabled:").Append(ServerType is ServerType.Cluster ? 1 : 0).AppendLine();
@@ -1718,6 +2099,18 @@ namespace StackExchange.Redis.Server
         [RedisCommand(1, LockFree = true)]
         protected virtual TypedRedisValue Role(RedisClient client, in RedisRequest request)
         {
+            if (GetPrimaryOf(client?.Node) is { } primary)
+            {
+                // <role> <master-host> <master-port> <link-state> <offset>
+                var replica = TypedRedisValue.Rent(5, out var replicaSpan, RespPrefix.Array);
+                replicaSpan[0] = TypedRedisValue.BulkString("slave");
+                replicaSpan[1] = TypedRedisValue.BulkString(primary.Host);
+                replicaSpan[2] = TypedRedisValue.Integer(primary.Port);
+                replicaSpan[3] = TypedRedisValue.BulkString("connected");
+                replicaSpan[4] = TypedRedisValue.Integer(0);
+                return replica;
+            }
+
             var arr = TypedRedisValue.Rent(3, out var span, RespPrefix.Array);
             span[0] = TypedRedisValue.BulkString("master");
             span[1] = TypedRedisValue.Integer(0);

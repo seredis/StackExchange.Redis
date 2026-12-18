@@ -12,7 +12,6 @@ namespace StackExchange.Redis;
 /// message text). Used to classify faults consistently - in particular to decide whether a fault is
 /// transient (worth retrying / awaiting failover) or permanent (retrying will never help).
 /// </summary>
-[Experimental(Experiments.GeoRedundantFailover, UrlFormat = Experiments.UrlFormat)]
 public enum RedisErrorKind
 {
     /// <summary>
@@ -202,7 +201,7 @@ internal static partial class RedisErrorKindMetadata
         if (TryParseFirstTokenCI(firstToken, out kind))
         {
             // check for more specific "ERR ..." scenarios
-            if (kind is RedisErrorKind.UnknownError & space > 0)
+            if ((kind is RedisErrorKind.UnknownError) & (space > 0))
             {
                 // get the message text after "ERR "
                 value = value.Slice(space + 1);

@@ -8,7 +8,7 @@ namespace StackExchange.Redis.Configuration;
 
 /// <summary>
 /// A read-only view over just the TLS-relevant parts of a <see cref="ConfigurationOptions"/>, for
-/// transports that own TLS themselves (see <see cref="Tunnel.ConnectTransportAsync"/>): a transport
+/// transports that own TLS themselves (see <see cref="Tunnel.ConnectTransportAsync(System.Net.EndPoint, System.Net.EndPoint, ConnectionType, TlsOptions, System.Threading.CancellationToken)"/>): a transport
 /// cannot honour an intent it cannot see, but it has no business with the rest of the configuration.
 /// </summary>
 /// <remarks>
@@ -51,9 +51,9 @@ public readonly struct TlsOptions
     internal TlsOptions WithTls() => new(_options, forceTls: true);
 
     /// <summary>
-    /// The configured TLS host name, used for SNI and certificate validation; corresponds to
-    /// <see cref="ConfigurationOptions.SslHost"/>. Usually prefer <see cref="ResolveHost"/>, which
-    /// applies the same endpoint fallback the library's own TLS path uses.
+    /// The configured (or, when not set, inferred) TLS host name, used for SNI and certificate validation;
+    /// corresponds to <see cref="ConfigurationOptions.SslHost"/>. Usually prefer <see cref="ResolveHost"/>, which
+    /// gives the host for a specific endpoint, exactly as the library's own TLS path does.
     /// </summary>
     public string? SslHost => _options?.SslHost;
 
@@ -96,12 +96,11 @@ public readonly struct TlsOptions
 #endif
 
     /// <summary>
-    /// The TLS host name to use for the given endpoint: the configured <see cref="SslHost"/> if there is
-    /// one, otherwise the host portion of the endpoint - which is what the library's own TLS path does.
+    /// The TLS host name to use for the given endpoint. An explicitly configured <see cref="SslHost"/> always
+    /// wins. Otherwise, a <see cref="DnsEndPoint"/> discovered at runtime uses its own host, and anything else (a
+    /// configured endpoint, or an address) uses the inferred configuration host when available, before falling back
+    /// to the endpoint's own host or address.
     /// </summary>
     public string ResolveHost(EndPoint endpoint)
-    {
-        var host = SslHost;
-        return host.IsNullOrWhiteSpace() ? Format.ToStringHostOnly(endpoint) : host!;
-    }
+        => _options?.ResolveTlsHostName(endpoint) ?? Format.ToStringHostOnly(endpoint);
 }

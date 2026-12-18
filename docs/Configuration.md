@@ -36,6 +36,32 @@ pointing to that primary server that will automatically be updated if the primar
 var conn = ConnectionMultiplexer.Connect("localhost,serviceName=myprimary");
 ```
 
+`abortConnect` applies to sentinel connections the same way it applies to everything else. With `abortConnect=true` (the default), `Connect`
+throws if the sentinels cannot be reached or do not know the service. With `abortConnect=false`, `Connect` returns a multiplexer even then:
+it is not connected, operations fail with a connection exception that names the problem, and it connects itself to the primary once the
+sentinels become reachable and name one. If you want startup to fail when the sentinels are unavailable, keep `abortConnect=true`.
+
+A sentinel-managed connection tracks failovers through several signals: the `+switch-master` announcement, a reconnect poll whenever the
+connection to the primary is lost, and - because the announcement is delivered over pub/sub and can be missed - a periodic check that
+notices when the node last named as primary is still connected but now reports itself as a replica (a failover where nothing disconnected,
+such as a primary demoted in place). In that last case the client re-asks sentinel for the current primary and follows its answer, even to
+a node at an address it has never seen; while sentinel still names the demoted node (sentinel itself has not yet failed over), the client
+keeps asking without tearing down or reconfiguring the healthy connections. A command answered with `READONLY` is the same signal: the node
+is marked as a replica at once, rather than at the next role check (`ConfigCheckSeconds`), and the client asks sentinel on its next heartbeat.
+Sentinel is queried asynchronously: waiting on a slow or unreachable sentinel holds no thread-pool thread, and a sentinel query waits up to
+`AsyncTimeout`, also when the connection is made with the synchronous `Connect`. A sentinel whose `SENTINEL MASTER` reply holds the primary
+down (`s_down`/`o_down`) is passed over for one that does not. When every sentinel that answers holds it down, the client connects to
+the address `get-master-addr-by-name` gives (during a failover, the replica being promoted) rather than to any endpoint of its own
+configuration, and moves on once a sentinel names a healthy primary. A sentinel without a usable `SENTINEL MASTER` reply - the subcommand is
+unknown or refused, such as to an ACL user allowed only `get-master-addr-by-name`, or the reply has no flags - is asked with
+`get-master-addr-by-name` instead.
+
+The replicas follow sentinel too, with no change of primary. Every `ConfigCheckSeconds`, and at the next heartbeat after a `+slave` or
+`+reset-master` announcement, the client reads `SENTINEL REPLICAS`. It adds a listed replica it does not hold, once sentinel does not hold
+it down (`s_down`/`o_down`/`disconnected`), so a replica that was down during a rolling restart joins when it is back. It retires a replica
+only when the connection to it is down and three consecutive periodic replies leave it out or hold it down; sentinel keeps listing a failed
+replica until `SENTINEL RESET`. A replica the client is connected to is kept whatever sentinel reports, and an empty reply retires nothing.
+
 An overview of mapping between the `string` and `ConfigurationOptions` representation is shown below, but you can switch between them trivially:
 
 ```csharp
@@ -77,7 +103,8 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | connectRetry={int}     | `ConnectRetry`         | `3`                          | The number of times to repeat connect attempts during initial `Connect`                                   |
 | connectTimeout={int}   | `ConnectTimeout`       | `5000`                       | Timeout (ms) for connect operations                                                                       |
 | configChannel={string} | `ConfigurationChannel` | `__Booksleeve_MasterChanged` | Broadcast channel name for communicating configuration changes                                            |
-| configCheckSeconds={int} | `ConfigCheckSeconds` | `60`                         | Time (seconds) to check configuration. This serves as a keep-alive for interactive sockets, if it is supported.     |
+| configCheckSeconds={int} | `ConfigCheckSeconds` | `60`                         | Time (seconds) between re-checks of each connected server's replication role, via `INFO replication`; also acts as a keep-alive for interactive sockets. Without sentinel, a `READONLY` reply from a server treated as a primary prompts an immediate re-check of every server's role (at most once a second); for sentinel, see above. Not a topology re-read: see `topologyRefreshSeconds` |
+| topologyRefreshSeconds={int} | `TopologyRefreshSeconds` | `1800`                   | Time (seconds) between unprompted topology re-reads, or `0` to never do so. Jittered by up to 30 seconds.          |
 | defaultDatabase={int}  | `DefaultDatabase`      | `null`                       | Default database index, from `0` to `databases - 1`                                                       |
 | keepAlive={int}        | `KeepAlive`            | `-1`                         | Time (seconds) at which to send a message to help keep sockets alive (60 sec default)                     |
 | tcpKeepAlive={bool}    | `TcpKeepAlive`         | `true`                       | Enables TCP keep-alive when appropriate (endpoint- and platform-dependent)                                |
@@ -99,7 +126,14 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | tunnel={string}        | `Tunnel`               | `null`                       | Tunnel for connections (use `http:{proxy url}` for "connect"-based proxy server)                          |
 | setlib={bool}          | `SetClientLibrary`     | `true`                       | Whether to attempt to use `CLIENT SETINFO` to set the library name/version on the connection              |
 | protocol={string}      | `Protocol`             | `null`                       | Redis protocol to use; see section below                                                                  |
+| sharedSubscriptionConnection={bool} | `SharedSubscriptionConnection` | `false` | Under RESP3, share the interactive connection with pub/sub rather than using a dedicated one; see section below |
 | highIntegrity={bool}   | `HighIntegrity`        | `false`                      | High integrity (incurs overhead) sequence checking on every command; see section below                    |
+| maxReplySize={long}    | `MaxReplySize`         | `2147483648` (2 GiB)         | Maximum size in bytes of a single reply; a larger reply fails the connection (`ProtocolFailure`) instead of being buffered. `0` or negative: no configured limit. Either way, a reply can never exceed the largest array .NET supports (just under 2 GiB) |
+| defaults={string}      | `Defaults`             | `null`                       | Selects a named defaults provider; see section below                                                      |
+| maintNotifications={string} | `MaintenanceNotifications` | `disabled`           | Whether to ask servers for maintenance notifications; see section below                                    |
+| maintRelaxedTimeout={int}   | `MaintenanceRelaxedTimeout` | `10`                | **Seconds** that command timeouts are relaxed to during announced maintenance; see section below           |
+| maintRelaxedWindowMax={int} | `MaintenanceRelaxedWindowMax` | `30`              | **Seconds** a relaxed window may last at most; see section below                                          |
+| maintPostEventRelaxed={int} | `MaintenancePostEventRelaxedDuration` | `20`      | **Seconds** timeouts stay relaxed after maintenance completes; see section below                           |
 
 Additional code-only options:
 - LoggerFactory (`ILoggerFactory`) - Default: `null`
@@ -138,9 +172,9 @@ Additional code-only options:
 - ResponseBufferPool (`MemoryPool<byte>`) - Default: `null`
   - The buffer pool to use when buffering responses (and for allocating `Lease<byte>` results); when `null`, a shared default pool is used
 - CircuitBreaker (`CircuitBreaker`) - Default: `null`
-  - **[Experimental](exp/SER007)** (client-side geographic failover). A per-connection circuit breaker that *passively* observes the outcome of normal traffic and tears the connection down when it becomes unstable. When the connection is a member of a connection group, this flows in from `MultiGroupOptions.CircuitBreaker` if not set explicitly. See [Client-side geographic failover](Failover)
+  - **Client-side geographic failover.** A per-connection circuit breaker that *passively* observes the outcome of normal traffic and tears the connection down when it becomes unstable. When the connection is a member of a connection group, this flows in from `MultiGroupOptions.CircuitBreaker` if not set explicitly. See [Client-side geographic failover](Failover)
 - HealthCheck (`HealthCheck`) - Default: `null`
-  - **[Experimental](exp/SER007)** (client-side geographic failover). An *active* health check used when the connection is a member of a connection group; when `null`, the group-level `MultiGroupOptions.HealthCheck` is used. See [Client-side geographic failover](Failover)
+  - **Client-side geographic failover.** An *active* health check used when the connection is a member of a connection group; when `null`, the group-level `MultiGroupOptions.HealthCheck` is used. See [Client-side geographic failover](Failover)
 
 Tokens in the configuration string are comma-separated; any without an `=` sign are assumed to be redis server endpoints. Endpoints without an explicit port will use 6379 if ssl is not enabled, and 6380 if ssl is enabled.
 Tokens starting with `$` are taken to represent command maps, for example: `$config=cfg`.
@@ -238,6 +272,16 @@ var options = new ConfigurationOptions
 };
 ```
 
+With `Proxy.Twemproxy` the client works within what twemproxy supports, and refuses the rest client-side (twemproxy closes the connection on a command it does not support, so sending one would cost a reconnect):
+
+- the connection handshake sends nothing twemproxy rejects (no `HELLO`, `INFO`, `CLIENT`, `ECHO` or `SELECT`);
+- only database 0 is available; `GetDatabase(n)` for any other `n` throws `NotSupportedException`, as do `GetSubscriber()` (pub/sub) and `GetServer(...)` (the server API);
+- transactions are not available: `CreateTransaction()` throws `RedisCommandException`; batches work;
+- a multi-key command whose keys hash to different slots throws `RedisCommandException`, as for cluster; use [hash tags](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#hash-tags) (`{user:1}:a`, `{user:1}:b`) to keep related keys together;
+- `CommandMap.Twemproxy` lists the commands twemproxy supports (as of twemproxy 0.5.0); any other command, including anything newer such as streams, vector sets or hash-field expiration, throws `RedisCommandException`.
+
+If you use a twemproxy build or fork that supports more commands, set `CommandMap` yourself; an explicit `CommandMap` takes precedence over the one `Proxy.Twemproxy` implies. For example, `CommandMap.Create(new HashSet<string> { "GET", "SET", "XADD", /* ... */ }, available: true)` makes exactly the listed commands available.
+
 ##envoyproxy
 ---
 
@@ -259,6 +303,52 @@ Likewise, when the configuration is changed (especially the primary/replica conf
 Both options can be customized or disabled (set to `""`), via the `.ConfigurationChannel` and `.TieBreaker` configuration properties.
 
 These settings are also used by the `IServer.MakeMaster()` method, which can set the tie-breaker in the database and broadcast the configuration change message. The configuration message can also be used separately to primary/replica changes simply to request all nodes to refresh their configurations, via the `ConnectionMultiplexer.PublishReconfigure` method.
+
+The configuration channel is subscribed to on every server, under both RESP2 and RESP3 - on the subscription connection, or on the interactive connection when it is shared with pub/sub (`SharedSubscriptionConnection`); this is enough to make the server treat that connection as a pub/sub client. Like any other pub/sub channel, it has the `ChannelPrefix` (if one is configured) applied - both when subscribing to it and when the library publishes to it - so a client with `channelPrefix=app1-` listens on `app1-__Booksleeve_MasterChanged`. Two consequences follow:
+
+- If you announce a change yourself rather than through the library (for example `PUBLISH app1-__Booksleeve_MasterChanged "*"` from `redis-cli`), publish to the *prefixed* name, once for each distinct prefix in use; clients with a different prefix will not hear it. A publish to the unprefixed name is only heard by clients that have no prefix.
+- If you use ACLs that restrict channels, the user needs access to the *prefixed* channel (for example `&app1-__Booksleeve_MasterChanged`), in addition to any channels the application itself uses.
+
+The configuration channel is a convenience for prompt notification. Where the server can report the change itself (for example the `-MOVED` responses from a redis cluster), the library will refresh without it.
+
+## Refreshing the topology after repeated connect failures
+
+An endpoint that refuses every connection is evidence that what the client believes about the deployment may
+be wrong, so after **three consecutive** failed connection attempts to the same endpoint, the client re-reads
+the topology - the same refresh a `MOVED` or a configuration announcement would have caused, jittered and
+coalesced in the same way.
+
+This closes a real gap rather than a theoretical one. Every other path that re-reads the topology needs
+somebody *else* to notice first: a redirect from a reachable node, a peer's configuration announcement, or a
+maintenance notification. The internal flag that drives a refresh-on-failure is only set once a connection has
+been *established*, so an endpoint that has never connected - because it was replaced while the client was
+running, or was already gone at startup - could be retried indefinitely with nobody to say otherwise. Measured
+in the field: a client dialled three removed nodes for around 37 hours.
+
+The re-read is rate-limited to `configCheckSeconds` (default 60), deliberately reusing the knob that already
+means "how often may we re-read configuration" rather than adding one. That restraint is what makes it safe:
+a permanently dead endpoint, times a retry loop, times every client in a fleet would otherwise be a great
+many topology reads, so a dead endpoint prompts at most one re-read per interval until something changes.
+
+Note that `configCheckSeconds` on its own is *not* a periodic topology refresh - it drives an
+`INFO replication` on an established connection, which is a replication-role check. This is the path that
+notices an endpoint nobody can reach.
+
+### ...and the backstop for one nobody can fault
+
+Repeated connect failures cover an endpoint that refuses or never finishes a handshake. What they cannot cover
+is an endpoint that is *reachable*, answers a handshake, and is no longer part of the deployment: a re-bound
+port now serving something else produces no failure, no redirect, and nothing announced, so no event-driven
+path asks the question.
+
+`topologyRefreshSeconds` is the answer to that, and only that: every 30 minutes by default, the client
+re-reads the topology whether or not anything appears to be wrong. Two things keep it cheap. The interval is
+long, and each client picks its own phase within a 30-second jitter on every cycle, so a fleet started
+together does not stay in step. Set it to `0` to turn it off.
+
+It is deliberately a backstop rather than the mechanism. Topology is normally learned from something
+happening - a redirect, an announcement, a maintenance notification, a connection failing - and those react in
+seconds where this reacts in minutes.
 
 ## ReconnectRetryPolicy
 
@@ -287,11 +377,68 @@ config.ReconnectRetryPolicy = new LinearRetry(5000);
 //6	        5000
 ```
 
+## Defaults providers
+
+Some settings have sensible values that depend on *what you are connecting to* rather than on what you want, so
+the library keeps them in a provider and consults it for anything you have not set explicitly. Providers are
+normally chosen automatically by looking at the endpoints - an `*.redis.cache.windows.net` host selects the
+Azure provider, and so on - and you can select one explicitly instead:
+
+```
+myserver:6379,defaults=enterprise
+```
+
+The names are `azure`, `amr` (Azure Managed Redis), `rediscloud` and `enterprise` (a self-managed Redis
+Enterprise deployment). The last one exists because it cannot be detected: a self-managed cluster has whatever
+DNS its operator gave it, so there is nothing to recognize. It is also the right choice for a hosted deployment
+reached behind private DNS, a CNAME or a proxy, where the endpoint no longer looks like what it is.
+
+A provider chosen explicitly appears in `ToString()`; one that was merely inferred from the endpoints does not,
+since writing it out would turn a guess into a decision. Custom providers (assigned in code, via
+`ConfigurationOptions.Defaults`, or registered with `DefaultOptionsProvider.AddProvider`) work exactly as
+before; they can additionally be named in a configuration string if they override `Name`.
+
+## Maintenance notifications
+
+Server-native maintenance notifications - *smart client handoffs*, also called *hitless upgrades* - are configured with the keys below; [ServerMaintenanceEvent](ServerMaintenanceEvent) is the guide to what they do.
+
+Redis Enterprise and Redis Cloud can warn a connected client *before* a disruptive event - a shard migration, a
+failover, or an endpoint being replaced - so the client can act ahead of it rather than discover it by way of a
+broken connection. This requires RESP3, and the client asks for it per connection:
+
+| Mode | Behaviour |
+| --- | --- |
+| `disabled` | Never ask. The default, because most servers have never heard of the request. |
+| `auto` | Ask, and carry on if the server refuses or the connection ends up RESP2. Safe against a mixture of servers, and what most callers want. |
+| `enabled` | **Required**: ask, and reject the connection unless notifications are live. Only point this at a deployment you know supports them. |
+
+Note that `enabled` means *required*, not merely *on* - it is the cross-client name for that mode, and it will
+refuse a connection that cannot deliver notifications, including any RESP2 connection. The `amr`, `rediscloud`
+and `enterprise` providers select `auto` for you, so on those deployments you need not set anything.
+
+While a disruption has been announced, command timeouts are relaxed - raised to `maintRelaxedTimeout`, never
+lowered, so a caller with a more generous timeout keeps it. The window ends when the server says the disruption
+finished, and then stays relaxed for `maintPostEventRelaxed` longer, because completion is exactly when every
+other client that received the same notification comes back. `maintRelaxedWindowMax` bounds a window whose
+closing notification never arrives. Only *command* timeouts are affected: keep-alive and connection-failure
+detection are untouched, so a server that dies mid-maintenance is still noticed on the usual schedule.
+
+These durations are in **seconds**, unlike every other timeout here, because those are the units the
+cross-client specification names for them.
+
+Receiving a notification raises `ConnectionMultiplexer.ServerMaintenanceEvent` with a `PushMaintenanceEvent`,
+and a timeout or connection fault that happened during an announced disruption carries a `MaintenanceType`
+saying so.
+
 ## Redis protocol
 
-RESP3 is a newer protocol (available on v6 servers and above) which allows (among other changes) pub/sub messages to be communicated on the *same* connection - which can be very
-desirable in servers with a large number of clients; under RESP2, pub/sub requires a separate connection to the server. The protocol handshake needs to happen very early in the
-connection, so the library only attempts RESP3 when it has reason to expect it to work.
+RESP3 is a newer protocol (available on v6 servers and above) which allows (among other changes) pub/sub messages to be communicated on the *same* connection - which can be
+desirable in servers with a large number of clients; under RESP2, pub/sub requires a separate connection to the server. The library still uses a separate pub/sub connection under
+RESP3 unless `SharedSubscriptionConnection` is enabled: the server applies its (much tighter) `pubsub` output-buffer limits to any connection with an active subscription, which
+can get a shared connection - and every command in flight on it - closed. Before enabling it, check that the server's `pubsub` limits (`CONFIG GET client-output-buffer-limit`)
+are suitable for your largest replies, not just your pub/sub messages; see [RESP3](Resp3#pubsub-connections) for details.
+
+The protocol handshake needs to happen very early in the connection, so the library only attempts RESP3 when it has reason to expect it to work.
 
 The library determines whether to use RESP3 by:
 - The `HELLO` command has been disabled: RESP2 is used
@@ -300,6 +447,8 @@ The library determines whether to use RESP3 by:
 - Otherwise: RESP3 is attempted if `defaultVersion` (6.0 unless overridden) is v6 or above
 
 Note that `HELLO` is issued either way: `HELLO 2` when staying on RESP2. The reply tells us the server version, replication role, mode (standalone/sentinel/cluster) and connection
-identifier, none of which we would otherwise know without `INFO` or `CONFIG GET` - both of which are in the `@dangerous` ACL category, and are commonly restricted. `HELLO` itself is
+identifier, none of which we would otherwise know without `INFO` or `CONFIG GET` - both of which are in the `@dangerous` ACL category, and are commonly restricted. The role and mode
+are only taken from the interactive connection (the subscription connection does no discovery), and a reported mode of `cluster` only leads to cluster *routing* once a slot map has
+been obtained from `CLUSTER SLOTS`/`CLUSTER NODES`; a proxy that announces a cluster but refuses those commands is routed as a single standalone server. `HELLO` itself is
 in the `@connection` category. If you need to prevent it (for example when talking to a proxy that does not understand it), disable it at the command-map level with `$hello=` in the
 configuration string - or specify a `defaultVersion` below 6.0, since `HELLO` did not exist before then.

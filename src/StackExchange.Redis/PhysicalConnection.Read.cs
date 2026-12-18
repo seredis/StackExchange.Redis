@@ -137,7 +137,7 @@ internal sealed partial class PhysicalConnection
         catch (Exception ex)
         {
             _readStatus = ReadStatus.Faulted;
-            RecordConnectionFailed(ConnectionFailureType.InternalFailure, ex);
+            RecordConnectionFailed(ReadFailureType(ex), ex);
         }
         finally
         {
@@ -196,7 +196,7 @@ internal sealed partial class PhysicalConnection
         catch (Exception ex)
         {
             _readStatus = ReadStatus.Faulted;
-            RecordConnectionFailed(ConnectionFailureType.InternalFailure, ex);
+            RecordConnectionFailed(ReadFailureType(ex), ex);
         }
         finally
         {
@@ -227,6 +227,74 @@ internal sealed partial class PhysicalConnection
 
     private CycleBuffer _readBuffer;
     private RespScanState _readState = default;
+
+    // ConfigurationOptions.MaxReplySize, read once per connection; applied through EffectiveMaxReplySize
+    private readonly long _maxReplySize;
+
+    /// <summary>
+    /// The largest reply that can be handled at all: a frame is handed on as one span or sequence, measured in int,
+    /// so nothing larger than the largest array .NET allows can be read, whatever the configured limit.
+    /// </summary>
+    internal const long MaxSupportedReplySize = 0x7FFFFFC7; // Array.MaxLength, which down-level TFMs lack
+
+    /// <summary>
+    /// The configured limit, capped at <see cref="MaxSupportedReplySize"/>; zero or negative (no configured limit)
+    /// means that cap. A reply beyond it is then a protocol failure, rather than an overflow deeper in the read loop.
+    /// </summary>
+    internal static long EffectiveMaxReplySize(long configured)
+        => configured <= 0 || configured > MaxSupportedReplySize ? MaxSupportedReplySize : configured;
+
+    /// <summary>
+    /// Called when the scanner needs more data for the frame in progress: everything still committed in the read
+    /// buffer is that one partial frame, so if it is already over the limit - or the element it is waiting on
+    /// declares a length that would take it over - fail now rather than keep buffering a reply we would refuse.
+    /// </summary>
+    private void CheckReplySize(in RespScanState state)
+    {
+        var limit = EffectiveMaxReplySize(_maxReplySize); // not every constructor sets it: the default (0) means no configured limit
+        var buffered = _readBuffer.GetCommittedLength();
+        if (buffered > limit) ThrowReplyTooLarge(limit, buffered);
+
+        // the next unread element starts at state.TotalBytes; peek its header: "$123\r\n" (or '!' / '=')
+        Span<byte> header = stackalloc byte[24];
+        var available = buffered - state.TotalBytes;
+        if (available < 4) return;
+        var take = (int)Math.Min(available, header.Length);
+        _readBuffer.GetAllCommitted().Slice(state.TotalBytes, take).CopyTo(header);
+        header = header.Slice(0, take);
+        switch ((RespPrefix)header[0])
+        {
+            case RespPrefix.BulkString:
+            case RespPrefix.BulkError:
+            case RespPrefix.VerbatimString:
+                var end = header.IndexOf((byte)'\r');
+                if (end > 1 && Format.TryParseInt64(header.Slice(1, end - 1), out var declared) && declared > 0)
+                {
+                    // what the frame will be once this element is complete: header, payload, CRLF
+                    var projected = state.TotalBytes + end + 2 + declared + 2;
+                    if (projected > limit) ThrowReplyTooLarge(limit, projected);
+                }
+                break;
+        }
+    }
+
+    // a complete frame can also arrive (or complete) within a single read, never having been partial
+    private void CheckCompleteReplySize(long frameBytes)
+    {
+        var limit = EffectiveMaxReplySize(_maxReplySize); // not every constructor sets it: the default (0) means no configured limit
+        if (frameBytes > limit) ThrowReplyTooLarge(limit, frameBytes);
+    }
+
+    [DoesNotReturn]
+    private static void ThrowReplyTooLarge(long limit, long size) => throw new RedisConnectionException(
+        ConnectionFailureType.ProtocolFailure,
+        CommandFlags.CommandRetryNever,
+        $"Reply exceeds MaxReplySize ({limit} bytes; at least {size} bytes); see ConfigurationOptions.MaxReplySize");
+
+    // a reply over MaxReplySize surfaces as a RedisConnectionException(ProtocolFailure); anything else that escapes
+    // the read loop is an internal failure, as before
+    private static ConnectionFailureType ReadFailureType(Exception ex)
+        => ex is RedisConnectionException { FailureType: ConnectionFailureType.ProtocolFailure } ? ConnectionFailureType.ProtocolFailure : ConnectionFailureType.InternalFailure;
 
     private long GetReadCommittedLength()
     {
@@ -281,7 +349,7 @@ internal sealed partial class PhysicalConnection
 #if PARSE_DETAIL
                     src += $",span {toParse.Length}";
 #endif
-                    int totalBytesBefore = (int)state.TotalBytes;
+                    long totalBytesBefore = state.TotalBytes;
                     if (toParse.Length < RespScanState.MinBytes
                         || (status = scanner.TryRead(ref state, toParse)) != OperationStatus.Done)
                     {
@@ -291,11 +359,12 @@ internal sealed partial class PhysicalConnection
                     Debug.Assert(
                         state is
                         {
-                            IsComplete: true, TotalBytes: >= RespScanState.MinBytes, Prefix: not RespPrefix.None
+                            IsComplete: true, TotalBytes: >= RespScanState.MinBytes, Prefix: not RespPrefix.None,
                         },
                         "Invalid RESP read state");
 
-                    // extract the frame
+                    // extract the frame; checked before narrowing, and the limit is never above what int can hold
+                    CheckCompleteReplySize(state.TotalBytes);
                     var bytes = (int)state.TotalBytes;
 #if PARSE_DETAIL
                     src += $",frame {bytes}";
@@ -307,12 +376,13 @@ internal sealed partial class PhysicalConnection
 
                     // update our buffers to the unread potions and reset for a new RESP frame
                     fullyConsumed += bytes;
-                    toParse = toParse.Slice(bytes - totalBytesBefore); // move past the extra bytes we just read
+                    toParse = toParse.Slice((int)(bytes - totalBytesBefore)); // move past the extra bytes we just read
                     state = default;
                     status = OperationStatus.NeedMoreData;
                 }
                 OnDetailLog($"discarding {fullyConsumed} bytes");
                 _readBuffer.DiscardCommitted(fullyConsumed);
+                if (status == OperationStatus.NeedMoreData) CheckReplySize(in state);
             }
             else // the same thing again, but this time with multi-segment sequence
             {
@@ -322,7 +392,7 @@ internal sealed partial class PhysicalConnection
                     "non-trivial sequence expected");
 
                 long fullyConsumed = 0;
-                var toParse = fullSequence.Slice((int)state.TotalBytes); // skip what we've already parsed
+                var toParse = fullSequence.Slice(state.TotalBytes); // skip what we've already parsed
                 OnDetailLog($"parsing {toParse.Length} bytes, multi-buffer");
 
                 while (true)
@@ -330,7 +400,7 @@ internal sealed partial class PhysicalConnection
 #if PARSE_DETAIL
                     src += $",ros {toParse.Length}";
 #endif
-                    int totalBytesBefore = (int)state.TotalBytes;
+                    long totalBytesBefore = state.TotalBytes;
                     if (toParse.Length < RespScanState.MinBytes
                         || (status = scanner.TryRead(ref state, toParse)) != OperationStatus.Done)
                     {
@@ -340,11 +410,12 @@ internal sealed partial class PhysicalConnection
                     Debug.Assert(
                         state is
                         {
-                            IsComplete: true, TotalBytes: >= RespScanState.MinBytes, Prefix: not RespPrefix.None
+                            IsComplete: true, TotalBytes: >= RespScanState.MinBytes, Prefix: not RespPrefix.None,
                         },
                         "Invalid RESP read state");
 
-                    // extract the frame
+                    // extract the frame; checked before narrowing, and the limit is never above what int can hold
+                    CheckCompleteReplySize(state.TotalBytes);
                     var bytes = (int)state.TotalBytes;
 #if PARSE_DETAIL
                     src += $",frame {bytes}";
@@ -356,13 +427,14 @@ internal sealed partial class PhysicalConnection
 
                     // update our buffers to the unread potions and reset for a new RESP frame
                     fullyConsumed += bytes;
-                    toParse = toParse.Slice(bytes - totalBytesBefore); // move past the extra bytes we just read
+                    toParse = toParse.Slice((int)(bytes - totalBytesBefore)); // move past the extra bytes we just read
                     state = default;
                     status = OperationStatus.NeedMoreData;
                 }
 
                 OnDetailLog($"discarding {fullyConsumed} bytes");
                 _readBuffer.DiscardCommitted(fullyConsumed);
+                if (status == OperationStatus.NeedMoreData) CheckReplySize(in state);
             }
 
             if (status != OperationStatus.NeedMoreData)
@@ -442,7 +514,7 @@ internal sealed partial class PhysicalConnection
         switch (prefix)
         {
             case RespPrefix.Push: // explicit RESP3 push message
-            case RespPrefix.Array when (_protocol is RedisProtocol.Resp2 & connectionType is ConnectionType.Subscription)
+            case RespPrefix.Array when ((_protocol is RedisProtocol.Resp2) & (connectionType is ConnectionType.Subscription))
                                        && !IsArrayPong(frame): // could be a RESP2 pub/sub payload
                 // out-of-band; pub/sub etc
                 switch (OnOutOfBand(frame, ref memoryOwner))
@@ -508,11 +580,36 @@ internal sealed partial class PhysicalConnection
         PUnsubscribe,
         [AsciiHash("sunsubscribe")]
         SUnsubscribe,
+
+        // the maintenance-notification family; these are *not* pub/sub - element 1 is a sequence number
+        // rather than a channel, so they must be dispatched before anything reads a channel name. The specs
+        // write them uppercase while the pub/sub kinds above are lowercase, hence the case-insensitive match
+        [AsciiHash("MOVING")]
+        Moving,
+        [AsciiHash("MIGRATING")]
+        Migrating,
+        [AsciiHash("MIGRATED")]
+        Migrated,
+        [AsciiHash("FAILING_OVER")]
+        FailingOver,
+        [AsciiHash("FAILED_OVER")]
+        FailedOver,
+        [AsciiHash("SMIGRATING")]
+        SlotMigrating,
+        [AsciiHash("SMIGRATED")]
+        SlotMigrated,
     }
 
     internal static partial class PushKindMetadata
     {
-        [AsciiHash]
+        /// <summary>
+        /// Identifies a push frame from its first element.
+        /// </summary>
+        /// <remarks>
+        /// Case-insensitive: the pub/sub kinds are lowercase on the wire and the maintenance kinds are
+        /// uppercase, and no specification anywhere is careful about it - so don't bake in an assumption.
+        /// </remarks>
+        [AsciiHash(CaseSensitive = false)]
         internal static partial bool TryParse(ReadOnlySpan<byte> value, out PushKind result);
     }
 
@@ -561,6 +658,12 @@ internal sealed partial class PhysicalConnection
             unsafe
             {
                 if (!reader.TryParseScalar(&PushKindMetadata.TryParse, out kind)) kind = PushKind.None;
+            }
+
+            if (kind is >= PushKind.Moving and <= PushKind.SlotMigrated)
+            {
+                // not pub/sub: dispatch before anything tries to read element 1 as a channel name
+                return OnMaintenanceNotification(muxer, kind, ref reader);
             }
 
             RedisChannel.RedisChannelOptions channelOptions = kind switch
@@ -657,7 +760,7 @@ internal sealed partial class PhysicalConnection
         in RedisChannel messageChannel,
         in RespReader reader)
     {
-        // note: this could be multi-message: https://github.com/StackExchange/StackExchange.Redis/issues/2507
+        // note: this could be multi-message: https://github.com/seredis/StackExchange.Redis/issues/2507
         _readStatus = ReadStatus.InvokePubSub;
         switch (reader.Prefix)
         {
@@ -710,17 +813,18 @@ internal sealed partial class PhysicalConnection
                 _awaitingToken = null;
             }
 
+            // A failure can race bytes that were already in the socket or read buffer. Once shutdown has
+            // started, no new command can enter this queue, and RecordConnectionFailed is draining it one
+            // message at a time (completing each outside the lock); if we kept dequeuing here, every reply
+            // we matched would be handed to the message *after* the one it belongs to (#3329). Drop the
+            // bytes with the dead connection instead - those messages are being failed anyway.
+            if (_isShutdown)
+            {
+                return;
+            }
+
             if (!_writtenAwaitingResponse.TryDequeue(out msg))
             {
-                // A failure can race bytes that were already in the socket or read buffer. Once shutdown has
-                // started, no new command can enter this queue, so these are replies to commands the failure
-                // path has already completed. Drop them with the dead connection instead of reporting a fresh
-                // protocol failure.
-                if (_isShutdown)
-                {
-                    return;
-                }
-
                 Throw(frame, connectionType, _protocol);
 
                 [DoesNotReturn]

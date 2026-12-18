@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics.CodeAnalysis;
 using RESPite;
 
@@ -7,7 +7,6 @@ namespace StackExchange.Redis.Availability;
 /// <summary>
 /// Provides information about a circuit-breaker test.
 /// </summary>
-[Experimental(Experiments.GeoRedundantFailover, UrlFormat = Experiments.UrlFormat)]
 public readonly struct FaultContext
 {
     private readonly Exception? _fault;
@@ -33,17 +32,21 @@ public readonly struct FaultContext
             case RedisServerException server:
                 kind = server.Kind;
                 flags = server.Flags;
+                IsMovedTransaction = kind is RedisErrorKind.ExecAbort
+                    && server.InnerException is RedisServerException { Kind: RedisErrorKind.Moved };
                 break;
             case RedisConnectionException connection:
                 _connectionFailureType = connection.FailureType;
                 kind = RedisErrorKind.ConnectionFault;
                 flags = connection.Flags;
                 status = connection.CommandStatus;
+                MaintenanceType = connection.MaintenanceType;
                 break;
             case RedisTimeoutException timeout:
                 kind = RedisErrorKind.Timeout;
                 flags = timeout.Flags;
                 status = timeout.Commandstatus;
+                MaintenanceType = timeout.MaintenanceType;
                 break;
             case TimeoutException:
                 kind = RedisErrorKind.Timeout;
@@ -52,7 +55,7 @@ public readonly struct FaultContext
 
         NotApplied = IsKnownNotApplied(kind, status);
 
-        if (kind is not RedisErrorKind.None & _connectionFailureType is ConnectionFailureType.None)
+        if ((kind is not RedisErrorKind.None) & (_connectionFailureType is ConnectionFailureType.None))
         {
             // fill in some blanks
             switch (kind)
@@ -114,9 +117,27 @@ public readonly struct FaultContext
     public bool NotApplied { get; }
 
     /// <summary>
+    /// A transaction was refused (<c>EXECABORT</c>) because a command in it addressed a slot that has moved to
+    /// another node. Nothing ran, and the refusal has already corrected the slot map, so running the
+    /// transaction again routes it to the new owner.
+    /// </summary>
+    internal bool IsMovedTransaction { get; }
+
+    /// <summary>
     /// The connection failure type associated with the fault, if any.
     /// </summary>
     public ConnectionFailureType ConnectionFailureType => _connectionFailureType;
+
+    /// <summary>
+    /// The maintenance notification in force when this fault happened, if any.
+    /// </summary>
+    /// <remarks>
+    /// Useful to a circuit breaker: a fault during announced maintenance is expected and transient, and
+    /// counting it towards a trip that then withdraws a whole server is the opposite of what the notification
+    /// was for. Left to policy rather than acted on here, since "ignore faults during maintenance" is a
+    /// judgement about the deployment, not about the protocol.
+    /// </remarks>
+    public Maintenance.MaintenanceNotificationType MaintenanceType { get; }
 
     private static bool IsKnownNotApplied(RedisErrorKind kind, CommandStatus status)
     {
@@ -136,6 +157,7 @@ public readonly struct FaultContext
             case RedisErrorKind.Moved: // wrong node; this one did not run it
             case RedisErrorKind.Ask: // ditto, mid-migration
             case RedisErrorKind.UnknownRedirectTarget: // a redirect we could not follow, so still not run
+            case RedisErrorKind.ExecAbort: // the transaction was discarded before any of it ran
             case RedisErrorKind.ReadOnly: // writes refused by a replica
             case RedisErrorKind.Misconfigured: // e.g. persistence failing, so writes are refused
             case RedisErrorKind.NoReplicas: // not enough replicas to accept the write

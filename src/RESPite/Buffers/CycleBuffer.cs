@@ -105,7 +105,7 @@ public partial struct CycleBuffer
                 .CopyTo(full.Slice(targetOffset, count));
         }
     }
-    public bool CommittedIsEmpty => ReferenceEquals(startSegment, endSegment) & endSegmentCommitted == 0;
+    public bool CommittedIsEmpty => ReferenceEquals(startSegment, endSegment) & (endSegmentCommitted == 0);
 
     /// <summary>
     /// Marks committed data as fully consumed; it will no longer appear in later calls to <see cref="GetAllCommitted"/>.
@@ -117,8 +117,8 @@ public partial struct CycleBuffer
 
         // optimize for most common case, where we consume everything
         if (ReferenceEquals(startSegment, endSegment)
-            & count == endSegmentCommitted
-            & count > 0)
+            & (count == endSegmentCommitted)
+            & (count > 0))
         {
             /*
             we are consuming all the data in the single segment; we can
@@ -144,8 +144,8 @@ public partial struct CycleBuffer
 
         // optimize for most common case, where we consume everything
         if (ReferenceEquals(startSegment, endSegment)
-            & count == endSegmentCommitted
-            & count > 0) // checks sign *and* non-trimmed
+            & (count == endSegmentCommitted)
+            & (count > 0)) // checks sign *and* non-trimmed
         {
             // see <see cref="DiscardCommitted(int)"/> for logic
             endSegmentCommitted = 0;
@@ -260,7 +260,7 @@ public partial struct CycleBuffer
         if (startSegment is null)
         {
             Debug.Assert(
-                endSegmentLength == 0 & endSegmentCommitted == 0,
+                (endSegmentLength == 0) & (endSegmentCommitted == 0),
                 "un-init state should be zero");
             return;
         }
@@ -318,6 +318,7 @@ public partial struct CycleBuffer
     {
         if (minBytes == 0) minBytes = 1; // success always means "at least something"
         DebugAssertValid();
+        if (!ReferenceEquals(startSegment, endSegment) && startSegment!.Length == 0) DiscardEmptyPages();
         if (ReferenceEquals(startSegment, endSegment))
         {
             // single page
@@ -339,12 +340,30 @@ public partial struct CycleBuffer
 
             // partial segment (and we know it isn't empty)
             memory = memory.Slice(start: 0, length: available);
-            return available >= minBytes & minBytes > 0; // last check here applies the -ve logic
+            return (available >= minBytes) & (minBytes > 0); // last check here applies the -ve logic
         }
 
         // multi-page; hand out the first page (which is, by definition: full)
         memory = startSegment!.Memory;
         return memory.Length >= minBytes;
+    }
+
+    /// <summary>Step over leading pages that hold nothing, so that the first page is one with something to offer.</summary>
+    /// <remarks>
+    /// A page that has been emptied, and is too small for the next write, is trimmed to nothing when a bigger one is
+    /// added after it. Offered as the first page, it says that there is no data - so a writer goes idle with requests
+    /// still to send, and since the page never goes away, it never sends anything again.
+    /// </remarks>
+    private void DiscardEmptyPages()
+    {
+        while (!ReferenceEquals(startSegment, endSegment) && startSegment!.Length == 0)
+        {
+            var empty = startSegment;
+            startSegment = empty.ResetAndGetNext(); // not past endSegment, per the check above
+            endSegment!.AppendOrRecycle(empty, maxDepth: 2);
+        }
+
+        DebugAssertValid();
     }
 
     /// <summary>
@@ -571,6 +590,14 @@ public partial struct CycleBuffer
             Memory = default;
             RunningIndex = 0;
             _flags = Flags.None;
+
+            // This object becomes available - via the SHARED, STATIC _spare slot below - to any CycleBuffer in the
+            // process, handed out by Segment.Create as a pristine segment, so StartTrimCount must not survive it.
+            // Some callers recycle without Untrim first (Release; AppendOrRecycle's search-exhausted path), and Init
+            // never touches it, so a stale trim reached a "new" segment: Debug.Assert(leasedStart == 0) in Debug,
+            // and in Release a later Untrim expanding backwards by a trim that never happened, corrupting the
+            // chain's running indexes. Found under PR #3251's read/parse stress test; absorbed into v4 with the split.
+            StartTrimCount = 0;
             Interlocked.Exchange(ref _spare, this);
             DebugAssertValidChain();
         }
@@ -603,7 +630,7 @@ public partial struct CycleBuffer
             {
                 _flags &= ~(Flags.StartTrim | Flags.EndTrim);
                 Memory = fullMemory;
-                if (expandBackwards & RunningIndex >= delta)
+                if (expandBackwards & (RunningIndex >= delta))
                 {
                     // push our origin earlier; only valid if
                     // we're the first segment, otherwise

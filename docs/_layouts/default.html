@@ -1,0 +1,106 @@
+{% comment %}
+Copied verbatim from jekyll-theme-cayman's _layouts/default.html, with the docs sidebar,
+mobile toggle and previous/next pager added. If the theme is bumped, diff this file against
+the theme's layout so any upstream changes are folded in.
+{% endcomment %}
+<!DOCTYPE html>
+<html lang="{{ site.lang | default: "en-US" }}">
+  <head>
+    <meta charset="UTF-8">
+
+{% seo %}
+    <link rel="preconnect" href="https://fonts.gstatic.com">
+    <link rel="preload" href="https://fonts.googleapis.com/css?family=Open+Sans:400,700&display=swap" as="style" type="text/css" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#157878">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="stylesheet" href="{{ '/assets/css/style.css?v=' | append: site.github.build_revision | relative_url }}">
+    <link rel="stylesheet" href="{{ '/assets/css/docs.css' | relative_url }}">
+    <script src="{{ '/assets/js/docs.js' | relative_url }}" defer></script>
+    {% include head-custom.html %}
+  </head>
+  <body>
+    <a id="skip-to-content" href="#content">Skip to the content.</a>
+
+    <header class="page-header" role="banner">
+      <button type="button" id="docs-nav-toggle" class="docs-nav-toggle" aria-controls="docs-sidebar" aria-expanded="false" aria-label="Toggle documentation navigation">
+        <span class="docs-nav-toggle-icon" aria-hidden="true"></span>
+      </button>
+      <h1 class="project-name">{{ page.title | default: site.title | default: site.github.repository_name }}</h1>
+      <h2 class="project-tagline">{{ page.description | default: site.description | default: site.github.project_tagline }}</h2>
+      {% if site.github.is_project_page %}
+        <a href="{{ site.github.repository_url }}" class="btn">View on GitHub</a>
+      {% endif %}
+      {% if site.show_downloads %}
+        <a href="{{ site.github.zip_url }}" class="btn">Download .zip</a>
+        <a href="{{ site.github.tar_url }}" class="btn">Download .tar.gz</a>
+      {% endif %}
+    </header>
+
+    <div id="docs-nav-scrim" class="docs-nav-scrim" aria-hidden="true"></div>
+
+    <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+      <div class="docs-nav-top">
+        <button type="button" id="docs-nav-close" class="docs-nav-close" aria-controls="docs-sidebar" aria-label="Close documentation navigation">&times;</button>
+      </div>
+      <nav class="docs-nav">
+        {% assign current_url = page.url | replace: '.html', '' | replace: '/index', '' %}
+        {% if current_url == '' %}{% assign current_url = '/' %}{% endif %}
+        {% assign current_index = -1 %}
+        {% for item in site.data.nav %}
+          {% if item.url == current_url %}{% assign current_index = forloop.index0 %}{% endif %}
+        {% endfor %}
+
+        {% assign last_section = '' %}
+        {% for item in site.data.nav %}
+          {% if item.section != last_section %}
+            {% unless forloop.first %}</ul>{% endunless %}
+            <h2 class="docs-nav-heading">{{ item.section }}</h2>
+            <ul class="docs-nav-list">
+            {% assign last_section = item.section %}
+          {% endif %}
+          <li>
+            <a href="{{ item.url | relative_url }}"{% if current_index == forloop.index0 %} aria-current="page"{% endif %}>{{ item.title }}</a>
+          </li>
+          {% if forloop.last %}</ul>{% endif %}
+        {% endfor %}
+      </nav>
+    </aside>
+
+    <button type="button" id="docs-nav-open" class="docs-nav-open" aria-controls="docs-sidebar" aria-expanded="true" aria-label="Open documentation navigation">&raquo;</button>
+
+    <main id="content" class="main-content" role="main">
+      {{ content }}
+
+      {% if current_index >= 0 %}
+        {% assign prev_index = current_index | minus: 1 %}
+        {% assign next_index = current_index | plus: 1 %}
+        {% if prev_index >= 0 %}{% assign prev_page = site.data.nav[prev_index] %}{% endif %}
+        {% if next_index < site.data.nav.size %}{% assign next_page = site.data.nav[next_index] %}{% endif %}
+        {% if prev_page or next_page %}
+          <nav class="docs-pager" aria-label="Documentation page navigation">
+            {% if prev_page %}
+              <a class="docs-pager-link prev" href="{{ prev_page.url | relative_url }}">
+                <span class="docs-pager-label">&larr; Previous</span>
+                <span class="docs-pager-title">{{ prev_page.title }}</span>
+              </a>
+            {% endif %}
+            {% if next_page %}
+              <a class="docs-pager-link next" href="{{ next_page.url | relative_url }}">
+                <span class="docs-pager-label">Next &rarr;</span>
+                <span class="docs-pager-title">{{ next_page.title }}</span>
+              </a>
+            {% endif %}
+          </nav>
+        {% endif %}
+      {% endif %}
+
+      <footer class="site-footer">
+        {% if site.github.is_project_page %}
+          <span class="site-footer-owner"><a href="{{ site.github.repository_url }}">{{ site.github.repository_name }}</a> is maintained by <a href="{{ site.github.owner_url }}">{{ site.github.owner_name }}</a>.</span>
+        {% endif %}
+        <span class="site-footer-credits">This page was generated by <a href="https://pages.github.com">GitHub Pages</a>.</span>
+      </footer>
+    </main>
+  </body>
+</html>

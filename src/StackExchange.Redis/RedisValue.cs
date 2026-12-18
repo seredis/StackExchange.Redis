@@ -270,7 +270,7 @@ namespace StackExchange.Redis
             {
                 // primitives are never null; a short-blob is by construction always 1..8 bytes (and its
                 // _length field is unusable anyway, as it overlaps the inline bytes)
-                if (_obj == Sentinel_Double | _obj == Sentinel_SignedInteger | _obj == Sentinel_UnsignedInteger | _obj is ShortBlob) return false;
+                if ((_obj == Sentinel_Double) | (_obj == Sentinel_SignedInteger) | (_obj == Sentinel_UnsignedInteger) | (_obj is ShortBlob)) return false;
                 // everything else either null or a buffer or some kind; can use length
                 return _length == 0;
             }
@@ -405,6 +405,34 @@ namespace StackExchange.Redis
             if (xSeq) return x.RawSequence().SequenceCompareTo(y.UnsafeRawSpan(out yScratch));
             if (ySeq) return -y.RawSequence().SequenceCompareTo(x.UnsafeRawSpan(out xScratch)); // negate: computed y vs x
             return x.UnsafeRawSpan(out xScratch).SequenceCompareTo(y.UnsafeRawSpan(out yScratch));
+        }
+
+        // byte-wise ordinal comparison of any two values by their raw bytes, which is how redis orders a lex range;
+        // unlike CompareTo, numbers compare as their text ("10" and 10 both sort before "2", and "0123" is not 123),
+        // and null and empty are both no bytes, so they sort first
+        internal static int LexCompare(in RedisValue x, in RedisValue y)
+        {
+            try
+            {
+                if (IsBlob(x.Type) && IsBlob(y.Type)) return BlobCompareTo(x, y); // both byte-backed: no copies
+
+                byte[]? xLease = null, yLease = null;
+                try
+                {
+                    return x.AsMemory(out xLease).Span.SequenceCompareTo(y.AsMemory(out yLease).Span);
+                }
+                finally
+                {
+                    if (xLease is not null) ArrayPool<byte>.Shared.Return(xLease);
+                    if (yLease is not null) ArrayPool<byte>.Shared.Return(yLease);
+                }
+            }
+            catch (Exception ex)
+            {
+                // never throws: like CompareTo, a value that can't be read as bytes is treated as equal
+                ConnectionMultiplexer.TraceWithoutContext(ex.Message);
+                return 0;
+            }
         }
 
         // true if 'whole' starts with the bytes of 'prefix', for any combination of byte-backed kinds
@@ -1076,7 +1104,8 @@ namespace StackExchange.Redis
         /// Creates a new <see cref="RedisValue"/> from an <see cref="T:Nullable{bool}"/>.
         /// </summary>
         /// <param name="value">The <see cref="T:Nullable{bool}"/> to convert to a <see cref="RedisValue"/>.</param>
-        public static implicit operator RedisValue(bool? value) => value == null ? Null
+        public static implicit operator RedisValue(bool? value) => value == null
+            ? Null
             : new(value.GetValueOrDefault() ? 1 : 0);
 
         /// <summary>

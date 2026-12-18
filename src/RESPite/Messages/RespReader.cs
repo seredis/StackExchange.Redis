@@ -169,7 +169,8 @@ public ref partial struct RespReader
     /// <summary>
     /// Body length of scalar values, plus any terminating sentinels.
     /// </summary>
-    private readonly int TrailingLength => (_flags & RespFlags.IsInlineScalar) == 0 ? 0 : (_length + 2);
+    /// <remarks>long: <c>_length</c> can be up to int.MaxValue, so adding the CRLF can overflow int.</remarks>
+    private readonly long TrailingLength => (_flags & RespFlags.IsInlineScalar) == 0 ? 0 : (_length + 2L);
 
     /// <summary>
     /// Gets the RESP kind of the current element.
@@ -240,7 +241,8 @@ public ref partial struct RespReader
     /// the <see cref="AggregateChildren"/> API, using the <see cref="RespReader.AggregateEnumerator.MovePast(out RespReader)"/> API to update the outer reader.</remarks>
     public readonly int AggregateLength() =>
         (_flags & (RespFlags.IsAggregate | RespFlags.IsStreaming)) == RespFlags.IsAggregate
-            ? _length : AggregateLengthSlow();
+            ? _length
+            : AggregateLengthSlow();
 
     /// <summary>
     /// Indicates whether the number of child elements associated with an aggregate is exactly the specified <paramref name="count"/> value.
@@ -250,7 +252,8 @@ public ref partial struct RespReader
     /// i.e. a map of the form <c>%2\r\n...</c> will report <c>4</c> as the length.</remarks>
     public readonly bool AggregateLengthIs(int count)
         => (_flags & (RespFlags.IsAggregate | RespFlags.IsStreaming)) == RespFlags.IsAggregate
-            ? _length == count : AggregateLengthIsSlow(count);
+            ? _length == count
+            : AggregateLengthIsSlow(count);
 
     public delegate T Projection<out T>(ref RespReader value);
 
@@ -385,7 +388,7 @@ public ref partial struct RespReader
     internal int Delta() =>
         (_flags & (RespFlags.IsScalar | RespFlags.IsAggregate | RespFlags.IsStreaming | RespFlags.IsAttribute)) switch
         {
-            RespFlags.IsScalar | RespFlags.IsAggregate=> -1, // null has this
+            RespFlags.IsScalar | RespFlags.IsAggregate => -1, // null has this
             RespFlags.IsScalar => -1,
             RespFlags.IsAggregate => _length - 1,
             RespFlags.IsAggregate | RespFlags.IsAttribute => _length,
@@ -423,7 +426,7 @@ public ref partial struct RespReader
             {
                 SkipChildren();
             }
-            else if (skipStreamTerminator & Prefix is RespPrefix.StreamTerminator)
+            else if (skipStreamTerminator & (Prefix is RespPrefix.StreamTerminator))
             {
                 // skip terminator
             }
@@ -446,7 +449,7 @@ public ref partial struct RespReader
             {
                 respAttributeReader.Read(ref this, ref attributes);
             }
-            else if (skipStreamTerminator & Prefix is RespPrefix.StreamTerminator)
+            else if (skipStreamTerminator & (Prefix is RespPrefix.StreamTerminator))
             {
                 // skip terminator
             }
@@ -1198,13 +1201,21 @@ public ref partial struct RespReader
         return false;
     }
 
+    // a map or attribute counts pairs; more pairs than int can count as elements is not a length any buffer could
+    // satisfy, and doubling it unchecked would wrap negative and corrupt the scan
+    private readonly void DoubleAggregateLength(ref int length)
+    {
+        if (length > int.MaxValue / 2) ThrowProtocolFailure("Aggregate length out of range");
+        length *= 2;
+    }
+
     private void MovePastCurrent()
     {
         // skip past the trailing portion of a value, if any
         var skip = TrailingLength;
-        if (_bufferIndex + skip <= CurrentLength)
+        if (_bufferIndex + skip <= CurrentLength) // long: an int sum could wrap negative and pass
         {
-            _bufferIndex += skip; // available in the current buffer
+            _bufferIndex += (int)skip; // available in the current buffer, so it fits
         }
         else
         {
@@ -1390,7 +1401,8 @@ public ref partial struct RespReader
                     {
                         case LengthPrefixResult.Length:
                             // still need to valid terminating CRLF
-                            if (remaining.Length < consumed + _length + 2) break; // need more data
+                            // long: _length can be up to int.MaxValue, so this sum can overflow int
+                            if (remaining.Length < (long)consumed + _length + 2) break; // need more data
                             UnsafeAssertClLf(1 + consumed + _length);
 
                             _flags = RespFlags.IsScalar | RespFlags.IsInlineScalar;
@@ -1418,7 +1430,8 @@ public ref partial struct RespReader
                             break;
                         case LengthPrefixResult.Length:
                             // still need to valid terminating CRLF
-                            if (remaining.Length < consumed + _length + 2) break; // need more data
+                            // long: _length can be up to int.MaxValue, so this sum can overflow int
+                            if (remaining.Length < (long)consumed + _length + 2) break; // need more data
                             UnsafeAssertClLf(1 + consumed + _length);
 
                             _flags = RespFlags.IsScalar | RespFlags.IsInlineScalar | RespFlags.IsStreaming;
@@ -1442,7 +1455,7 @@ public ref partial struct RespReader
                     {
                         case LengthPrefixResult.Length:
                             _flags = RespFlags.IsAggregate;
-                            if (AggregateLengthNeedsDoubling()) _length *= 2;
+                            if (AggregateLengthNeedsDoubling()) DoubleAggregateLength(ref _length);
                             break;
                         case LengthPrefixResult.Null:
                             _flags = RespFlags.IsAggregate | RespFlags.IsNull;
@@ -1539,7 +1552,7 @@ public ref partial struct RespReader
                 {
                     case LengthPrefixResult.Length:
                         isolated._flags = RespFlags.IsAggregate;
-                        if (isolated.AggregateLengthNeedsDoubling()) isolated._length *= 2;
+                        if (isolated.AggregateLengthNeedsDoubling()) isolated.DoubleAggregateLength(ref isolated._length);
                         break;
                     case LengthPrefixResult.Null:
                         isolated._flags = RespFlags.IsAggregate | RespFlags.IsNull;
@@ -1657,7 +1670,7 @@ public ref partial struct RespReader
         if (TryGetSpan(out var span) && span.Length == 2)
         {
             var u16 = Unsafe.ReadUnaligned<ushort>(ref UnsafeCurrent);
-            return u16 == RespConstants.OKUInt16 | u16 == RespConstants.OKUInt16_LC;
+            return (u16 == RespConstants.OKUInt16) | (u16 == RespConstants.OKUInt16_LC);
         }
 
         return IsSlow(RespConstants.OKBytes, RespConstants.OKBytes_LC);
@@ -1893,7 +1906,7 @@ public ref partial struct RespReader
         var span = Buffer(stackalloc byte[RespConstants.MaxRawBytesInt64 + 1]);
         if (span.Length <= RespConstants.MaxRawBytesInt64)
         {
-            return Utf8Parser.TryParse(span, out value, out int bytes) & bytes == span.Length;
+            return Utf8Parser.TryParse(span, out value, out int bytes) & (bytes == span.Length);
         }
 
         value = 0;
@@ -1927,7 +1940,7 @@ public ref partial struct RespReader
         var span = Buffer(stackalloc byte[RespConstants.MaxRawBytesInt32 + 1]);
         if (span.Length <= RespConstants.MaxRawBytesInt32)
         {
-            return Utf8Parser.TryParse(span, out value, out int bytes) & bytes == span.Length;
+            return Utf8Parser.TryParse(span, out value, out int bytes) & (bytes == span.Length);
         }
 
         value = 0;
@@ -2015,7 +2028,7 @@ public ref partial struct RespReader
             foreach (var b in span)
             {
                 // allow [SPACE]-thru-[DEL], plus CR/LF
-                if (!(b < 127 & (b >= 32 | (b is 12 or 13))))
+                if (!((b < 127) & ((b >= 32) | (b is 12 or 13))))
                 {
                     return false;
                 }

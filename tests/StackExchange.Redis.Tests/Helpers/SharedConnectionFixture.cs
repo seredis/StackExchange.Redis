@@ -163,6 +163,8 @@ public class SharedConnectionFixture : IDisposable
 
         public Task<bool> ConfigureAsync(TextWriter? log = null) => _inner.ConfigureAsync(log);
 
+        public Task<int> ReauthenticateAsync(ReauthenticateOptions options = ReauthenticateOptions.None, CommandFlags flags = CommandFlags.None) => _inner.ReauthenticateAsync(options, flags);
+
         public void Dispose() { } // DO NOT call _inner.Dispose();
 
         public ValueTask DisposeAsync() => default; // DO NOT call _inner.DisposeAsync();
@@ -194,6 +196,8 @@ public class SharedConnectionFixture : IDisposable
         public ISubscriber GetSubscriber(object? asyncState = null) => _inner.GetSubscriber(asyncState);
 
         public int HashSlot(RedisKey key) => _inner.HashSlot(key);
+
+        public int HashSlot(RedisChannel channel) => _inner.HashSlot(channel);
 
         public long PublishReconfigure(CommandFlags flags = CommandFlags.None) => _inner.PublishReconfigure(flags);
 

@@ -66,7 +66,35 @@ namespace StackExchange.Redis
         /// <summary>
         /// The <see cref="CircuitBreaker"/> associated with this connection detected instability.
         /// </summary>
-        [Experimental(Experiments.GeoRedundantFailover, UrlFormat = Experiments.UrlFormat)]
         CircuitBreaker,
+
+        /// <summary>
+        /// The connection was replaced deliberately, to move off an endpoint the server announced it is
+        /// retiring.
+        /// </summary>
+        /// <remarks>
+        /// Not a fault: the connection was working, and we chose to replace it while a replacement address was
+        /// known rather than wait to be disconnected. Reported here because the alternative is worse - the
+        /// replacement raises <see cref="ConnectionMultiplexer.ConnectionRestored"/>, so without this a consumer
+        /// tracking connection state sees a restore with no matching failure, and no reason for the churn.
+        /// <para>
+        /// Consumers alerting on <see cref="ConnectionMultiplexer.ConnectionFailed"/> should filter this out:
+        /// it is expected during planned maintenance and says nothing is wrong. <see cref="CircuitBreaker"/> is
+        /// the precedent for a deliberate client action being reported this way.
+        /// </para>
+        /// </remarks>
+        MaintenanceHandoff,
+
+        /// <summary>
+        /// The connection was replaced deliberately by
+        /// <see cref="ExtensionMethods.ReauthenticateAsync(IConnectionMultiplexer, ReauthenticateOptions, CommandFlags)"/> with
+        /// <see cref="ReauthenticateOptions.AllowReconnect"/>, because it could not re-authenticate in place.
+        /// </summary>
+        /// <remarks>
+        /// Not a fault: the replacement connection authenticates with the current credentials and restores its
+        /// subscriptions. As with <see cref="MaintenanceHandoff"/>, consumers alerting on
+        /// <see cref="ConnectionMultiplexer.ConnectionFailed"/> should filter this out.
+        /// </remarks>
+        Reauthentication,
     }
 }

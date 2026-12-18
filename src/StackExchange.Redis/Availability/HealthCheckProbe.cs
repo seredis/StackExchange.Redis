@@ -8,13 +8,17 @@ namespace StackExchange.Redis.Availability;
 /// <summary>
 /// Describes an operation to perform as part of a health check.
 /// </summary>
-[Experimental(Experiments.GeoRedundantFailover, UrlFormat = Experiments.UrlFormat)]
 public abstract partial class HealthCheckProbe
 {
     /// <summary>
     /// Check the health of the specified endpoint.
     /// </summary>
     public abstract Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context);
+
+    /// <summary>
+    /// Whether this probe is invoked per endpoint (the default) or once per member.
+    /// </summary>
+    public virtual HealthCheckProbeScope Scope => HealthCheckProbeScope.Endpoint;
 
     private static Task<HealthCheckResult>? _inconclusive, _healthy, _unhealthy;
 
@@ -37,7 +41,6 @@ public abstract partial class HealthCheckProbe
 /// <summary>
 /// Describes a key-based (write) operation to perform as part of a health check.
 /// </summary>
-[Experimental(Experiments.GeoRedundantFailover, UrlFormat = Experiments.UrlFormat)]
 public abstract class KeyWriteHealthCheckProbe : HealthCheckProbe
 {
     /// <inheritdoc/>

@@ -59,7 +59,10 @@ public class ArrayGrepRequest
     /// </summary>
     public RedisArrayIndex? Start
     {
-        get => GetFlag(LocalFlags.StartSpecified) ? _start : null;
+        get
+        {
+            return GetFlag(LocalFlags.StartSpecified) ? _start : null;
+        }
         set
         {
             if (value.HasValue)
@@ -84,7 +87,10 @@ public class ArrayGrepRequest
     /// </summary>
     public RedisArrayIndex? End
     {
-        get => GetFlag(LocalFlags.EndSpecified) ? _end : null;
+        get
+        {
+            return GetFlag(LocalFlags.EndSpecified) ? _end : null;
+        }
         set
         {
             if (value.HasValue)
@@ -110,7 +116,10 @@ public class ArrayGrepRequest
     /// <remarks>Corresponds to the <c>LIMIT</c> parameter.</remarks>
     public long? Limit
     {
-        get => GetFlag(LocalFlags.LimitSpecified) ? _limit : null;
+        get
+        {
+            return GetFlag(LocalFlags.LimitSpecified) ? _limit : null;
+        }
         set
         {
             if (value.HasValue)
@@ -328,7 +337,7 @@ public class ArrayGrepRequest
     }
 
     private sealed class ArrayGrepMessage(int db, RedisKey key, ArrayGrepRequest request, CommandFlags flags)
-        : Message(db, flags, RedisCommand.ARGREP)
+        : Message.CommandKeyBase(db, flags, RedisCommand.ARGREP, key)
     {
         public override int ArgCount
         {
@@ -365,7 +374,7 @@ public class ArrayGrepRequest
         protected override void WriteImpl(in MessageWriter writer)
         {
             writer.WriteHeader(Command, ArgCount);
-            writer.Write(key);
+            writer.Write(Key);
             if (request.IsReversed)
             {
                 AddIndex(writer, request.End, "$1\r\n+\r\n"u8);

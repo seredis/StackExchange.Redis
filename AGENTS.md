@@ -15,7 +15,7 @@ StackExchange.Redis — a high-performance .NET client for RESP servers (Redis, 
 - `toys/` — runnable samples and an in-process RESP server (`StackExchange.Redis.Server`, used by tests as a managed fake server), Kestrel-hosted server, console tools.
 - `docs/` — published documentation site source (markdown). `docs/ReleaseNotes.md` is the changelog (frozen at 3.0 — from v3 onward release notes live in GitHub Releases).
 
-`Build.csproj` is a `Microsoft.Build.Traversal` project that references everything under `eng/src/tests/toys` — build/test/pack it to act on the whole repo. `StackExchange.Redis.slnx` is the IDE solution (XML SLNX format, not classic `.sln`).
+`Build.csproj` is a `Microsoft.Build.Traversal` project that references everything under `eng/src/tests/toys` — build/pack it to act on the whole repo. `StackExchange.Redis.slnx` is the IDE solution (XML SLNX format, not classic `.sln`); it is also what `dotnet test --solution` runs, because tests use the Microsoft.Testing.Platform runner (selected in `global.json`), which cannot see a traversal project on the .NET 10 SDK.
 
 ## Build, test, pack
 
@@ -30,10 +30,14 @@ pwsh ./build.ps1 -StartServers
 docker compose --file tests/RedisConfigs/docker-compose.yml up -d --wait
 
 # Run the main test suite against one target framework (fastest inner loop)
-dotnet test tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -c Release -f net10.0
+dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -c Release -f net10.0
 
-# Run a single test class / method (xUnit v3 + Microsoft.Testing.Platform)
-dotnet test tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -f net10.0 --filter "FullyQualifiedName~ClassName.MethodName"
+# Run a single test class / method (xUnit v3 on Microsoft.Testing.Platform; names are fully qualified, '*' allowed at either end)
+dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -f net10.0 --filter-class StackExchange.Redis.Tests.ClassName
+dotnet test --project tests/StackExchange.Redis.Tests/StackExchange.Redis.Tests.csproj -f net10.0 --filter-method StackExchange.Redis.Tests.ClassName.MethodName
+
+# Every test project at once (what build.ps1 does)
+dotnet test --solution StackExchange.Redis.slnx -c Release --no-build
 
 # Pack the library
 dotnet pack src/StackExchange.Redis/StackExchange.Redis.csproj --no-build -c Release /p:Packing=true
@@ -99,12 +103,24 @@ Tests skip as *inconclusive* when their required server is absent (e.g. cluster 
 
 To probe these servers ad hoc, the local user may have `resp-cli` installed — a `dotnet` global tool that is functionally similar to `redis-cli` (same basic flags: `-p`, `-a`, `-n`, `--tls`, `-3`). Prefer `resp-cli` when it's available; fall back to `redis-cli` otherwise.
 
+### Scenario tests (the fault-injector tier)
+
+`tests/StackExchange.Redis.FaultInjector.Tests/` drives a **real Redis Enterprise deployment** through the cross-client fault-injector service, instead of the docker topology: maintenance notifications and handoffs, topology changes, and Active-Active geographic failover. `net10.0` only, and every test self-skips unless the environment is both present and explicitly opted into:
+
+- `SER_FI_CONFIG_DIR` (or `FI_CONSOLE_CONFIG_DIR`) — the directory mounted into the injector as `/app/config`; it holds `endpoints.json` (the cross-client format, shared with Jedis et al.), `env_output.json` (cluster credentials) and the CA certificate. One path is the whole configuration.
+- `E2E_SCENARIO_TESTS=true` — required, because these tests create and delete databases.
+- `FAULT_INJECTION_API_URL` — optional; defaults to `http://127.0.0.1:20324`.
+
+Absent or not opted in, tests **skip**; configured, opted in, and broken, they **fail** — a tier that skips on a broken environment reports success for tests that never ran. Some scenarios sit behind a second gate (`SER_FI_DESTRUCTIVE`, `SER_FI_CLUSTER_FAILURE`, `SER_FI_RETENTION_AGE_MINUTES`). Classes are tagged `[Trait("tier", "fault-injector")]` plus a `scenario` family, and the assembly disables test parallelization because the injector queues actions. `Build.csproj` globs the project so CI compiles it, but CI's `dotnet test` names only `tests/StackExchange.Redis.Tests`, so the tier never executes there. See `tests/StackExchange.Redis.FaultInjector.Tests/README.md`.
+
 ## Agent skills
 
 Repo-specific [Agent Skills](https://agentskills.io/home) (the portable `SKILL.md` open standard) live under `.claude/skills/`:
 
 - `implement-resp-command` — add a new RESP command to StackExchange.Redis end-to-end (enum, interfaces, `RedisDatabase`, `ResultProcessor`, public-API tracking, and the ResultProcessor + RoundTrip unit tests).
+- `create-implementation-plan-for-redis-api-change` — write the reviewable implementation plan for a Redis API change from a shared client HLD before any code is written (public API, files, ordered steps, test plan, gating version). Read-only: it produces one markdown file and defers to `implement-resp-command` for the conventions.
 - `summarize-database` — profile a live (often production) RESP database by sampling: discover key patterns, where data lives by count and size, and what the values are. Read-only.
+- `audit-command-coverage` — re-diff the upstream Redis command specs against the `RedisCommand` enum and the coverage ledger (`docs/CommandCoverage.md`); reports commands the server gained that have no recorded decision, plus resolved/stale ledger rows, and updates the ledger. Edits only the ledger.
 
 That path is where Claude Code discovers them; the files themselves are tool-agnostic, so if your agent reads skills from a different directory (Codex uses `.agents/skills/`, etc.), point it at this folder or copy the skill across.
 

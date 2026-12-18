@@ -36,7 +36,8 @@ namespace StackExchange.Redis
         // to fold in their own flag. Cluster is intrinsic to the underlying connection, so it lives here.
         private protected virtual DatabaseFeatureFlags GetDatabaseFeatures()
             => multiplexer.ServerSelectionStrategy.ServerType == ServerType.Cluster
-                ? DatabaseFeatureFlags.Cluster : DatabaseFeatureFlags.None;
+                ? DatabaseFeatureFlags.Cluster
+                : DatabaseFeatureFlags.None;
 
         public IBatch CreateBatch(object? asyncState)
         {
@@ -126,9 +127,9 @@ namespace StackExchange.Redis
             return ExecuteSync(msg, ResultProcessor.NullableDouble);
         }
 
-        public Task<double?> GeoDistanceAsync(RedisKey key, RedisValue value0, RedisValue value1, GeoUnit unit = GeoUnit.Meters, CommandFlags flags = CommandFlags.None)
+        public Task<double?> GeoDistanceAsync(RedisKey key, RedisValue member1, RedisValue member2, GeoUnit unit = GeoUnit.Meters, CommandFlags flags = CommandFlags.None)
         {
-            var msg = Message.Create(Database, flags, RedisCommand.GEODIST, key, value0, value1, StackExchange.Redis.GeoPosition.GetRedisUnit(unit));
+            var msg = Message.Create(Database, flags, RedisCommand.GEODIST, key, member1, member2, StackExchange.Redis.GeoPosition.GetRedisUnit(unit));
             return ExecuteAsync(msg, ResultProcessor.NullableDouble);
         }
 
@@ -860,28 +861,32 @@ namespace StackExchange.Redis
         public long HashIncrement(RedisKey key, RedisValue hashField, long value = 1, CommandFlags flags = CommandFlags.None)
         {
             var msg = value == 0 && (flags & CommandFlags.FireAndForget) != 0
-                ? null : Message.Create(Database, flags, RedisCommand.HINCRBY, key, hashField, value);
+                ? null
+                : Message.Create(Database, flags, RedisCommand.HINCRBY, key, hashField, value);
             return ExecuteSync(msg, ResultProcessor.Int64);
         }
 
         public double HashIncrement(RedisKey key, RedisValue hashField, double value, CommandFlags flags = CommandFlags.None)
         {
             var msg = value == 0 && (flags & CommandFlags.FireAndForget) != 0
-                ? null : Message.Create(Database, flags, RedisCommand.HINCRBYFLOAT, key, hashField, value);
+                ? null
+                : Message.Create(Database, flags, RedisCommand.HINCRBYFLOAT, key, hashField, value);
             return ExecuteSync(msg, ResultProcessor.Double);
         }
 
         public Task<long> HashIncrementAsync(RedisKey key, RedisValue hashField, long value = 1, CommandFlags flags = CommandFlags.None)
         {
             var msg = value == 0 && (flags & CommandFlags.FireAndForget) != 0
-                ? null : Message.Create(Database, flags, RedisCommand.HINCRBY, key, hashField, value);
+                ? null
+                : Message.Create(Database, flags, RedisCommand.HINCRBY, key, hashField, value);
             return ExecuteAsync(msg, ResultProcessor.Int64);
         }
 
         public Task<double> HashIncrementAsync(RedisKey key, RedisValue hashField, double value, CommandFlags flags = CommandFlags.None)
         {
             var msg = value == 0 && (flags & CommandFlags.FireAndForget) != 0
-                ? null : Message.Create(Database, flags, RedisCommand.HINCRBYFLOAT, key, hashField, value);
+                ? null
+                : Message.Create(Database, flags, RedisCommand.HINCRBYFLOAT, key, hashField, value);
             return ExecuteAsync(msg, ResultProcessor.Double);
         }
 
@@ -1323,9 +1328,9 @@ namespace StackExchange.Redis
             return ExecuteAsync(msg, ResultProcessor.Boolean, server: server);
         }
 
-        public Task<bool> KeyExpireAsync(RedisKey key, DateTime? expire, ExpireWhen when, CommandFlags flags = CommandFlags.None)
+        public Task<bool> KeyExpireAsync(RedisKey key, DateTime? expiry, ExpireWhen when, CommandFlags flags = CommandFlags.None)
         {
-            var msg = GetExpiryMessage(key, flags, expire, when, out ServerEndPoint? server);
+            var msg = GetExpiryMessage(key, flags, expiry, when, out ServerEndPoint? server);
             return ExecuteAsync(msg, ResultProcessor.Boolean, server: server);
         }
 
@@ -1953,39 +1958,39 @@ namespace StackExchange.Redis
             return StringSetAsync(key, value, expiry, When.NotExists, flags);
         }
 
-        public string? StringLongestCommonSubsequence(RedisKey key1, RedisKey key2, CommandFlags flags = CommandFlags.None)
+        public string? StringLongestCommonSubsequence(RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
         {
-            var msg = Message.Create(Database, flags, RedisCommand.LCS, key1, key2);
+            var msg = Message.Create(Database, flags, RedisCommand.LCS, first, second);
             return ExecuteSync(msg, ResultProcessor.String);
         }
 
-        public Task<string?> StringLongestCommonSubsequenceAsync(RedisKey key1, RedisKey key2, CommandFlags flags = CommandFlags.None)
+        public Task<string?> StringLongestCommonSubsequenceAsync(RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
         {
-            var msg = Message.Create(Database, flags, RedisCommand.LCS, key1, key2);
+            var msg = Message.Create(Database, flags, RedisCommand.LCS, first, second);
             return ExecuteAsync(msg, ResultProcessor.String);
         }
 
-        public long StringLongestCommonSubsequenceLength(RedisKey key1, RedisKey key2, CommandFlags flags = CommandFlags.None)
+        public long StringLongestCommonSubsequenceLength(RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
         {
-            var msg = Message.Create(Database, flags, RedisCommand.LCS, key1, key2, RedisLiterals.LEN);
+            var msg = Message.Create(Database, flags, RedisCommand.LCS, first, second, RedisLiterals.LEN);
             return ExecuteSync(msg, ResultProcessor.Int64);
         }
 
-        public Task<long> StringLongestCommonSubsequenceLengthAsync(RedisKey key1, RedisKey key2, CommandFlags flags = CommandFlags.None)
+        public Task<long> StringLongestCommonSubsequenceLengthAsync(RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
         {
-            var msg = Message.Create(Database, flags, RedisCommand.LCS, key1, key2, RedisLiterals.LEN);
+            var msg = Message.Create(Database, flags, RedisCommand.LCS, first, second, RedisLiterals.LEN);
             return ExecuteAsync(msg, ResultProcessor.Int64);
         }
 
-        public LCSMatchResult StringLongestCommonSubsequenceWithMatches(RedisKey key1, RedisKey key2, long minSubMatchLength = 0, CommandFlags flags = CommandFlags.None)
+        public LCSMatchResult StringLongestCommonSubsequenceWithMatches(RedisKey first, RedisKey second, long minLength = 0, CommandFlags flags = CommandFlags.None)
         {
-            var msg = Message.Create(Database, flags, RedisCommand.LCS, key1, key2, RedisLiterals.IDX, RedisLiterals.MINMATCHLEN, minSubMatchLength, RedisLiterals.WITHMATCHLEN);
+            var msg = Message.Create(Database, flags, RedisCommand.LCS, first, second, RedisLiterals.IDX, RedisLiterals.MINMATCHLEN, minLength, RedisLiterals.WITHMATCHLEN);
             return ExecuteSync(msg, ResultProcessor.LCSMatchResult);
         }
 
-        public Task<LCSMatchResult> StringLongestCommonSubsequenceWithMatchesAsync(RedisKey key1, RedisKey key2, long minSubMatchLength = 0, CommandFlags flags = CommandFlags.None)
+        public Task<LCSMatchResult> StringLongestCommonSubsequenceWithMatchesAsync(RedisKey first, RedisKey second, long minLength = 0, CommandFlags flags = CommandFlags.None)
         {
-            var msg = Message.Create(Database, flags, RedisCommand.LCS, key1, key2, RedisLiterals.IDX, RedisLiterals.MINMATCHLEN, minSubMatchLength, RedisLiterals.WITHMATCHLEN);
+            var msg = Message.Create(Database, flags, RedisCommand.LCS, first, second, RedisLiterals.IDX, RedisLiterals.MINMATCHLEN, minLength, RedisLiterals.WITHMATCHLEN);
             return ExecuteAsync(msg, ResultProcessor.LCSMatchResult);
         }
 
@@ -1993,16 +1998,16 @@ namespace StackExchange.Redis
         {
             if (channel.IsNullOrEmpty) throw new ArgumentNullException(nameof(channel));
             var msg = Message.Create(-1, flags, channel.GetPublishCommand(), channel, message);
-            // if we're actively subscribed: send via that connection (otherwise, follow normal rules)
-            return ExecuteSync(msg, ResultProcessor.Int64, server: multiplexer.GetSubscribedServer(channel));
+            // if we're actively subscribed: send via that server, if it suits the flags (otherwise, follow normal rules)
+            return ExecuteSync(msg, ResultProcessor.Int64, server: multiplexer.GetPublishServer(channel, flags));
         }
 
         public Task<long> PublishAsync(RedisChannel channel, RedisValue message, CommandFlags flags = CommandFlags.None)
         {
             if (channel.IsNullOrEmpty) throw new ArgumentNullException(nameof(channel));
             var msg = Message.Create(-1, flags, channel.GetPublishCommand(), channel, message);
-            // if we're actively subscribed: send via that connection (otherwise, follow normal rules)
-            return ExecuteAsync(msg, ResultProcessor.Int64, server: multiplexer.GetSubscribedServer(channel));
+            // if we're actively subscribed: send via that server, if it suits the flags (otherwise, follow normal rules)
+            return ExecuteAsync(msg, ResultProcessor.Int64, server: multiplexer.GetPublishServer(channel, flags));
         }
 
         public RespResult ExecuteResp(string command, ReadOnlyMemory<RedisKeyOrValue> args, CommandFlags flags = CommandFlags.None)
@@ -2262,6 +2267,190 @@ namespace StackExchange.Redis
             if (values.Length == 0) return Task.FromResult<long>(0);
             var msg = Message.Create(Database, flags, RedisCommand.SADD, key, values);
             return ExecuteAsync(msg, ResultProcessor.Int64);
+        }
+
+        public bool SetAdd(RedisKey key, RedisValue value, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None)
+        {
+            var msg = SetAddWithExpiryMessage(key, value, expiry, when, flags);
+            return ExecuteSync(msg, ResultProcessor.Boolean);
+        }
+
+        public bool SetAdd(RedisKey key, RedisValue[] values, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None)
+        {
+            if (values == null) throw new ArgumentNullException(nameof(values));
+            var msg = SetAddWithExpiryMessage(key, values, expiry, when, flags);
+            return ExecuteSync(msg, ResultProcessor.Boolean);
+        }
+
+        public Task<bool> SetAddAsync(RedisKey key, RedisValue value, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None)
+        {
+            var msg = SetAddWithExpiryMessage(key, value, expiry, when, flags);
+            return ExecuteAsync(msg, ResultProcessor.Boolean);
+        }
+
+        public Task<bool> SetAddAsync(RedisKey key, RedisValue[] values, Expiration expiry, When when = When.Always, CommandFlags flags = CommandFlags.None)
+        {
+            if (values == null) throw new ArgumentNullException(nameof(values));
+            var msg = SetAddWithExpiryMessage(key, values, expiry, when, flags);
+            return ExecuteAsync(msg, ResultProcessor.Boolean);
+        }
+
+        internal Message SetAddWithExpiryMessage(in RedisKey key, in RedisValue value, Expiration expiry, When when, CommandFlags flags)
+        {
+            // SADDEX has no PERSIST token; removing member expirations is SetMemberPersist's job
+            if (expiry.IsPersist) throw new ArgumentException("PERSIST is not supported by SADDEX; use " + nameof(SetMemberPersist) + " to remove member expirations.", nameof(expiry));
+            int expiryTokenCount = expiry.GetTokenCount(allowEnx: false);
+            if (when == When.Always)
+            {
+                return expiryTokenCount switch
+                {
+                    2 => Message.Create(Database, flags, RedisCommand.SADDEX, key, expiry.Operand, expiry.Value, RedisLiterals.MEMBERS, 1, value),
+                    1 => Message.Create(Database, flags, RedisCommand.SADDEX, key, expiry.Operand, RedisLiterals.MEMBERS, 1, value),
+                    _ => Message.Create(Database, flags, RedisCommand.SADDEX, key, RedisLiterals.MEMBERS, 1, value),
+                };
+            }
+            else
+            {
+                // we need an extra token
+                var existance = when switch
+                {
+                    When.Exists => RedisLiterals.MXX,
+                    When.NotExists => RedisLiterals.MNX,
+                    _ => throw new ArgumentOutOfRangeException(nameof(when)),
+                };
+
+                return expiryTokenCount switch
+                {
+                    2 => Message.Create(Database, flags, RedisCommand.SADDEX, key, existance, expiry.Operand, expiry.Value, RedisLiterals.MEMBERS, 1, value),
+                    1 => Message.Create(Database, flags, RedisCommand.SADDEX, key, existance, expiry.Operand, RedisLiterals.MEMBERS, 1, value),
+                    _ => Message.Create(Database, flags, RedisCommand.SADDEX, key, existance, RedisLiterals.MEMBERS, 1, value),
+                };
+            }
+        }
+
+        internal Message SetAddWithExpiryMessage(in RedisKey key, RedisValue[] values, Expiration expiry, When when, CommandFlags flags)
+        {
+            if (values.Length == 1)
+            {
+                return SetAddWithExpiryMessage(key, values[0], expiry, when, flags);
+            }
+            // Determine the base array size
+            int expiryTokenCount = expiry.GetTokenCount(allowEnx: false);
+            var extraTokens = expiryTokenCount + (when == When.Always ? 2 : 3); // [MXX|MNX] {expiry} MEMBERS {length}
+            RedisValue[] args = new RedisValue[values.Length + extraTokens];
+
+            int index = 0;
+            switch (when)
+            {
+                case When.Always:
+                    break;
+                case When.Exists:
+                    args[index++] = RedisLiterals.MXX;
+                    break;
+                case When.NotExists:
+                    args[index++] = RedisLiterals.MNX;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(when));
+            }
+            switch (expiryTokenCount)
+            {
+                case 2:
+                    args[index++] = expiry.Operand;
+                    args[index++] = expiry.Value;
+                    break;
+                case 1:
+                    args[index++] = expiry.Operand;
+                    break;
+            }
+            args[index++] = RedisLiterals.MEMBERS;
+            args[index++] = values.Length;
+            for (int i = 0; i < values.Length; i++)
+            {
+                args[index++] = values[i];
+            }
+            Debug.Assert(index == args.Length);
+            return Message.Create(Database, flags, RedisCommand.SADDEX, key, args);
+        }
+
+        public ExpireResult[] SetMemberExpire(RedisKey key, RedisValue[] members, TimeSpan expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
+        {
+            long milliseconds = expiry.Ticks / TimeSpan.TicksPerMillisecond;
+            return SetMemberExpireExecute(key, milliseconds, when, PickSetMemberExpireCommandByPrecision, SyncCustomArrExecutor<ExpireResult, ResultProcessor<ExpireResult[]>>, ResultProcessor.ExpireResultArray, flags, members);
+        }
+
+        public ExpireResult[] SetMemberExpire(RedisKey key, RedisValue[] members, DateTime expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
+        {
+            long milliseconds = Expiration.GetUnixTimeMilliseconds(expiry);
+            return SetMemberExpireExecute(key, milliseconds, when, PickSetMemberExpireAtCommandByPrecision, SyncCustomArrExecutor<ExpireResult, ResultProcessor<ExpireResult[]>>, ResultProcessor.ExpireResultArray, flags, members);
+        }
+
+        public Task<ExpireResult[]> SetMemberExpireAsync(RedisKey key, RedisValue[] members, TimeSpan expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
+        {
+            long milliseconds = expiry.Ticks / TimeSpan.TicksPerMillisecond;
+            return SetMemberExpireExecute(key, milliseconds, when, PickSetMemberExpireCommandByPrecision, AsyncCustomArrExecutor<ExpireResult, ResultProcessor<ExpireResult[]>>, ResultProcessor.ExpireResultArray, flags, members);
+        }
+
+        public Task<ExpireResult[]> SetMemberExpireAsync(RedisKey key, RedisValue[] members, DateTime expiry, ExpireWhen when = ExpireWhen.Always, CommandFlags flags = CommandFlags.None)
+        {
+            long milliseconds = Expiration.GetUnixTimeMilliseconds(expiry);
+            return SetMemberExpireExecute(key, milliseconds, when, PickSetMemberExpireAtCommandByPrecision, AsyncCustomArrExecutor<ExpireResult, ResultProcessor<ExpireResult[]>>, ResultProcessor.ExpireResultArray, flags, members);
+        }
+
+        private T SetMemberExpireExecute<T, TProcessor>(RedisKey key, long milliseconds, ExpireWhen when, Func<bool, RedisCommand> getCmd, CustomExecutor<T, TProcessor> executor, TProcessor processor, CommandFlags flags, params RedisValue[] members)
+            => executor(GetSetMemberExpireMessage(key, milliseconds, when, getCmd, flags, members), processor);
+
+        internal Message GetSetMemberExpireMessage(RedisKey key, long milliseconds, ExpireWhen when, Func<bool, RedisCommand> getCmd, CommandFlags flags, params RedisValue[] members)
+        {
+            if (members == null) throw new ArgumentNullException(nameof(members));
+            var useSeconds = milliseconds % 1000 == 0;
+            var cmd = getCmd(useSeconds);
+            long expiry = useSeconds ? (milliseconds / 1000) : milliseconds;
+
+            // S[P]EXPIRE[AT] ... NX/XX/GT/LT is a conditional write, exactly as for the key-level EXPIRE;
+            // a bare one keeps the last-wins default
+            flags = flags.WithCategory(when.AsRetryCategory());
+
+            var values = when switch
+            {
+                ExpireWhen.Always => new List<RedisValue> { expiry, RedisLiterals.MEMBERS, members.Length },
+                _ => new List<RedisValue> { expiry, when.ToLiteral(), RedisLiterals.MEMBERS, members.Length },
+            };
+            values.AddRange(members);
+            return Message.Create(Database, flags, cmd, key, values.ToArray());
+        }
+
+        internal static RedisCommand PickSetMemberExpireCommandByPrecision(bool useSeconds) => useSeconds ? RedisCommand.SEXPIRE : RedisCommand.SPEXPIRE;
+
+        internal static RedisCommand PickSetMemberExpireAtCommandByPrecision(bool useSeconds) => useSeconds ? RedisCommand.SEXPIREAT : RedisCommand.SPEXPIREAT;
+
+        public long[] SetMemberGetExpireDateTime(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None) =>
+            SetMemberExecute(RedisCommand.SPEXPIRETIME, key, SyncCustomArrExecutor<long, ResultProcessor<long[]>>, ResultProcessor.Int64Array, flags, members);
+
+        public Task<long[]> SetMemberGetExpireDateTimeAsync(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None) =>
+            SetMemberExecute(RedisCommand.SPEXPIRETIME, key, AsyncCustomArrExecutor<long, ResultProcessor<long[]>>, ResultProcessor.Int64Array, flags, members);
+
+        public long[] SetMemberGetTimeToLive(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None) =>
+            SetMemberExecute(RedisCommand.SPTTL, key, SyncCustomArrExecutor<long, ResultProcessor<long[]>>, ResultProcessor.Int64Array, flags, members);
+
+        public Task<long[]> SetMemberGetTimeToLiveAsync(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None) =>
+            SetMemberExecute(RedisCommand.SPTTL, key, AsyncCustomArrExecutor<long, ResultProcessor<long[]>>, ResultProcessor.Int64Array, flags, members);
+
+        public PersistResult[] SetMemberPersist(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None) =>
+            SetMemberExecute(RedisCommand.SPERSIST, key, SyncCustomArrExecutor<PersistResult, ResultProcessor<PersistResult[]>>, ResultProcessor.PersistResultArray, flags, members);
+
+        public Task<PersistResult[]> SetMemberPersistAsync(RedisKey key, RedisValue[] members, CommandFlags flags = CommandFlags.None) =>
+            SetMemberExecute(RedisCommand.SPERSIST, key, AsyncCustomArrExecutor<PersistResult, ResultProcessor<PersistResult[]>>, ResultProcessor.PersistResultArray, flags, members);
+
+        private T SetMemberExecute<T, TProcessor>(RedisCommand cmd, RedisKey key, CustomExecutor<T, TProcessor> executor, TProcessor processor, CommandFlags flags = CommandFlags.None, params RedisValue[] members)
+            => executor(GetSetMemberMessage(cmd, key, flags, members), processor);
+
+        internal Message GetSetMemberMessage(RedisCommand cmd, RedisKey key, CommandFlags flags, params RedisValue[] members)
+        {
+            if (members == null) throw new ArgumentNullException(nameof(members));
+            var values = new List<RedisValue> { RedisLiterals.MEMBERS, members.Length };
+            values.AddRange(members);
+            return Message.Create(Database, flags, cmd, key, values.ToArray());
         }
 
         public RedisValue[] SetCombine(SetOperation operation, RedisKey first, RedisKey second, CommandFlags flags = CommandFlags.None)
@@ -3015,16 +3204,16 @@ namespace StackExchange.Redis
         public RedisValue StreamAdd(RedisKey key, RedisValue streamField, RedisValue streamValue, RedisValue? messageId, int? maxLength, bool useApproximateMaxLength, CommandFlags flags)
             => StreamAdd(key, streamField, streamValue, messageId, maxLength, useApproximateMaxLength, null, StreamTrimMode.KeepReferences, flags);
 
-        public RedisValue StreamAdd(RedisKey key, RedisValue streamField, RedisValue streamValue, RedisValue? messageId = null, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode mode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
+        public RedisValue StreamAdd(RedisKey key, RedisValue streamField, RedisValue streamValue, RedisValue? messageId = null, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode trimMode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
         {
-            var options = LegacyStreamAddOptions(messageId, StreamIdempotentId.Empty, maxLength, useApproximateMaxLength, limit, mode);
+            var options = LegacyStreamAddOptions(messageId, StreamIdempotentId.Empty, maxLength, useApproximateMaxLength, limit, trimMode);
             var msg = GetStreamAddMessage(key, in options, new NameValueEntry(streamField, streamValue), flags);
             return ExecuteSync(msg, ResultProcessor.RedisValue);
         }
 
-        public RedisValue StreamAdd(RedisKey key, RedisValue streamField, RedisValue streamValue, StreamIdempotentId idempotentId, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode mode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
+        public RedisValue StreamAdd(RedisKey key, RedisValue streamField, RedisValue streamValue, StreamIdempotentId idempotentId, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode trimMode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
         {
-            var options = LegacyStreamAddOptions(null, in idempotentId, maxLength, useApproximateMaxLength, limit, mode);
+            var options = LegacyStreamAddOptions(null, in idempotentId, maxLength, useApproximateMaxLength, limit, trimMode);
             var msg = GetStreamAddMessage(key, in options, new NameValueEntry(streamField, streamValue), flags);
             return ExecuteSync(msg, ResultProcessor.RedisValue);
         }
@@ -3039,16 +3228,16 @@ namespace StackExchange.Redis
         public Task<RedisValue> StreamAddAsync(RedisKey key, RedisValue streamField, RedisValue streamValue, RedisValue? messageId, int? maxLength, bool useApproximateMaxLength, CommandFlags flags)
                 => StreamAddAsync(key, streamField, streamValue, messageId, maxLength, useApproximateMaxLength, null, StreamTrimMode.KeepReferences, flags);
 
-        public Task<RedisValue> StreamAddAsync(RedisKey key, RedisValue streamField, RedisValue streamValue, RedisValue? messageId = null, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode mode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
+        public Task<RedisValue> StreamAddAsync(RedisKey key, RedisValue streamField, RedisValue streamValue, RedisValue? messageId = null, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode trimMode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
         {
-            var options = LegacyStreamAddOptions(messageId, StreamIdempotentId.Empty, maxLength, useApproximateMaxLength, limit, mode);
+            var options = LegacyStreamAddOptions(messageId, StreamIdempotentId.Empty, maxLength, useApproximateMaxLength, limit, trimMode);
             var msg = GetStreamAddMessage(key, in options, new NameValueEntry(streamField, streamValue), flags);
             return ExecuteAsync(msg, ResultProcessor.RedisValue);
         }
 
-        public Task<RedisValue> StreamAddAsync(RedisKey key, RedisValue streamField, RedisValue streamValue, StreamIdempotentId idempotentId, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode mode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
+        public Task<RedisValue> StreamAddAsync(RedisKey key, RedisValue streamField, RedisValue streamValue, StreamIdempotentId idempotentId, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode trimMode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
         {
-            var options = LegacyStreamAddOptions(null, in idempotentId, maxLength, useApproximateMaxLength, limit, mode);
+            var options = LegacyStreamAddOptions(null, in idempotentId, maxLength, useApproximateMaxLength, limit, trimMode);
             var msg = GetStreamAddMessage(key, in options, new NameValueEntry(streamField, streamValue), flags);
             return ExecuteAsync(msg, ResultProcessor.RedisValue);
         }
@@ -3063,16 +3252,16 @@ namespace StackExchange.Redis
         public RedisValue StreamAdd(RedisKey key, NameValueEntry[] streamPairs, RedisValue? messageId, int? maxLength, bool useApproximateMaxLength, CommandFlags flags)
             => StreamAdd(key, streamPairs, messageId, maxLength, useApproximateMaxLength, null, StreamTrimMode.KeepReferences, flags);
 
-        public RedisValue StreamAdd(RedisKey key, NameValueEntry[] streamPairs, RedisValue? messageId = null, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode mode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
+        public RedisValue StreamAdd(RedisKey key, NameValueEntry[] streamPairs, RedisValue? messageId = null, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode trimMode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
         {
-            var options = LegacyStreamAddOptions(messageId, StreamIdempotentId.Empty, maxLength, useApproximateMaxLength, limit, mode);
+            var options = LegacyStreamAddOptions(messageId, StreamIdempotentId.Empty, maxLength, useApproximateMaxLength, limit, trimMode);
             var msg = GetStreamAddMessage(key, in options, streamPairs, flags);
             return ExecuteSync(msg, ResultProcessor.RedisValue);
         }
 
-        public RedisValue StreamAdd(RedisKey key, NameValueEntry[] streamPairs, StreamIdempotentId idempotentId, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode mode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
+        public RedisValue StreamAdd(RedisKey key, NameValueEntry[] streamPairs, StreamIdempotentId idempotentId, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode trimMode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
         {
-            var options = LegacyStreamAddOptions(null, in idempotentId, maxLength, useApproximateMaxLength, limit, mode);
+            var options = LegacyStreamAddOptions(null, in idempotentId, maxLength, useApproximateMaxLength, limit, trimMode);
             var msg = GetStreamAddMessage(key, in options, streamPairs, flags);
             return ExecuteSync(msg, ResultProcessor.RedisValue);
         }
@@ -3087,16 +3276,16 @@ namespace StackExchange.Redis
         public Task<RedisValue> StreamAddAsync(RedisKey key, NameValueEntry[] streamPairs, RedisValue? messageId, int? maxLength, bool useApproximateMaxLength, CommandFlags flags)
             => StreamAddAsync(key, streamPairs, messageId, maxLength, useApproximateMaxLength, null, StreamTrimMode.KeepReferences, flags);
 
-        public Task<RedisValue> StreamAddAsync(RedisKey key, NameValueEntry[] streamPairs, RedisValue? messageId = null, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode mode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
+        public Task<RedisValue> StreamAddAsync(RedisKey key, NameValueEntry[] streamPairs, RedisValue? messageId = null, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode trimMode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
         {
-            var options = LegacyStreamAddOptions(messageId, StreamIdempotentId.Empty, maxLength, useApproximateMaxLength, limit, mode);
+            var options = LegacyStreamAddOptions(messageId, StreamIdempotentId.Empty, maxLength, useApproximateMaxLength, limit, trimMode);
             var msg = GetStreamAddMessage(key, in options, streamPairs, flags);
             return ExecuteAsync(msg, ResultProcessor.RedisValue);
         }
 
-        public Task<RedisValue> StreamAddAsync(RedisKey key, NameValueEntry[] streamPairs, StreamIdempotentId idempotentId, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode mode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
+        public Task<RedisValue> StreamAddAsync(RedisKey key, NameValueEntry[] streamPairs, StreamIdempotentId idempotentId, long? maxLength = null, bool useApproximateMaxLength = false, long? limit = null, StreamTrimMode trimMode = StreamTrimMode.KeepReferences, CommandFlags flags = CommandFlags.None)
         {
-            var options = LegacyStreamAddOptions(null, in idempotentId, maxLength, useApproximateMaxLength, limit, mode);
+            var options = LegacyStreamAddOptions(null, in idempotentId, maxLength, useApproximateMaxLength, limit, trimMode);
             var msg = GetStreamAddMessage(key, in options, streamPairs, flags);
             return ExecuteAsync(msg, ResultProcessor.RedisValue);
         }
@@ -3946,6 +4135,18 @@ namespace StackExchange.Redis
             return ExecuteAsync(msg, ResultProcessor.Int64);
         }
 
+        public long[] StringBitPositions(RedisKey key, bool bit, long start = 0, long end = -1, StringIndexType indexType = StringIndexType.Byte, long? limit = null, CommandFlags flags = CommandFlags.None)
+        {
+            var msg = GetStringBitPositionsMessage(key, bit, start, end, indexType, limit, flags);
+            return ExecuteSync(msg, ResultProcessor.Int64Array, defaultValue: Array.Empty<long>());
+        }
+
+        public Task<long[]> StringBitPositionsAsync(RedisKey key, bool bit, long start = 0, long end = -1, StringIndexType indexType = StringIndexType.Byte, long? limit = null, CommandFlags flags = CommandFlags.None)
+        {
+            var msg = GetStringBitPositionsMessage(key, bit, start, end, indexType, limit, flags);
+            return ExecuteAsync(msg, ResultProcessor.Int64Array, defaultValue: Array.Empty<long>());
+        }
+
         public long StringDecrement(RedisKey key, long value = 1, CommandFlags flags = CommandFlags.None)
         {
             return StringIncrement(key, -value, flags);
@@ -4099,7 +4300,8 @@ namespace StackExchange.Redis
         public double StringIncrement(RedisKey key, double value, CommandFlags flags = CommandFlags.None)
         {
             var msg = value == 0 && (flags & CommandFlags.FireAndForget) != 0
-                ? null : Message.Create(Database, flags, RedisCommand.INCRBYFLOAT, key, value);
+                ? null
+                : Message.Create(Database, flags, RedisCommand.INCRBYFLOAT, key, value);
             return ExecuteSync(msg, ResultProcessor.Double);
         }
 
@@ -4112,7 +4314,8 @@ namespace StackExchange.Redis
         public Task<double> StringIncrementAsync(RedisKey key, double value, CommandFlags flags = CommandFlags.None)
         {
             var msg = value == 0 && (flags & CommandFlags.FireAndForget) != 0
-                ? null : Message.Create(Database, flags, RedisCommand.INCRBYFLOAT, key, value);
+                ? null
+                : Message.Create(Database, flags, RedisCommand.INCRBYFLOAT, key, value);
             return ExecuteAsync(msg, ResultProcessor.Double);
         }
 
@@ -4200,9 +4403,9 @@ namespace StackExchange.Redis
             return ExecuteSync(msg, ResultProcessor.Boolean);
         }
 
-        public Task<bool> StringSetBitAsync(RedisKey key, long offset, bool value, CommandFlags flags = CommandFlags.None)
+        public Task<bool> StringSetBitAsync(RedisKey key, long offset, bool bit, CommandFlags flags = CommandFlags.None)
         {
-            var msg = Message.Create(Database, flags, RedisCommand.SETBIT, key, offset, value);
+            var msg = Message.Create(Database, flags, RedisCommand.SETBIT, key, offset, bit);
             return ExecuteAsync(msg, ResultProcessor.Boolean);
         }
 
@@ -4943,12 +5146,14 @@ namespace StackExchange.Redis
             RedisValue from = GetRange(start, exclude, true), to = GetRange(stop, exclude, false);
             if (withScores)
             {
-                return unlimited ? Message.Create(Database, flags, command, key, from, to, RedisLiterals.WITHSCORES)
+                return unlimited
+                    ? Message.Create(Database, flags, command, key, from, to, RedisLiterals.WITHSCORES)
                     : Message.Create(Database, flags, command, key, new[] { from, to, RedisLiterals.WITHSCORES, RedisLiterals.LIMIT, skip, take });
             }
             else
             {
-                return unlimited ? Message.Create(Database, flags, command, key, from, to)
+                return unlimited
+                    ? Message.Create(Database, flags, command, key, from, to)
                     : Message.Create(Database, flags, command, key, new[] { from, to, RedisLiterals.LIMIT, skip, take });
             }
         }
@@ -5635,6 +5840,36 @@ namespace StackExchange.Redis
             };
         }
 
+        internal Message GetStringBitPositionsMessage(in RedisKey key, bool bit, long start, long end, StringIndexType indexType, long? limit, CommandFlags flags)
+        {
+            if (limit < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(limit), "LIMIT can't be negative.");
+            }
+
+            // BITRANGEINTARRAY key start end [BYTE|BIT] [LIMIT count] [ZEROS]; the server accepts the options in
+            // any order, we always emit this one. BYTE is the default and is omitted, as for BITCOUNT/BITPOS.
+            bool unit = indexType switch
+            {
+                StringIndexType.Byte => false,
+                StringIndexType.Bit => true,
+                _ => throw new ArgumentOutOfRangeException(nameof(indexType)),
+            };
+            const RedisCommand cmd = RedisCommand.BITRANGEINTARRAY;
+            // (unit token, LIMIT present, ZEROS present)
+            return (unit, limit.HasValue, !bit) switch
+            {
+                (false, false, false) => Message.Create(Database, flags, cmd, key, start, end),
+                (true, false, false) => Message.Create(Database, flags, cmd, key, start, end, RedisLiterals.BIT),
+                (false, true, false) => Message.Create(Database, flags, cmd, key, start, end, RedisLiterals.LIMIT, limit.GetValueOrDefault()),
+                (false, false, true) => Message.Create(Database, flags, cmd, key, start, end, RedisLiterals.ZEROS),
+                (true, true, false) => Message.Create(Database, flags, cmd, key, start, end, RedisLiterals.BIT, RedisLiterals.LIMIT, limit.GetValueOrDefault()),
+                (true, false, true) => Message.Create(Database, flags, cmd, key, start, end, RedisLiterals.BIT, RedisLiterals.ZEROS),
+                (false, true, true) => Message.Create(Database, flags, cmd, key, start, end, RedisLiterals.LIMIT, limit.GetValueOrDefault(), RedisLiterals.ZEROS),
+                (true, true, true) => Message.Create(Database, flags, cmd, key, start, end, RedisLiterals.BIT, RedisLiterals.LIMIT, limit.GetValueOrDefault(), RedisLiterals.ZEROS),
+            };
+        }
+
         internal Message GetStringGetExMessage(in RedisKey key, Expiration expiry, CommandFlags flags = CommandFlags.None)
         {
             var tokens = expiry.GetTokenCount(allowEnx: false);
@@ -5728,7 +5963,7 @@ namespace StackExchange.Redis
 
             expiry.GetTokenCount(allowEnx: false);
 
-            if (when is When.Always & expiry.IsRelative)
+            if ((when is When.Always) & expiry.IsRelative)
             {
                 // special case to SETEX/PSETEX
                 return expiry.IsSeconds
@@ -5839,6 +6074,7 @@ namespace StackExchange.Redis
 
         public long SortedSetLengthByValue(RedisKey key, RedisValue min, RedisValue max, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
         {
+            ReverseLimits(Order.Ascending, ref exclude, ref min, ref max); // count what SortedSetRangeByValue would return
             var msg = GetLexMessage(RedisCommand.ZLEXCOUNT, key, min, max, exclude, 0, -1, flags, Order.Ascending);
             return ExecuteSync(msg, ResultProcessor.Int64);
         }
@@ -5848,7 +6084,8 @@ namespace StackExchange.Redis
 
         private static void ReverseLimits(Order order, ref Exclude exclude, ref RedisValue start, ref RedisValue stop)
         {
-            bool reverseLimits = (order == Order.Ascending) == (stop != default && start.CompareTo(stop) > 0);
+            // order by raw bytes, as redis does; CompareTo would read numeric-looking text such as "0123" as a number
+            bool reverseLimits = (order == Order.Ascending) == (stop != default && RedisValue.LexCompare(start, stop) > 0);
             if (reverseLimits)
             {
                 var tmp = start;
@@ -5878,12 +6115,15 @@ namespace StackExchange.Redis
 
         public long SortedSetRemoveRangeByValue(RedisKey key, RedisValue min, RedisValue max, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
         {
+            // deliberately not reordered (unlike range/length): bounds the wrong way round remove nothing, rather than
+            // everything between them as text - "2" and "10" would otherwise also remove "15" and "100"
             var msg = GetLexMessage(RedisCommand.ZREMRANGEBYLEX, key, min, max, exclude, 0, -1, flags, Order.Ascending);
             return ExecuteSync(msg, ResultProcessor.Int64);
         }
 
         public Task<long> SortedSetLengthByValueAsync(RedisKey key, RedisValue min, RedisValue max, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
         {
+            ReverseLimits(Order.Ascending, ref exclude, ref min, ref max); // count what SortedSetRangeByValueAsync would return
             var msg = GetLexMessage(RedisCommand.ZLEXCOUNT, key, min, max, exclude, 0, -1, flags, Order.Ascending);
             return ExecuteAsync(msg, ResultProcessor.Int64);
         }
@@ -5908,6 +6148,7 @@ namespace StackExchange.Redis
 
         public Task<long> SortedSetRemoveRangeByValueAsync(RedisKey key, RedisValue min, RedisValue max, Exclude exclude = Exclude.None, CommandFlags flags = CommandFlags.None)
         {
+            // deliberately not reordered; see SortedSetRemoveRangeByValue
             var msg = GetLexMessage(RedisCommand.ZREMRANGEBYLEX, key, min, max, exclude, 0, -1, flags, Order.Ascending);
             return ExecuteAsync(msg, ResultProcessor.Int64);
         }
@@ -6059,7 +6300,7 @@ namespace StackExchange.Redis
                 {
                     knownCommand = RedisCommand.UNKNOWN;
                 }
-                if ((knownCommand is not RedisCommand.UNKNOWN & suggestedDb >= 0) && !Message.RequiresDatabase(knownCommand))
+                if (((knownCommand is not RedisCommand.UNKNOWN) & (suggestedDb >= 0)) && !Message.RequiresDatabase(knownCommand))
                 {
                     // strip the DB; historically we didn't enforce this when IDatabase was
                     // used to issue known commands as strings, so: don't complain now
@@ -6153,7 +6394,7 @@ namespace StackExchange.Redis
                 {
                     knownCommand = RedisCommand.UNKNOWN;
                 }
-                if ((knownCommand is not RedisCommand.UNKNOWN & suggestedDb >= 0) && !Message.RequiresDatabase(knownCommand))
+                if (((knownCommand is not RedisCommand.UNKNOWN) & (suggestedDb >= 0)) && !Message.RequiresDatabase(knownCommand))
                 {
                     // strip the DB; historically we didn't enforce this when IDatabase was
                     // used to issue known commands as strings, so: don't complain now
