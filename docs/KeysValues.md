@@ -77,6 +77,14 @@ db.KeyDelete("abc");
 var value = (int?)db.StringGet("abc"); // behaves as you would expect
 ```
 
+### Comparing values
+
+`RedisValue` equality, hashing and ordering treat numeric text as a number, however the value is
+stored, so `"5."`, `"+5"` and `"1e2"` equal `5`, `5` and `100`. Text such as `"1,000"`, `"(5)"`
+or `" 5 "` is not numeric, and compares as text. Explicit conversions such as `(long)value` are
+more lenient, and do accept those forms. To compare the raw bytes instead, use
+`RedisValue.EqualityComparer.Binary`.
+
 Hashes
 ---
 

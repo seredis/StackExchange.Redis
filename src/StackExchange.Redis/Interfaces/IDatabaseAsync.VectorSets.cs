@@ -80,7 +80,7 @@ public partial interface IDatabaseAsync
         CommandFlags flags = CommandFlags.None);
 
     /// <inheritdoc cref="IDatabase.VectorSetRange(RedisKey, RedisValue, RedisValue, long, Exclude, CommandFlags)"/>
-    Task<Lease<RedisValue>?> VectorSetRangeAsync(
+    Task<Lease<RedisValue>> VectorSetRangeAsync(
         RedisKey key,
         RedisValue start = default,
         RedisValue end = default,

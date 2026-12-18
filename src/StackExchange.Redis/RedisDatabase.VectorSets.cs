@@ -217,10 +217,10 @@ internal partial class RedisDatabase
         CommandFlags flags = CommandFlags.None)
     {
         var msg = GetVectorSetRangeMessage(key, start, end, count, exclude, flags);
-        return ExecuteSync(msg, ResultProcessor.LeaseRedisValue)!;
+        return ExecuteSync(msg, ResultProcessor.LeaseRedisValue, defaultValue: Lease<RedisValue>.Empty);
     }
 
-    public Task<Lease<RedisValue>?> VectorSetRangeAsync(
+    public Task<Lease<RedisValue>> VectorSetRangeAsync(
         RedisKey key,
         RedisValue start = default,
         RedisValue end = default,
@@ -229,7 +229,8 @@ internal partial class RedisDatabase
         CommandFlags flags = CommandFlags.None)
     {
         var msg = GetVectorSetRangeMessage(key, start, end, count, exclude, flags);
-        return ExecuteAsync(msg, ResultProcessor.LeaseRedisValue);
+        // never null: an empty lease for fire-and-forget, as for a missing key
+        return ExecuteAsync(msg, ResultProcessor.LeaseRedisValue, defaultValue: Lease<RedisValue>.Empty)!;
     }
 
     public IEnumerable<RedisValue> VectorSetRangeEnumerate(
@@ -246,7 +247,7 @@ internal partial class RedisDatabase
             using var batch = VectorSetRange(key, start, end, count, exclude, flags);
             exclude |= Exclude.Start; // on subsequent iterations, exclude the start (we've already yielded it)
 
-            if (batch is null || batch.IsEmpty) yield break;
+            if (batch.IsEmpty) yield break;
             var segment = batch.ArraySegment;
             for (int i = 0; i < segment.Count; i++)
             {
@@ -276,7 +277,7 @@ internal partial class RedisDatabase
                 using var batch = await VectorSetRangeAsync(key, start, end, count, exclude, flags).ForAwait();
                 exclude |= Exclude.Start; // on subsequent iterations, exclude the start (we've already yielded it)
 
-                if (batch is null || batch.IsEmpty) yield break;
+                if (batch.IsEmpty) yield break;
                 var segment = batch.ArraySegment;
                 for (int i = 0; i < segment.Count; i++)
                 {

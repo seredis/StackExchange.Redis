@@ -282,6 +282,43 @@ foreach (var member in conn.GetMembers())
 
 These are the same instances that were passed into `ConnectGroupAsync`.
 
+## Which member raised an event
+
+Events the group forwards from its members (`ConnectionFailed`, `ConnectionRestored`, `ErrorMessage`, `ServerMaintenanceEvent`,
+`HashSlotMoved`, and so on) arrive with the member's own connection as `sender`, not the group. To say which member an event
+came from, use `FindMember`, or ask a specific member with `IsSenderOf`:
+
+```csharp
+conn.ConnectionFailed += (sender, args) =>
+{
+    var member = conn.FindMember(sender); // null if the sender is not (or is no longer) a member
+    Console.WriteLine($"{member?.Name ?? "(unknown)"}: {args.FailureType}");
+
+    if (conn.ActiveMember?.IsSenderOf(sender) == true)
+    {
+        Console.WriteLine("...and that is the member currently in use");
+    }
+};
+```
+
+Bear in mind that the active member can change at any time, including just after this check.
+
+`FindMember` returns `null` when it cannot tell where an event came from: from the group itself, from a member that is
+being added or has just been removed, or when there is no active member. So to ignore events from members other than the
+one in use, filter out only events that are known to be from another member, and keep the rest:
+
+```csharp
+conn.ServerMaintenanceEvent += (sender, args) =>
+{
+    var from = conn.FindMember(sender);
+    if (from is not null && !ReferenceEquals(from, conn.ActiveMember)) return; // another member's event
+    // ...
+};
+```
+
+The more obvious `if (conn.ActiveMember?.IsSenderOf(sender) != true) return;` also drops every event it cannot attribute,
+which for a notice that is not repeated (such as `MOVING`) is the more expensive mistake.
+
 ## Health Checks
 
 Configurable health checking monitors the health of all endpoints and automatically routes traffic away from unhealthy instances.

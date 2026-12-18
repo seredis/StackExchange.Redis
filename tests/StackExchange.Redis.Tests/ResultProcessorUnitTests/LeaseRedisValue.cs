@@ -56,10 +56,12 @@ public class LeaseRedisValue(ITestOutputHelper log) : ResultProcessorUnitTest(lo
     [InlineData("_\r\n")] // null (RESP3)
     public void LeaseRedisValueProcessor_NullArray(string resp)
     {
+        // VRANGE never sends null; if a server did, it reads as empty, so the result is never null (#3026)
         var processor = ResultProcessor.LeaseRedisValue;
-        var result = Execute(resp, processor);
+        using var result = Execute(resp, processor);
 
-        Assert.Null(result);
+        Assert.NotNull(result);
+        Assert.Equal(0, result.Length);
     }
 
     [Theory]

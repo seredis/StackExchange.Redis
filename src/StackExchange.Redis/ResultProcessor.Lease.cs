@@ -21,6 +21,9 @@ internal abstract partial class ResultProcessor
 
     private abstract class LeaseProcessor<T> : ResultProcessor<Lease<T>?>
     {
+        /// <summary>The result for a null reply.</summary>
+        protected virtual Lease<T>? NullResult => null;
+
         protected override bool SetResultCore(PhysicalConnection connection, Message message, ref RespReader reader)
         {
             if (!reader.IsAggregate)
@@ -31,7 +34,7 @@ internal abstract partial class ResultProcessor
             // deal with null
             if (reader.IsNull)
             {
-                SetResult(message, null);
+                SetResult(message, NullResult);
                 return true;
             }
 

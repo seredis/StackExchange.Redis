@@ -841,6 +841,38 @@ public sealed class VectorSetIntegrationTests(ITestOutputHelper output) : TestBa
     }
 
     [Fact]
+    public async Task VectorSetRange_MissingKeyIsEmptyNotNull()
+    {
+        await using var conn = Create(require: RedisFeatures.v8_4_0_rc1);
+        var db = conn.GetDatabase();
+        var key = Me();
+
+        await db.KeyDeleteAsync(key);
+
+        // VRANGE answers a missing key with an empty array, so the result is never null (#3026)
+        using var sync = db.VectorSetRange(key);
+        Assert.True(sync.IsEmpty);
+        using var async = await db.VectorSetRangeAsync(key);
+        Assert.True(async.IsEmpty);
+    }
+
+    [Fact]
+    public async Task VectorSetRange_FireAndForgetIsEmptyNotNull()
+    {
+        await using var conn = Create(require: RedisFeatures.v8_4_0_rc1);
+        var db = conn.GetDatabase();
+        var key = Me();
+
+        // no reply is requested, so there is nothing to return - but not null (#3026)
+        using var sync = db.VectorSetRange(key, flags: CommandFlags.FireAndForget);
+        Assert.NotNull(sync);
+        Assert.True(sync.IsEmpty);
+        using var async = await db.VectorSetRangeAsync(key, flags: CommandFlags.FireAndForget);
+        Assert.NotNull(async);
+        Assert.True(async.IsEmpty);
+    }
+
+    [Fact]
     public async Task VectorSetRange_NoMatches()
     {
         await using var conn = Create(require: RedisFeatures.v8_4_0_rc1);
