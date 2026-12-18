@@ -33,13 +33,27 @@ namespace RESPite.Operations;
 /// its CURRENT token would write that stranger's request and enqueue the stranger here; the token captured when
 /// it was queued makes it a stale element instead, which the write skips.
 /// </remarks>
-internal readonly struct RespRunEntry(IRespMessage message, short token)
+internal readonly struct RespRunEntry(IRespMessage message, short token, bool required = false)
 {
     public readonly IRespMessage Message = message;
     public readonly short Token = token;
 
+    /// <summary>Whether the run must not be written at all without this element.</summary>
+    /// <remarks>
+    /// <b>Skipping is right for a batch and wrong for a transaction.</b> A batch element that completed early is
+    /// owed nothing, and the rest of the batch carries on without it. A transaction's replies come back as ONE
+    /// array, handed out by position, so a queued command left out of the write shifts every result after it onto
+    /// the wrong caller - a wrong reply, possibly with no error at all. Marking the transaction's commands as
+    /// required makes the connection reserve every one of them before it writes anything, and write nothing if
+    /// any is gone.
+    /// </remarks>
+    public readonly bool Required = required;
+
     /// <summary>Queue a message as it stands now: its current life.</summary>
     public static RespRunEntry Of(IRespMessage message) => new(message, message.Token);
+
+    /// <summary>This element, required: the run is written whole or not at all; see <see cref="Required"/>.</summary>
+    public RespRunEntry AsRequired() => new(Message, Token, required: true);
 
     public void Deconstruct(out IRespMessage message, out short token)
     {
@@ -1296,6 +1310,13 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
 
         EnterWrite();
         var alone = _pending.IsEmpty; // nothing else in flight: see DuplexTransport.FlushAlone
+        var pinned = AnyRequired(operations, count);
+        if (pinned && !TryPinRequired(operations, count))
+        {
+            ExitWrite();
+            return false; // refused: nothing written, not even the preamble
+        }
+
         try
         {
             var received = Volatile.Read(ref _bytesReceived);
@@ -1333,6 +1354,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         }
         finally
         {
+            if (pinned) UnpinRequired(operations, count);
             ExitWrite();
         }
 
@@ -1364,6 +1386,13 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
 
         EnterWrite();
         var alone = _pending.IsEmpty; // nothing else in flight: see DuplexTransport.FlushAlone
+        var pinned = AnyRequired(operations, count);
+        if (pinned && !TryPinRequired(operations, count))
+        {
+            ExitWrite();
+            return false; // refused: a required element had already completed, so nothing is written
+        }
+
         try
         {
             var received = Volatile.Read(ref _bytesReceived);
@@ -1394,11 +1423,67 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         }
         finally
         {
+            if (pinned) UnpinRequired(operations, count);
             ExitWrite();
         }
 
         FlushWritten(alone);
         return true;
+    }
+
+    /// <summary>Reserve every required element of a run, or none of them.</summary>
+    /// <param name="operations">The run.</param>
+    /// <param name="count">How many of <paramref name="operations"/> are in it.</param>
+    /// <returns>
+    /// Whether every required element is still live and now pinned; false (with nothing left pinned) if any of them
+    /// had already completed, in which case the run must not be written.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// <b>The check IS the reservation, and it is taken under the write lock.</b> A separate "is anything
+    /// finished?" pass in front of the write would leave a gap for a cancellation to land in, and the write
+    /// would then drop that element after all. A pinned element cannot be released or recycled until the pin is
+    /// let go, so the write that follows is guaranteed to find every required element still there - even one
+    /// whose operation completes in the meantime, which then still owns its slot in the reply.
+    /// </para>
+    /// <para>
+    /// Pinned WITHOUT recording a send: if the run is refused, nothing was sent, and the elements must not
+    /// report otherwise.
+    /// </para>
+    /// </remarks>
+    private static bool TryPinRequired(RespRunEntry[] operations, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            ref readonly var entry = ref operations[i];
+            if (!entry.Required) continue;
+            if (!entry.Message.TryReserveRequest(entry.Token, out _, recordSent: false))
+            {
+                UnpinRequired(operations, i);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Let go of the pins <see cref="TryPinRequired"/> took on the first <paramref name="count"/> elements.</summary>
+    private static void UnpinRequired(RespRunEntry[] operations, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            if (operations[i].Required) operations[i].Message.ReleaseRequest();
+        }
+    }
+
+    private static bool AnyRequired(RespRunEntry[] operations, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            if (operations[i].Required) return true;
+        }
+
+        return false;
     }
 
     private void Write(ReadOnlySpan<byte> payload)

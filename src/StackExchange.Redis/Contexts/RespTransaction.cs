@@ -142,6 +142,12 @@ namespace StackExchange.Redis
             }
         }
 
+        /// <summary>A queued command, for tests that need to end one early (as the backstop would).</summary>
+        internal QueuedOperation QueuedForTest(int index)
+        {
+            lock (_sync) return _queue![index];
+        }
+
         /// <inheritdoc/>
         internal override RespExecutorBase? ResolveFor(in RedisKey key, RedisCommand command, CommandFlags flags)
             => _inner.ResolveFor(in key, command, flags);
@@ -385,17 +391,27 @@ namespace StackExchange.Redis
                 // a truly empty transaction - no conditions either - returned above and never gets here.
                 // written THROUGH the target, not straight to the connection: the executor is what knows
                 // whether a SELECT is due in front of the MULTI, and a transaction holds none of that
+                var refused = false;
                 if (connection != target.CurrentConnection
                     || !TrySendOver(
                         connection,
                         queue ?? EmptyBody,
                         out var exec,
+                        out refused,
                         conditions is null ? null : OnAborted,
                         (run, count) => target.TryWriteRun(connection, run, count),
                         flags,
                         _context.Cache?.TransactionPrefix(queue ?? EmptyBody),
                         _context.CommandMap))
                 {
+                    if (refused)
+                    {
+                        // not sent because a queued command had already completed; the connection is fine,
+                        // so any watches this transaction set are released rather than left for the next one
+                        if (conditions is not null) Unwatch(connection, _context.CommandMap);
+                        return false;
+                    }
+
                     Fail(queue, "The connection was lost before the transaction could be sent.");
                     return false;
                 }
@@ -654,6 +670,10 @@ namespace StackExchange.Redis
         /// <param name="connection">The connection to write to; may be null or closed, which declines.</param>
         /// <param name="operations">The queued commands, in order.</param>
         /// <param name="exec">Completes with whether the transaction executed.</param>
+        /// <param name="refused">
+        /// Set when nothing was written because a queued command had already completed - cancelled, or ended by the
+        /// backstop - rather than because the connection was lost. The waiting commands have been failed already.
+        /// </param>
         /// <returns>Whether the run was written.</returns>
         /// <remarks>
         /// <para>
@@ -698,6 +718,7 @@ namespace StackExchange.Redis
             RespConnection? connection,
             List<QueuedOperation> operations,
             out ValueTask<bool> exec,
+            out bool refused,
             Action? onAborted = null,
             Func<RespRunEntry[], int, bool>? send = null,
             CommandFlags flags = CommandFlags.None,
@@ -705,6 +726,7 @@ namespace StackExchange.Redis
             CommandMap? commandMap = null)
         {
             exec = default;
+            refused = false;
             commandMap ??= CommandMap.Default;
             if (connection is null || connection.IsClosed) return false;
 
@@ -717,19 +739,60 @@ namespace StackExchange.Redis
             var execOperation = new RespExecOperation();
             execOperation.Attach(commandMap.GetTransactionFrame(RedisCommand.EXEC), operations, onAborted, flags);
 
+            // the queued commands are REQUIRED: EXEC's reply is handed out by position, so a command
+            // that completed before the write (cancelled, or ended by the backstop) must stop the whole
+            // run rather than be skipped - skipping it hands every later command its neighbour's reply
             var run = new RespRunEntry[operations.Count + 2];
             run[0] = RespRunEntry.Of(multi);
-            for (var i = 0; i < operations.Count; i++) run[i + 1] = operations[i].Entry;
+            for (var i = 0; i < operations.Count; i++) run[i + 1] = operations[i].Entry.AsRequired();
             run[operations.Count + 1] = RespRunEntry.Of(execOperation);
 
             if (!(send is null ? connection.Send(run, run.Length) : send(run, run.Length)))
             {
                 RespPayloadOperation.DiscardReply(multi);
+
+                // the connection refuses a run only when it is closed, or when a required element had
+                // already completed; in the second case nothing was written, and that is not a lost connection
+                if (!connection.IsClosed && FailIfAnyFinished(operations))
+                {
+                    refused = true;
+                }
+
                 return false;
             }
 
             RespPayloadOperation.DiscardReply(multi); // +OK, which nobody is waiting for
             exec = new ValueTask<bool>(execOperation, execOperation.Token);
+            return true;
+        }
+
+        /// <summary>
+        /// When a transaction was not written because one of its commands had already completed, fail the rest.
+        /// </summary>
+        /// <returns>Whether any queued command had finished, which is what refused the run.</returns>
+        /// <remarks>
+        /// <b>Faulted, and as "definitely not sent".</b> Nothing reached the server - the connection writes a
+        /// transaction whole or not at all - so the commands that were still waiting are told plainly why
+        /// they did not run, with no retry category: the cause is another command's outcome, and re-running
+        /// the transaction would not change it. The command that had already finished keeps its own outcome.
+        /// </remarks>
+        private static bool FailIfAnyFinished(List<QueuedOperation> operations)
+        {
+            var any = false;
+            foreach (var (operation, token) in operations)
+            {
+                if (operation.Token != token || ((IRespMessage)operation).IsFinished)
+                {
+                    any = true;
+                    break;
+                }
+            }
+
+            if (!any) return false;
+
+            var fault = new RedisException(
+                "The transaction was not sent: a command in it had already completed (cancelled or timed out) before it could be written.");
+            foreach (var (operation, token) in operations) operation.TrySetException(token, fault, definite: true);
             return true;
         }
 
