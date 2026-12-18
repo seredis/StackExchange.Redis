@@ -2855,6 +2855,13 @@ namespace StackExchange.Redis
                     if (!IsSubscriptionEndpoint && Server is { } repeatedly)
                     {
                         repeatedly.OnRepeatedConnectFailure((int)Math.Min(failures, int.MaxValue));
+
+                        // refused credentials will be refused again: whoever is waiting for this endpoint to
+                        // connect is told now, rather than at the end of its timeout
+                        if (fault is RedisConnectionException { FailureType: ConnectionFailureType.AuthenticationFailure })
+                        {
+                            repeatedly.OnConnectFailedDefinitively();
+                        }
                     }
                 }
 

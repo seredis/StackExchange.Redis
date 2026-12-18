@@ -213,6 +213,13 @@ namespace StackExchange.Redis
                         tcs.TrySetResult("Connection race");
                         _pendingConnectionMonitors.Remove(tcs);
                     }
+                    else if (_failedDefinitively)
+                    {
+                        // ...or the attempt already failed for good before anybody started waiting, which against
+                        // a fast server is the usual order rather than a race
+                        tcs.TrySetResult("Disconnected");
+                        _pendingConnectionMonitors.Remove(tcs);
+                    }
                 }
                 return tcs.Task;
             }
@@ -772,9 +779,32 @@ namespace StackExchange.Redis
 
         internal void OnConnected(string source)
         {
+            lock (_pendingConnectionMonitors) _failedDefinitively = false;
             CompletePendingConnectionMonitors(source);
             Multiplexer.OnConnectionRestored(EndPoint, ConnectionType.Interactive, source);
         }
+
+        /// <summary>A connect failed in a way that retrying will not fix, so nobody should wait for it.</summary>
+        /// <remarks>
+        /// The pending monitors are what <c>ConnectAsync</c> waits on, and they otherwise complete only on success - so a
+        /// refused password held the connect for its whole timeout before reporting what the first attempt already
+        /// knew. v3 completed them on any failure of the interactive connection; this does it for the failures that
+        /// are final (today: authentication), and leaves a transient one to the timeout and the retry policy.
+        /// <para>
+        /// Completed as <c>"Disconnected"</c>, the result v3 used for the same thing and the one the connect loop
+        /// already reads as "this endpoint did not connect".
+        /// </para>
+        /// <para>
+        /// Remembered until the next successful connect, so that a wait which starts after the failure is answered too.
+        /// </para>
+        /// </remarks>
+        internal void OnConnectFailedDefinitively()
+        {
+            lock (_pendingConnectionMonitors) _failedDefinitively = true;
+            CompletePendingConnectionMonitors("Disconnected");
+        }
+
+        private bool _failedDefinitively; // guarded by _pendingConnectionMonitors
 
         private void CompletePendingConnectionMonitors(string source)
         {

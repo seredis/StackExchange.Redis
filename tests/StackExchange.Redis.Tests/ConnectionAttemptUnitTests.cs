@@ -231,15 +231,50 @@ public class ConnectionAttemptUnitTests(ITestOutputHelper output)
 
         await using var conn = await ConnectionMultiplexer.ConnectAsync(options);
 
-        // not asserted here, unlike v3: this core keeps a connection whose AUTH was refused (connecting succeeds with
-        // the refusal recorded, and commands fail with the server's words - see RespHandshake), so IsConnected is
-        // not the question. The attempt itself did not authenticate, and is reported so.
+        // the server wants a password, so the refusal leaves the connection unusable and it is not kept (see
+        // AWrongPasswordFailsTheConnectWhenTheServerRequiresOne); what this asserts is how the attempt is reported
 
         var attempt = await FirstAttemptAsync(attempts);
         output.WriteLine($"wrong password: {attempt.Stage}, {attempt.FailureType}: {attempt.Exception?.Message}");
         Assert.False(attempt.IsSuccess);
         Assert.Equal(ConnectionAttemptStage.Handshake, attempt.Stage);
         Assert.Equal(ConnectionFailureType.AuthenticationFailure, attempt.FailureType);
+    }
+
+    [Fact]
+    public async Task AWrongPasswordFailsTheConnectWhenTheServerRequiresOne()
+    {
+        // v3 parity: everything after the refused AUTH would be answered NOAUTH, so the connection is unusable and
+        // AbortOnConnectFail fails the connect, with the refusal as the reason
+        using var server = new InProcessTestServer(output) { Password = "right" };
+        var options = server.GetClientConfig(withPubSub: false);
+        options.Password = "wrong";
+        options.AbortOnConnectFail = true;
+        options.ConnectTimeout = 10_000;
+
+        // ...and promptly: refused credentials will be refused again, so nothing is gained by waiting out the timeout
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var ex = await Assert.ThrowsAsync<RedisConnectionException>(() => ConnectionMultiplexer.ConnectAsync(options));
+        timer.Stop();
+        output.WriteLine($"{timer.ElapsedMilliseconds}ms: {ex}");
+        Assert.Equal(ConnectionFailureType.AuthenticationFailure, ex.FailureType);
+        Assert.True(timer.ElapsedMilliseconds < 5_000, $"took {timer.ElapsedMilliseconds}ms; the connect waited for its timeout");
+    }
+
+    [Fact]
+    public async Task ARefusedAuthStillConnectsWhenTheServerNeedsNone()
+    {
+        // ...and the case that must not change: a server with no password refuses the AUTH but serves the
+        // connection anyway, so the connect succeeds with the refusal recorded (ConfigTests.MutableOptions)
+        using var server = new InProcessTestServer(output);
+        var options = server.GetClientConfig(withPubSub: false);
+        options.Password = "unneeded";
+        options.AbortOnConnectFail = true;
+        options.ConnectTimeout = 2000;
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(options);
+        Assert.True(conn.IsConnected);
+        await conn.GetDatabase().PingAsync();
     }
 
 #if !NETFRAMEWORK // the in-process server only does TLS on .NET
