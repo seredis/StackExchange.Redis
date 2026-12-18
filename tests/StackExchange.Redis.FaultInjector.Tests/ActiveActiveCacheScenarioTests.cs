@@ -52,16 +52,21 @@ public class ActiveActiveCacheScenarioTests(ExistingDatabaseFixture fixture, ITe
         ConfigurationOptions MemberConfig(int index)
         {
             // Disabled for the reason ActiveActiveFailoverScenarioTests gives: one mechanism under test at a time
-            var config = database.GetClientConfig(fixture.Environment, MaintenanceNotificationMode.Disabled, index);
-            config.ClientCache = new CacheOptions { Admission = CacheAdmission.OnFirstMiss };
-            return config; // RESP3, as GetClientConfig pins it; the cache requires it
+            // RESP3, as GetClientConfig pins it; the cache requires it
+            return database.GetClientConfig(fixture.Environment, MaintenanceNotificationMode.Disabled, index);
         }
+
+        // the cache is a group-level setting, inherited by every member; a member that sets its own is refused
+        MultiGroupOptions.Builder options = new()
+        {
+            ClientCache = new CacheOptions { Admission = CacheAdmission.OnFirstMiss },
+        };
 
         var member0 = new ConnectionGroupMember(MemberConfig(0), "member0") { Weight = 1.0 };
         var member1 = new ConnectionGroupMember(MemberConfig(1), "member1") { Weight = 0.5 };
 
         using var writer = new TestOutputWriter(output);
-        var group = await ConnectionMultiplexer.ConnectGroupAsync([member0, member1], log: writer);
+        var group = await ConnectionMultiplexer.ConnectGroupAsync([member0, member1], options, log: writer);
         try
         {
             Assert.True(group.IsConnected, "unable to connect to the re-active-active deployment");
@@ -80,20 +85,26 @@ public class ActiveActiveCacheScenarioTests(ExistingDatabaseFixture fixture, ITe
                 await WaitForAsync(async () => (string?)await db.Strings.GetAsync(key, cancellationToken: ct) == "v1" && cache0.Count > 0, TimeSpan.FromSeconds(10)),
                 "the key never stayed in member0's cache");
             var stored = cache0.Stored;
+            string Counters() => $"stored={cache0.Stored} count={cache0.Count} raced={cache0.RefusedRaced} notAdmitted={cache0.RefusedNotAdmitted} notTracked={cache0.RefusedNotTracked} untracked={cache0.RefusedUntracked} byFlags={cache0.RefusedByFlags} stale={cache0.ServedStale}";
+            output.WriteLine($"cached on member0: {Counters()}");
             Assert.Equal("v1", (string?)await db.Strings.GetAsync(key, cancellationToken: ct));
             Assert.Equal(stored, cache0.Stored);
 
             // switch, write through member1, and come straight back - inside the replication lag, if there is one
+            var asked = cache0.Stored + cache0.RefusedRaced;
             Assert.True(group.TryFailoverTo(member1));
             await db.StringSetAsync(key, "v2", TimeSpan.FromMinutes(5));
             Assert.True(group.TryFailoverTo(null));
             Assert.Same(member0, group.ActiveMember);
 
             // read-your-writes: member0's entry must not answer. member0's server may not have v2 yet; that is
-            // replication, and an uncached read would see the same - but the CACHE must have asked
+            // replication, and an uncached read would see the same - but the CACHE must have asked. Asking shows
+            // as a fill, stored or refused as raced: against real replication member0's server invalidates the
+            // key while the read is in flight (measured 2026-12-18: raced, 3 runs of 3), which the in-process
+            // servers never do
             var first = (string?)await db.Strings.GetAsync(key, cancellationToken: ct);
-            output.WriteLine($"first read after failback: {first}");
-            Assert.NotEqual(stored, cache0.Stored);
+            output.WriteLine($"first read after failback: {first}; {Counters()}");
+            Assert.NotEqual(asked, cache0.Stored + cache0.RefusedRaced);
 
             // and member0 converges: replication reaches its server, its tracking connection is told, and the
             // cache stops serving v1 even if the read above cached it
@@ -108,7 +119,7 @@ public class ActiveActiveCacheScenarioTests(ExistingDatabaseFixture fixture, ITe
                 await WaitForAsync(async () => (string?)await db.Strings.GetAsync(key, cancellationToken: ct) == "v2" && cache0.Count > 0, TimeSpan.FromSeconds(10)),
                 "v2 never stayed in member0's cache");
             Assert.True(group.TryFailoverTo(member1));
-            await using (var direct = await ConnectionMultiplexer.ConnectAsync(MemberConfigWithoutCache(1)))
+            await using (var direct = await ConnectionMultiplexer.ConnectAsync(MemberConfig(1)))
             {
                 await direct.GetDatabase().StringSetAsync(key, "v3", TimeSpan.FromMinutes(5));
             }
@@ -124,8 +135,5 @@ public class ActiveActiveCacheScenarioTests(ExistingDatabaseFixture fixture, ITe
         {
             group.Dispose();
         }
-
-        ConfigurationOptions MemberConfigWithoutCache(int index)
-            => database.GetClientConfig(fixture.Environment, MaintenanceNotificationMode.Disabled, index);
     }
 }

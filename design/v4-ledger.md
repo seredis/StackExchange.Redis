@@ -118,9 +118,16 @@ Closed since the last update:
   `IComparable` or `<`/`>` operators, so `count > 0` goes through the implicit `ulong` conversion and comparing
   with an `int` needs a cast. Additive options: comparison operators and `IComparable<RedisArrayIndex>`. Shipped
   in 3.x, so additive only.
-- **Run `ActiveActiveCacheScenarioTests`** against a real Active-Active deployment: written and compiled,
-  never executed (needs the fault-injector environment). It also asserts what the in-process servers cannot —
-  that an inactive member's cache hears a write replicated from elsewhere.
+- **Done: `ActiveActiveCacheScenarioTests` run against a real Active-Active deployment** (2026-12-18, f968661c
+  plus the test fix, Debug net10.0, env0 AWS multi-cluster, `re-active-active` with one member per cluster):
+  passes, 4 runs of 4. Both properties hold: a write made through member1 is not answered from member0's cache
+  after failback, and an inactive member's cache hears a write that reached it only through replication. The
+  test needed two fixes before it could say so. It set `ConfigurationOptions.ClientCache` on the members, which
+  a group has refused since the cache became a group-level setting (`MultiGroupOptions.ClientCache`). And it
+  took "the cache asked the server" to mean `Stored` moved; against real replication the first read after
+  failback is a fill refused as raced (`RefusedRaced`), because member0's server invalidates the key while the
+  read is in flight. Measured: raced 3 runs of 3 reading straight away, stored 2 runs of 2 after a 2 s wait;
+  the read returned the new value every time.
 - **Alternative client-side-cache invalidation sources.** The opt-in/out story is now largely settled:
   per-multiplexer via `ConfigurationOptions.ClientCache` (null by default), per-command via the serve/store
   `CommandFlags` and `CachePolicy` (#3354, which also added `CachePolicy.Storage = External` for layered
