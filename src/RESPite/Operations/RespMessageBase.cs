@@ -55,6 +55,23 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
     private CancellationToken _cancellationToken;
     private CancellationTokenRegistration _cancellationRegistration;
 
+    /// <summary>Whether the token this life was attached with has been cancelled.</summary>
+    /// <remarks>
+    /// Asked of the operation's OWN token, without comparing it to anybody else's: a composite that gives up because
+    /// one member was cancelled reports the members whose own token was cancelled too as cancelled - whether it was
+    /// the same token or a different one - and only the rest as bystanders.
+    /// </remarks>
+    internal bool IsOwnCancellationRequested => _cancellationToken.IsCancellationRequested;
+
+    /// <summary>Whether this life has completed as cancelled.</summary>
+    /// <param name="token">The life being asked about; any other answers false.</param>
+    /// <remarks>
+    /// The companion to <see cref="IsOwnCancellationRequested"/> for a life that has already finished: claiming an
+    /// outcome lets go of the token, so the token can no longer say it was cancelled, but the outcome still can.
+    /// </remarks>
+    internal bool HasCancelledOutcome(short token)
+        => VersionOf(Volatile.Read(ref _state)) == token && _asyncCore.GetStatus(token) == ValueTaskSourceStatus.Canceled;
+
     /// <summary>
     /// What this operation carries for the sake of explaining itself; see §4 of the design notes.
     /// </summary>

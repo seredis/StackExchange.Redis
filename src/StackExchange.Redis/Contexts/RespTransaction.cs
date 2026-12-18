@@ -48,7 +48,7 @@ namespace StackExchange.Redis
         void AddCondition(Condition condition, Action<bool>? onVerdict = null);
 
         /// <inheritdoc cref="RespTransactionExecutor.ExecuteAsync"/>
-        Task<bool> ExecuteAsync(CommandFlags flags = CommandFlags.None);
+        Task<bool> ExecuteAsync(CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default);
 
         /// <inheritdoc cref="RespTransactionExecutor.WasWatchConflict"/>
         bool WasWatchConflict { get; }
@@ -151,6 +151,18 @@ namespace StackExchange.Redis
         /// <inheritdoc/>
         internal override RespExecutorBase? ResolveFor(in RedisKey key, RedisCommand command, CommandFlags flags)
             => _inner.ResolveFor(in key, command, flags);
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// <b>Yes, and all or nothing.</b> A queued command's token can fire at any point before the transaction is
+        /// written, and the command then completes as cancelled straight away. A transaction cannot run with a hole
+        /// in it - <c>EXEC</c>'s results are handed out by position, and the caller composed the commands as one
+        /// unit - so a cancelled command stops the whole transaction: nothing is sent, and the others are told why
+        /// (see <see cref="AbandonIfCancelled"/>). The check is made where the run is reserved for writing, under the
+        /// write lock, so there is no gap for a cancellation to slip through; one that fires after the write is too
+        /// late to stop anything, and the server runs the command regardless.
+        /// </remarks>
+        public override bool CanCancel => true;
 
         /// <inheritdoc/>
         public override RespPayload Send(in RespRequest request)
@@ -320,7 +332,14 @@ namespace StackExchange.Redis
         /// <c>Monitor</c> handshakes on result boxes inside the write lock to get the same effect.
         /// </para>
         /// </remarks>
-        public async Task<bool> ExecuteAsync(CommandFlags flags = CommandFlags.None)
+        /// <param name="flags">The flags for the <c>EXEC</c>.</param>
+        /// <param name="cancellationToken">
+        /// Stops the transaction being sent, as long as it has not been written yet: checked before anything is
+        /// done, after the connection is ready, after the conditions are checked, and where the run is reserved for
+        /// writing. Once <c>EXEC</c> has been written it only stops the caller waiting for the reply; the server
+        /// runs the transaction regardless, and the queued commands still receive their results.
+        /// </param>
+        public async Task<bool> ExecuteAsync(CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         {
             List<QueuedOperation>? queue;
             List<Condition>? conditions;
@@ -338,6 +357,10 @@ namespace StackExchange.Redis
                 // per execution: a reused transaction must not report the previous run's conflict
                 _watchConflict = false;
             }
+
+            // cancelled before we started, or a queued command already gone: nothing is sent, so there is no
+            // reason to wait for a connection first
+            if (AbandonIfCancelled(queue, cancellationToken)) return Cancelled(cancellationToken);
 
             var empty = queue is null || queue.Count == 0;
             if (empty && conditions is null) return true; // an empty transaction trivially succeeds
@@ -373,11 +396,22 @@ namespace StackExchange.Redis
             var claimed = true;
             try
             {
+                // waiting for the connection is the first pause; a cancellation during it is honoured here
+                if (AbandonIfCancelled(queue, cancellationToken)) return Cancelled(cancellationToken);
+
                 if (conditions is not null && !await CheckAsync(target, connection, conditions, verdicts).ConfigureAwait(false))
                 {
                     // a condition did not hold: the transaction is NOT sent, and nothing it queued ran
                     Discard(connection, queue, _context.CommandMap);
                     return false;
+                }
+
+                // ...and the WATCH round trip is the second. The checks are already answered by now (they are one
+                // round trip, not worth abandoning mid-flight), so the watches are released and nothing else is sent.
+                if (conditions is not null && AbandonIfCancelled(queue, cancellationToken))
+                {
+                    Unwatch(connection, _context.CommandMap);
+                    return Cancelled(cancellationToken);
                 }
 
                 // NO SHORT-CIRCUIT FOR AN EMPTY BODY WITH CONDITIONS. This used to UNWATCH and report
@@ -402,14 +436,16 @@ namespace StackExchange.Redis
                         (run, count) => target.TryWriteRun(connection, run, count),
                         flags,
                         _context.Cache?.TransactionPrefix(queue ?? EmptyBody),
-                        _context.CommandMap))
+                        _context.CommandMap,
+                        cancellationToken))
                 {
                     if (refused)
                     {
-                        // not sent because a queued command had already completed; the connection is fine,
-                        // so any watches this transaction set are released rather than left for the next one
+                        // not sent because the transaction was cancelled, or a queued command had already
+                        // completed; the connection is fine, so any watches are released rather than left
+                        // for the next transaction
                         if (conditions is not null) Unwatch(connection, _context.CommandMap);
-                        return false;
+                        return Cancelled(cancellationToken);
                     }
 
                     Fail(queue, "The connection was lost before the transaction could be sent.");
@@ -447,12 +483,44 @@ namespace StackExchange.Redis
                     return false;
                 }
 
-                return await exec.ConfigureAwait(false);
+                if (!cancellationToken.CanBeCanceled) return await exec.ConfigureAwait(false);
+                return await AwaitExec(exec, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
                 if (claimed) target.ReleaseWrites();
             }
+        }
+
+        /// <summary>Wait for a written <c>EXEC</c>, unless the caller stops waiting.</summary>
+        /// <remarks>
+        /// Stopping the wait is all a token can do once <c>EXEC</c> is written: the server runs it, and the reply
+        /// is still read and handed out to the queued commands, which is why the abandoned task is observed rather
+        /// than left to fault unobserved.
+        /// </remarks>
+        private static async Task<bool> AwaitExec(ValueTask<bool> exec, CancellationToken cancellationToken)
+        {
+            var task = exec.AsTask();
+            try
+            {
+                return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!task.IsCompleted)
+            {
+                _ = task.ObserveErrors();
+                throw;
+            }
+        }
+
+        /// <summary>What <see cref="ExecuteAsync"/> reports for a transaction that was not sent because of a cancellation.</summary>
+        /// <remarks>
+        /// The caller's own token is the caller's own cancellation, and is reported as one. A queued command's token
+        /// is not: the transaction did not run, which is the "did not commit" answer, and each command's task says why.
+        /// </remarks>
+        private static bool Cancelled(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
         }
 
         /// <summary>Consume an <c>EXEC</c> reply nobody asked for.</summary>
@@ -671,8 +739,9 @@ namespace StackExchange.Redis
         /// <param name="operations">The queued commands, in order.</param>
         /// <param name="exec">Completes with whether the transaction executed.</param>
         /// <param name="refused">
-        /// Set when nothing was written because a queued command had already completed - cancelled, or ended by the
-        /// backstop - rather than because the connection was lost. The waiting commands have been failed already.
+        /// Set when nothing was written because the transaction was cancelled, or a queued command had already
+        /// completed - cancelled, or ended by the backstop - rather than because the connection was lost. The
+        /// waiting commands have been completed already; see <see cref="AbandonIfCancelled"/>.
         /// </param>
         /// <returns>Whether the run was written.</returns>
         /// <remarks>
@@ -714,6 +783,7 @@ namespace StackExchange.Redis
         /// How <c>MULTI</c> and <c>EXEC</c> are spelled; null for the default map. The constructor has already refused a map
         /// that disables them.
         /// </param>
+        /// <param name="cancellationToken">The execute token; see <see cref="ExecuteAsync"/>.</param>
         internal static bool TrySendOver(
             RespConnection? connection,
             List<QueuedOperation> operations,
@@ -723,7 +793,8 @@ namespace StackExchange.Redis
             Func<RespRunEntry[], int, bool>? send = null,
             CommandFlags flags = CommandFlags.None,
             byte[]? multiPrefix = null,
-            CommandMap? commandMap = null)
+            CommandMap? commandMap = null,
+            CancellationToken cancellationToken = default)
         {
             exec = default;
             refused = false;
@@ -733,7 +804,11 @@ namespace StackExchange.Redis
             // the MULTI carries the transaction's CLIENT CACHING NO, if the cache wants one: inside the
             // transaction it would be queued and counted in EXEC's array; ahead of MULTI it governs all of it
             var multi = RespPayloadOperation.Rent();
-            multi.Attach(commandMap.GetTransactionFrame(RedisCommand.MULTI), CommandFlags.None, default, multiPrefix);
+            // ...and the EXECUTE token, as a required element: if it fires before the write, MULTI is finished
+            // and the connection refuses the run, which puts the check exactly where the queued commands' is -
+            // under the write lock, as part of the reservation. After the write it cancels nothing that matters:
+            // MULTI's +OK is discarded anyway.
+            multi.Attach(commandMap.GetTransactionFrame(RedisCommand.MULTI), CommandFlags.None, cancellationToken, multiPrefix);
             multi.SequenceChecked = false; // MULTI opens the span; a check after it would join the transaction
 
             var execOperation = new RespExecOperation();
@@ -743,7 +818,7 @@ namespace StackExchange.Redis
             // that completed before the write (cancelled, or ended by the backstop) must stop the whole
             // run rather than be skipped - skipping it hands every later command its neighbour's reply
             var run = new RespRunEntry[operations.Count + 2];
-            run[0] = RespRunEntry.Of(multi);
+            run[0] = cancellationToken.CanBeCanceled ? RespRunEntry.Of(multi).AsRequired() : RespRunEntry.Of(multi);
             for (var i = 0; i < operations.Count; i++) run[i + 1] = operations[i].Entry.AsRequired();
             run[operations.Count + 1] = RespRunEntry.Of(execOperation);
 
@@ -753,7 +828,7 @@ namespace StackExchange.Redis
 
                 // the connection refuses a run only when it is closed, or when a required element had
                 // already completed; in the second case nothing was written, and that is not a lost connection
-                if (!connection.IsClosed && FailIfAnyFinished(operations))
+                if (!connection.IsClosed && AbandonIfCancelled(operations, cancellationToken))
                 {
                     refused = true;
                 }
@@ -767,32 +842,75 @@ namespace StackExchange.Redis
         }
 
         /// <summary>
-        /// When a transaction was not written because one of its commands had already completed, fail the rest.
+        /// If the transaction has been cancelled, or a queued command has already completed, complete everything
+        /// still waiting and report that it must not be sent.
         /// </summary>
-        /// <returns>Whether any queued command had finished, which is what refused the run.</returns>
+        /// <param name="operations">The queued commands.</param>
+        /// <param name="cancellationToken">The execute token.</param>
+        /// <returns>Whether the transaction must not be sent; when true, every queued command has an outcome.</returns>
         /// <remarks>
-        /// <b>Faulted, and as "definitely not sent".</b> Nothing reached the server - the connection writes a
-        /// transaction whole or not at all - so the commands that were still waiting are told plainly why
-        /// they did not run, with no retry category: the cause is another command's outcome, and re-running
-        /// the transaction would not change it. The command that had already finished keeps its own outcome.
+        /// <para>
+        /// <b>All or nothing.</b> The commands were composed as one unit, and <c>EXEC</c> hands out its results by
+        /// position, so a transaction missing a command is not sent at all.
+        /// </para>
+        /// <para>
+        /// <b>Who is told what.</b> A command whose OWN token has been cancelled completes as cancelled, with that
+        /// token - whether or not it is the token that stopped the transaction, so there is nothing to compare: the
+        /// usual case is one token for the whole unit, and then every command is simply cancelled. A command that
+        /// has already completed keeps its outcome. Every other command is a bystander: it did not ask to be
+        /// cancelled, and an <see cref="OperationCanceledException"/> carrying somebody else's token would read as
+        /// if it had. It is faulted instead, as definitely not sent, with the cancellation that stopped the
+        /// transaction as the inner exception, and no retry category: running it again would not change why it
+        /// did not run.
+        /// </para>
         /// </remarks>
-        private static bool FailIfAnyFinished(List<QueuedOperation> operations)
+        private static bool AbandonIfCancelled(List<QueuedOperation>? operations, CancellationToken cancellationToken)
         {
-            var any = false;
-            foreach (var (operation, token) in operations)
+            var executeCancelled = cancellationToken.IsCancellationRequested;
+            var commandCancelled = false;
+            var finished = false;
+            if (operations is not null)
             {
-                if (operation.Token != token || ((IRespMessage)operation).IsFinished)
+                foreach (var (operation, token) in operations)
                 {
-                    any = true;
-                    break;
+                    if (operation.Token != token)
+                    {
+                        finished = true; // completed and consumed: that life is over
+                    }
+                    else if (((IRespMessage)operation).IsFinished || operation.IsOwnCancellationRequested)
+                    {
+                        finished = true;
+                        commandCancelled |= operation.IsOwnCancellationRequested || operation.HasCancelledOutcome(token);
+                    }
                 }
             }
 
-            if (!any) return false;
+            if (!executeCancelled && !finished) return false;
+            if (operations is null) return true;
 
-            var fault = new RedisException(
-                "The transaction was not sent: a command in it had already completed (cancelled or timed out) before it could be written.");
-            foreach (var (operation, token) in operations) operation.TrySetException(token, fault, definite: true);
+            var cancelled = executeCancelled || commandCancelled;
+            var cause = executeCancelled
+                ? new OperationCanceledException("The transaction's execute token was cancelled.", cancellationToken)
+                : commandCancelled ? new OperationCanceledException("A command queued in the transaction was cancelled.") : null;
+            var bystander = new RedisException(
+                cancelled
+                    ? "The transaction was not sent: it was cancelled before it could be written."
+                    : "The transaction was not sent: a command in it had already completed (timed out) before it could be written.",
+                cause);
+
+            foreach (var (operation, token) in operations)
+            {
+                if (operation.Token != token) continue;
+                if (operation.IsOwnCancellationRequested)
+                {
+                    operation.TrySetCanceledInline(token);
+                }
+                else
+                {
+                    operation.TrySetException(token, bystander, definite: true);
+                }
+            }
+
             return true;
         }
 

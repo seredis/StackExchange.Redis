@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 using System.Threading.Tasks;
 using RESPite;
 
@@ -143,13 +144,30 @@ namespace StackExchange.Redis
         }
 
         /// <summary>Check the conditions, and if they hold send <c>MULTI</c>, the queued commands and <c>EXEC</c>.</summary>
+        /// <param name="cancellationToken">
+        /// Stops the transaction being sent, if it fires before the transaction is written; see the remarks.
+        /// </param>
         /// <returns>Whether the transaction ran.</returns>
-        /// <remarks>A transaction executes once: a second call, or one after <see cref="Dispose"/>, throws.</remarks>
-        public Task<bool> ExecuteAsync()
+        /// <remarks>
+        /// <para>A transaction executes once: a second call, or one after <see cref="Dispose"/>, throws.</para>
+        /// <para>
+        /// <b>Cancellation is all or nothing.</b> If this token, or the token of any queued command, is cancelled
+        /// before the transaction is written, nothing is sent. Each command whose own token was cancelled completes
+        /// as cancelled; the others fault with a <see cref="RedisException"/> saying the transaction was not sent,
+        /// whose inner exception is the cancellation. This method then throws
+        /// <see cref="OperationCanceledException"/> if it was this token, and returns <see langword="false"/> if it
+        /// was a command's.
+        /// </para>
+        /// <para>
+        /// Once the transaction has been written, cancelling stops waiting and nothing more: the server runs it, and
+        /// the queued commands still receive their results.
+        /// </para>
+        /// </remarks>
+        public Task<bool> ExecuteAsync(CancellationToken cancellationToken = default)
         {
             if (_executor is null) throw RespBatching.Default("transaction");
             if (_executor.IsSent) throw RespBatching.AlreadySent("transaction");
-            return _executor.ExecuteAsync();
+            return _executor.ExecuteAsync(cancellationToken: cancellationToken);
         }
 
         /// <summary>Discard anything still queued, faulting the tasks waiting on it.</summary>

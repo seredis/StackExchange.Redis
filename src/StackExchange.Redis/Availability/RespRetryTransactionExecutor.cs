@@ -196,7 +196,7 @@ internal sealed class RespRetryTransactionExecutor : RespExecutorBase, ITransact
     }
 
     /// <inheritdoc/>
-    public async Task<bool> ExecuteAsync(CommandFlags flags = CommandFlags.None)
+    public async Task<bool> ExecuteAsync(CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         List<IRecorded>? recorded;
         List<RecordedCondition>? conditions;
@@ -214,7 +214,7 @@ internal sealed class RespRetryTransactionExecutor : RespExecutorBase, ITransact
 
         try
         {
-            return await ExecuteCoreAsync(flags, recorded ?? [], conditions).ConfigureAwait(false);
+            return await ExecuteCoreAsync(flags, recorded ?? [], conditions, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -225,7 +225,7 @@ internal sealed class RespRetryTransactionExecutor : RespExecutorBase, ITransact
         }
     }
 
-    private async Task<bool> ExecuteCoreAsync(CommandFlags flags, List<IRecorded> recorded, List<RecordedCondition>? conditions)
+    private async Task<bool> ExecuteCoreAsync(CommandFlags flags, List<IRecorded> recorded, List<RecordedCondition>? conditions, CancellationToken cancellationToken)
     {
         var attemptCount = 0;
 
@@ -255,7 +255,7 @@ internal sealed class RespRetryTransactionExecutor : RespExecutorBase, ITransact
 
             try
             {
-                var committed = await attempt.ExecuteAsync(effectiveFlags).ConfigureAwait(false);
+                var committed = await attempt.ExecuteAsync(effectiveFlags, cancellationToken).ConfigureAwait(false);
                 _watchConflict = attempt.WasWatchConflict;
 
                 // the server rejected an EXEC we really did issue because a watched key changed under us:
@@ -294,7 +294,8 @@ internal sealed class RespRetryTransactionExecutor : RespExecutorBase, ITransact
             }
             catch (Exception ex)
             {
-                if (_controller.CanRetry(++attemptCount, ex, ref failover, out var delay))
+                // the caller's own cancellation ends the attempts: it is an answer, not a fault to ride out
+                if (!cancellationToken.IsCancellationRequested && _controller.CanRetry(++attemptCount, ex, ref failover, out var delay))
                 {
                     DiscardAttempt(recorded, conditions);
                     await _controller.FailoverOrDelayAsync(delay).ConfigureAwait(false);
