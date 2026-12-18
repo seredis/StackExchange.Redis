@@ -9,6 +9,7 @@ Thanks for contributing to StackExchange.Redis! For build, test, and architectur
 | `main` | 4.x | Active development. New features and fixes go here. |
 | `v3` | 3.x | Maintenance. |
 | `v2` | 2.x | Maintenance. |
+| `v1.2.x` | 1.2.x | Reference only; pull requests against it will be rejected. |
 
 Open pull requests against `main` unless the change only applies to an older line, in which case target
 that line's maintenance branch. If you are not sure, target `main` and say which versions are affected.
