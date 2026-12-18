@@ -84,15 +84,6 @@ namespace StackExchange.Redis
         /// </summary>
         DemandReplica = 12, // note: we're using a 2-bit set here, which [Flags] formatting hates; position is doing the best we can for reasonable outcomes here
 
-        /// <summary>
-        /// This operation can be performed on any available server, primary or replica, so that the load is spread over all of them;
-        /// one server is picked per operation. Suitable for read operations only; operations that must run on a primary
-        /// still go to the primary. Combining this with DemandMaster, PreferReplica or DemandReplica is not supported.
-        /// Because the chosen server can switch between the primary and replicas from call to call, a read may see
-        /// your own write on one call and not on the next.
-        /// </summary>
-        PreferAny = 16,
-
         // 32: used for "asking" flag; never user-specified, so not visible on the public API
 
         /// <summary>
@@ -346,6 +337,18 @@ namespace StackExchange.Redis
         /// </para>
         /// </remarks>
         CacheNoLocalStore = 1 << 24,
+
+        // Declared last on purpose (see the warning above the enum): beside PreferReplica/DemandReplica, where it
+        // naturally belongs, it flips which zero-valued and "slave" alias .NET Framework prints for existing values.
+
+        /// <summary>
+        /// This operation can be performed on any available server, primary or replica, so that the load is spread over all of them;
+        /// one server is picked per operation. Suitable for read operations only; operations that must run on a primary
+        /// still go to the primary. Combining this with DemandMaster, PreferReplica or DemandReplica is not supported.
+        /// Because the chosen server can switch between the primary and replicas from call to call, a read may see
+        /// your own write on one call and not on the next.
+        /// </summary>
+        PreferAny = 16,
 
         // 262144 (bit 18): "server specific" - the command is tied to a specific endpoint and must never be
         // retried on a different endpoint (for example cursor-based operations); orthogonal to the retry-category
