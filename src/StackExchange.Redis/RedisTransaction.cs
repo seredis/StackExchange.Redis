@@ -220,6 +220,20 @@ namespace StackExchange.Redis
                 set => wasQueued = value;
             }
 
+            /// <summary>
+            /// The server refused to queue this command because its slot has moved to another node (which also
+            /// updates our slot map); the server then answers <c>EXEC</c> with <c>EXECABORT</c>, and this is why.
+            /// Set and read on the read loop, which handles the queue replies before the <c>EXEC</c> reply.
+            /// </summary>
+            public RedisServerException? MovedRejection { get; private set; }
+
+            internal override RedisServerException CreateServerException(RedisErrorKind kind, string errorMessage)
+            {
+                var ex = base.CreateServerException(kind, errorMessage);
+                if (kind == RedisErrorKind.Moved) MovedRejection = ex;
+                return ex;
+            }
+
             protected override void WriteImpl(in MessageWriter writer)
             {
                 Wrapped.WriteTo(writer);
@@ -299,6 +313,23 @@ namespace StackExchange.Redis
             }
 
             public bool IsAborted => command != RedisCommand.EXEC;
+
+            internal override RedisServerException CreateServerException(RedisErrorKind kind, string errorMessage)
+            {
+                if (kind == RedisErrorKind.ExecAbort)
+                {
+                    // nothing ran; if that is because a command's slot has moved, say so, so that a retry can tell
+                    // this apart from an EXECABORT that would fail again (a bad command, say)
+                    foreach (var op in InnerOperations)
+                    {
+                        if (op.MovedRejection is { } moved)
+                        {
+                            return new RedisServerException(kind, Flags, errorMessage + " (" + moved.Message.TrimEnd() + ")", moved);
+                        }
+                    }
+                }
+                return base.CreateServerException(kind, errorMessage);
+            }
 
             // the server rejected an EXEC we really did issue, because a watched key moved; volatile
             // because it is written on the read loop and observed by whoever awaited the transaction

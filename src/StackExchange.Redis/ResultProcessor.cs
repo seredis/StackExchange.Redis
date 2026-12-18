@@ -256,7 +256,7 @@ namespace StackExchange.Redis
             SetException(message, new RedisConnectionException(fail, message.Flags, errorMessage));
 
         public static void ServerFail(Message message, RedisErrorKind kind, string errorMessage) =>
-            SetException(message, new RedisServerException(kind, message.Flags, errorMessage));
+            SetException(message, message.CreateServerException(kind, errorMessage));
 
         public static void SetException(Message? message, Exception ex)
         {

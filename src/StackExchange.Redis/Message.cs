@@ -801,6 +801,13 @@ namespace StackExchange.Redis
             resultProcessor?.ConnectionFail(this, failure, innerException, annotation, muxer);
         }
 
+        /// <summary>
+        /// Create the exception for an error reply to this message; a transaction overrides this to attach the
+        /// reason for an <c>EXECABORT</c>.
+        /// </summary>
+        internal virtual RedisServerException CreateServerException(RedisErrorKind kind, string errorMessage)
+            => new(kind, Flags, errorMessage);
+
         internal virtual void SetExceptionAndComplete(Exception exception, PhysicalConnection? connection)
         {
             resultBox?.SetException(exception);
