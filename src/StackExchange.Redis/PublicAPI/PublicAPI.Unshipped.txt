@@ -871,3 +871,6 @@ StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Store(ref StackExchange.R
 StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Take(out StackExchange.Redis.Protocol.RespRequestBuilder builder) -> void
 static StackExchange.Redis.ConnectionMultiplexer.SetFeatureFlag(string! flag, long value) -> void
 StackExchange.Redis.CommandFlags.PreferAny = 16 -> StackExchange.Redis.CommandFlags
+StackExchange.Redis.Availability.ConnectionGroupExtensions
+static StackExchange.Redis.Availability.ConnectionGroupExtensions.FindMember(this StackExchange.Redis.Availability.IConnectionGroup! group, object? sender) -> StackExchange.Redis.Availability.ConnectionGroupMember?
+StackExchange.Redis.Availability.ConnectionGroupMember.IsSenderOf(object? sender) -> bool
