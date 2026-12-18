@@ -225,6 +225,24 @@ public class RespConnectionTests
     }
 
     [Fact]
+    public void AnElementThatHasFinishedIsLeftOutEvenIfNotYetConsumed()
+    {
+        // the batch case: a cancelled element still holds its request until its result is taken, which for a batch
+        // is usually after the run is written; it must not be written all the same
+        var (connection, transport) = Connect();
+        var a = TextMessage.For("*1\r\n$1\r\nA\r\n");
+        var b = TextMessage.For("*1\r\n$1\r\nB\r\n");
+        var c = TextMessage.For("*1\r\n$1\r\nC\r\n");
+        RespRunEntry[] run = [RespRunEntry.Of(a), RespRunEntry.Of(b), RespRunEntry.Of(c)];
+
+        Assert.True(b.TrySetCanceled(run[1].Token)); // cancelled, NOT consumed
+
+        Assert.True(connection.Send(run, run.Length));
+        Assert.Equal("*1|$1|A|*1|$1|C|", transport.Written);
+        Assert.Equal(2, connection.PendingCount);
+    }
+
+    [Fact]
     public void ARequiredElementThatHasFinishedRefusesTheRunEvenIfNotYetConsumed()
     {
         // a cancelled operation still holds its request until its result is taken, so it can still be reserved;

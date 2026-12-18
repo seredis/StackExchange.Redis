@@ -1340,7 +1340,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             for (var i = 0; i < count; i++)
             {
                 var (message, token) = operations[i];
-                if (!message.TryReserveRequest(token, out var payload)) continue; // see the single-run overload
+                if (!TryReserveLive(message, token, out var payload)) continue; // see the single-run overload
 
                 try
                 {
@@ -1406,7 +1406,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
                 // when the element was QUEUED, not the instance's current one: a cancelled element may have
                 // been consumed and its instance rented again since, and its current token is a stranger's.
                 // A successful reserve then holds this life, so the calls below cannot reach another.
-                if (!message.TryReserveRequest(token, out var payload)) continue;
+                if (!TryReserveLive(message, token, out var payload)) continue;
 
                 try
                 {
@@ -1429,6 +1429,28 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
 
         FlushWritten(alone);
         return true;
+    }
+
+    /// <summary>Reserve a run element's request, unless it has already completed.</summary>
+    /// <remarks>
+    /// Reservable is not the same as live: an operation that completed (cancelled, say) still holds its request until
+    /// its result is taken, and a batch's caller typically takes results only after the run is written. Writing it then
+    /// sends a command its caller has already been told did not run, so a finished element is skipped like a consumed one.
+    /// </remarks>
+    private static bool TryReserveLive(IRespMessage message, short token, out ReadOnlyMemory<byte> payload, bool recordSent = true)
+    {
+        if (message.IsFinished || !message.TryReserveRequest(token, out payload, recordSent))
+        {
+            payload = default;
+            return false;
+        }
+
+        if (!message.IsFinished) return true;
+
+        // finished between the two looks: let go again
+        message.ReleaseRequest();
+        payload = default;
+        return false;
     }
 
     /// <summary>Reserve every required element of a run, or none of them.</summary>
@@ -1457,17 +1479,8 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         {
             ref readonly var entry = ref operations[i];
             if (!entry.Required) continue;
-            if (!entry.Message.TryReserveRequest(entry.Token, out _, recordSent: false))
+            if (!TryReserveLive(entry.Message, entry.Token, out _, recordSent: false))
             {
-                UnpinRequired(operations, i);
-                return false;
-            }
-
-            // reservable is not the same as live: an operation that completed (cancelled, say) and has not yet
-            // been consumed still holds its request. Required means "still wanted", so a finished one refuses too.
-            if (entry.Message.IsFinished)
-            {
-                entry.Message.ReleaseRequest();
                 UnpinRequired(operations, i);
                 return false;
             }

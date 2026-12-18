@@ -230,6 +230,74 @@ public class RespOperationBatchTests
         Assert.Equal("A", (string?)await after);
     }
 
+    [Fact]
+    public async Task ACancelledCommandIsLeftOutOfTheBatch()
+    {
+        // a batch is independent commands sharing a write: a cancelled one is skipped, and the rest are sent.
+        // Not yet consumed is the case that matters - batch callers take results after executing.
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+        var batch = new RespOperationBatchExecutor(endpoint);
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(batch));
+        using var cts = new CancellationTokenSource();
+
+        var a = context.Strings.GetAsync("a");
+        var b = context.Strings.GetAsync("b", cancellationToken: cts.Token);
+        var c = context.Strings.GetAsync("c");
+        cts.Cancel();
+
+        await batch.ExecuteAsync();
+        Assert.Equal("*2|$3|GET|$1|a|*2|$3|GET|$1|c|", transport.Written.Substring(before.Length));
+
+        transport.Reply("$1\r\nA\r\n$1\r\nC\r\n");
+        Assert.Equal("A", (string?)await a);
+        Assert.Equal("C", (string?)await c);
+        Assert.Equal(cts.Token, (await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await b)).CancellationToken);
+    }
+
+    [Fact]
+    public async Task TheExecuteTokenStopsTheBatch()
+    {
+        // the execute call's own token: nothing is sent, ExecuteAsync throws, a command sharing the token is
+        // cancelled with it, and one without a token is a bystander - faulted, citing the cancellation
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+        var batch = new RespOperationBatchExecutor(endpoint);
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(batch));
+        using var cts = new CancellationTokenSource();
+
+        var shared = context.Strings.GetAsync("a", cancellationToken: cts.Token);
+        var bystander = context.Strings.GetAsync("b");
+        cts.Cancel();
+
+        var thrown = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch.ExecuteAsync(cts.Token));
+        Assert.Equal(cts.Token, thrown.CancellationToken);
+        Assert.Equal(before, transport.Written);
+
+        Assert.Equal(cts.Token, (await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await shared)).CancellationToken);
+        var ex = await Assert.ThrowsAsync<RedisException>(async () => await bystander);
+        Assert.Contains("not sent", ex.Message);
+        Assert.Equal(cts.Token, Assert.IsAssignableFrom<OperationCanceledException>(ex.InnerException).CancellationToken);
+    }
+
+    [Fact]
+    public async Task AnUncancelledExecuteTokenChangesNothing()
+    {
+        var (endpoint, transport) = await ConnectedAsync();
+        var before = transport.Written;
+        var batch = new RespOperationBatchExecutor(endpoint);
+        var context = new RespDatabaseContext(new RespContext().WithExecutor(batch));
+        using var cts = new CancellationTokenSource();
+
+        var a = context.Strings.GetAsync("a");
+        await batch.ExecuteAsync(cts.Token);
+        Assert.Equal("*2|$3|GET|$1|a|", transport.Written.Substring(before.Length));
+        cts.Cancel(); // after the write: too late to matter
+
+        transport.Reply("$1\r\nA\r\n");
+        Assert.Equal("A", (string?)await a);
+    }
+
     private static async Task WaitFor(Func<bool> condition, int millis = 5000)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
