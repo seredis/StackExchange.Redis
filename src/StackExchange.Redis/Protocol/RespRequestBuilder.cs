@@ -932,10 +932,20 @@ namespace StackExchange.Redis.Protocol
                 "Unknown duration unit; use 'ms' for milliseconds or 's' for seconds."),
         };
 
+        /// <summary>Append a double-precision number as an argument.</summary>
+        /// <param name="value">The value.</param>
+        /// <remarks>
+        /// <b>Its own overload, not left to <c>double?</c></b>, which a <see cref="double"/> also binds to through the
+        /// lifted conversion. The two write the same bytes; the exact overload is here so that the set has the same
+        /// shape as <see cref="float"/>'s, <see cref="long"/>'s and <see cref="ulong"/>'s, and so that adding it can
+        /// never move an existing call later.
+        /// </remarks>
+        public void AppendFormatted(double value) => AppendFormatted((RedisValue)value);
+
         /// <inheritdoc cref="AppendFormatted(long?)"/>
         public void AppendFormatted(double? value)
         {
-            if (value is double actual) AppendFormatted((RedisValue)actual);
+            if (value is double actual) AppendFormatted(actual); // the double overload
         }
 
         /// <summary>

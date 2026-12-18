@@ -73,11 +73,11 @@ namespace StackExchange.Redis
         /// cluster slots is written one slot at a time, so slots already written stay written.
         /// </para>
         /// </remarks>
-        public Task ExecuteAsync(CancellationToken cancellationToken = default)
+        public ValueTask ExecuteAsync(CancellationToken cancellationToken = default)
         {
             if (_executor is null) throw RespBatching.Default("batch");
             if (_executor.IsSent) throw RespBatching.AlreadySent("batch");
-            return _executor.ExecuteAsync(cancellationToken);
+            return new(_executor.ExecuteAsync(cancellationToken));
         }
 
         /// <summary>Discard anything still queued, faulting the tasks waiting on it.</summary>
@@ -172,11 +172,11 @@ namespace StackExchange.Redis
         /// the queued commands still receive their results.
         /// </para>
         /// </remarks>
-        public Task<bool> ExecuteAsync(CancellationToken cancellationToken = default)
+        public ValueTask<bool> ExecuteAsync(CancellationToken cancellationToken = default)
         {
             if (_executor is null) throw RespBatching.Default("transaction");
             if (_executor.IsSent) throw RespBatching.AlreadySent("transaction");
-            return _executor.ExecuteAsync(cancellationToken: cancellationToken);
+            return new(_executor.ExecuteAsync(cancellationToken: cancellationToken));
         }
 
         /// <summary>Discard anything still queued, faulting the tasks waiting on it.</summary>
