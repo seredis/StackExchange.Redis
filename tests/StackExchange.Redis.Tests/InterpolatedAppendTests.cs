@@ -85,6 +85,23 @@ public partial class InterpolatedAppendTests
         Assert.Equal("*3|$3|GET|$1|k|$5|12345|", Text(whole));
     }
 
+    [Fact]
+    public void ADoubleHoleAndItsNullableWriteTheSameBytes()
+    {
+        // the exact double overload is there for the set's shape, not for different output: a double used to bind to
+        // double? through the lifted conversion, and must write exactly what it wrote then
+        double plain = 1.5;
+        double? lifted = 1.5, missing = null;
+        using var direct = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{plain}");
+        using var nullable = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{lifted}");
+        Assert.Equal("*3|$3|GET|$1|k|$3|1.5|", Text(direct));
+        Assert.Equal(Text(direct), Text(nullable));
+
+        // and a null still writes nothing at all
+        using var absent = Ctx.Render($"{RedisCommand.GET}{(RedisKey)"k"}{missing}");
+        Assert.Equal("*2|$3|GET|$1|k|", Text(absent));
+    }
+
     [Theory]
     [InlineData(0L)]
     [InlineData(9L)]

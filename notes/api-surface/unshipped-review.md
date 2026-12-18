@@ -26,30 +26,26 @@ as async. Where a name has both forms, the synchronous one is marked `(sync)`.
 
 | package | API lines | command groups | group signatures | new types | shipped types touched | shipped-surface lines | experimental lines | removed |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
-| StackExchange.Redis | 872 | 17 | 286 | 96 | 14 | 27 | SER011: 13, SER101: 1, SER103: 18 | 1 |
+| StackExchange.Redis | 871 | 17 | 286 | 96 | 13 | 25 | SER101: 1 | 1 |
 | RESPite | 54 | 0 | 0 | 7 | 1 | 2 | SER102: 50 | 0 |
 
 ## Exceptions to the conventions
 
-- **Task** (6)
+- **Task** (4)
   - `IDatabaseAsync.AsTask(ValueTask pending)` (shipped-surface change)
   - `IDatabaseAsync.AsTask(ValueTask pending, CommandFlags flags)` (shipped-surface change)
   - `IDatabaseAsync.AsTask<T>(ValueTask<T> pending)` (shipped-surface change)
   - `IDatabaseAsync.AsTask<T>(ValueTask<T> pending, CommandFlags flags)` (shipped-surface change)
-  - `RespBatch.Execute()`
-  - `RespTransaction.Execute()`
 - **awaitable, no Async** (4)
   - `IDatabaseAsync.AsTask(ValueTask pending)` (shipped-surface change)
   - `IDatabaseAsync.AsTask(ValueTask pending, CommandFlags flags)` (shipped-surface change)
   - `IDatabaseAsync.AsTask<T>(ValueTask<T> pending)` (shipped-surface change)
   - `IDatabaseAsync.AsTask<T>(ValueTask<T> pending, CommandFlags flags)` (shipped-surface change)
-- **no token** (6)
+- **no token** (4)
   - `IDatabaseAsync.AsTask(ValueTask pending)` (shipped-surface change)
   - `IDatabaseAsync.AsTask(ValueTask pending, CommandFlags flags)` (shipped-surface change)
   - `IDatabaseAsync.AsTask<T>(ValueTask<T> pending)` (shipped-surface change)
   - `IDatabaseAsync.AsTask<T>(ValueTask<T> pending, CommandFlags flags)` (shipped-surface change)
-  - `RespBatch.Execute()`
-  - `RespTransaction.Execute()`
 
 ## StackExchange.Redis
 
@@ -94,7 +90,7 @@ Field     (key, BitFieldOperation operation) → long?
 Get       (key, long offset) → bool
 Operation (Bitwise operation, Key destination, ROS<Key> keys) → long
 Position  (key, bool bit, long start = 0, long end = -1, StringIndexType indexType = Byte) → long
-Positions (key, bool bit, long start = 0, long end = -1, StringIndexType indexType = Byte, long? limit = null) → ReadOnlyLease<long>  [SER011]
+Positions (key, bool bit, long start = 0, long end = -1, StringIndexType indexType = Byte, long? limit = null) → ReadOnlyLease<long>
 Set       (key, long offset, bool bit) → bool
 ```
 
@@ -195,8 +191,8 @@ Merge  (Key destination, ROS<Key> sourceKeys) → void
 #### `RedisKeys` - 26 methods, 30 signatures
 
 ```
-Bless        (key, BlessFlags bless) → bool  [SER011]
-BlessFlags   (key) → BlessFlags  [SER011]
+Bless        (key, BlessFlags bless) → bool
+BlessFlags   (key) → BlessFlags
 Copy         (Key source, Key destination, int? destinationDatabase = null, bool replace = false) → bool
 DebugObject  (key) → Value
 Delete       (key) → bool
@@ -222,7 +218,7 @@ TimeToLive   (key) → TimeSpan?
 Touch        (key) → bool
              (ROS<Key> targets) → long
 Type         (key) → Type
-Unbless      (key, BlessFlags bless) → bool  [SER011]
+Unbless      (key, BlessFlags bless) → bool
 Unlink       (key) → bool
              (ROS<Key> targets) → long
 ```
@@ -287,20 +283,20 @@ Flush            () → void
 ```
 Add               (key, value) → bool
                   (key, ROS<Value> values) → long
-AddWithExpiry     (key, value, Expiration expiry, when = Always) → bool  [SER011]
-                  (key, ROS<Value> values, Expiration expiry, when = Always) → bool  [SER011]
+AddWithExpiry     (key, value, Expiration expiry, when = Always) → bool
+                  (key, ROS<Value> values, Expiration expiry, when = Always) → bool
 Combine           (SetOperation operation, ROS<Key> keys) → ReadOnlyLease<RespValue>
 CombineAndStore   (SetOperation operation, Key destination, ROS<Key> keys) → long
 CombineLength     (SetOperation operation, ROS<Key> keys, long? limit = null, bool approximate = false) → long
 Contains          (key, value) → bool
                   (key, ROS<Value> values) → ReadOnlyLease<bool>
-Expire            (key, ROS<Value> members, Expiration expiry, ExpireWhen when = Always) → ReadOnlyLease<ExpireResult>  [SER011]
-GetExpireDateTime (key, ROS<Value> members) → ReadOnlyLease<long>  [SER011]
-GetTimeToLive     (key, ROS<Value> members) → ReadOnlyLease<long>  [SER011]
+Expire            (key, ROS<Value> members, Expiration expiry, ExpireWhen when = Always) → ReadOnlyLease<ExpireResult>
+GetExpireDateTime (key, ROS<Value> members) → ReadOnlyLease<long>
+GetTimeToLive     (key, ROS<Value> members) → ReadOnlyLease<long>
 Length            (key) → long
 Members           (key) → ReadOnlyLease<RespValue>
 Move              (Key source, Key destination, value) → bool
-Persist           (key, ROS<Value> members) → ReadOnlyLease<PersistResult>  [SER011]
+Persist           (key, ROS<Value> members) → ReadOnlyLease<PersistResult>
 Pop               (key) → Value
                   (key, long count) → ReadOnlyLease<RespValue>
 RandomMember      (key) → Value
@@ -322,9 +318,9 @@ CombineLength           (ROS<Key> keys, long? limit = null) → long
 CombineWithScores       (SetOperation operation, ROS<Key> keys, ROS<double> weights = default, aggregate = Sum) → ReadOnlyLease<SortedSetEntry>
 Increment               (key, Value member, double value, SortedSetWhen when = Always) → double?
 Length                  (key) → long
-Move                    (Key source, Key destination, order = Ascending, long? count = null) → ReadOnlyLease<SortedSetEntry>?  [SER011]
-MoveByScore             (Key source, Key destination, double start, double stop, exclude = None, long? count = null) → ReadOnlyLease<SortedSetEntry>?  [SER011]
-MoveMembers             (Key source, Key destination, ROS<Value> members, when = Always) → ReadOnlyLease<SortedSetEntry>?  [SER011]
+Move                    (Key source, Key destination, order = Ascending, long? count = null) → ReadOnlyLease<SortedSetEntry>?
+MoveByScore             (Key source, Key destination, double start, double stop, exclude = None, long? count = null) → ReadOnlyLease<SortedSetEntry>?
+MoveMembers             (Key source, Key destination, ROS<Value> members, when = Always) → ReadOnlyLease<SortedSetEntry>?
 Pop                     (key, order = Ascending) → SortedSetEntry?
                         (key, long count, order = Ascending) → ReadOnlyLease<SortedSetEntry>
                         (ROS<Key> keys, long count, order = Ascending) → SortedSetPopResult
@@ -432,8 +428,8 @@ SimilaritySearch     (key, VectorSetSimilaritySearchRequest query) → ReadOnlyL
 
 ```
 Arrays<TTarget>           () → RedisArrays
-BeginBatch<TTarget>       () → RespBatch  [SER103]
-BeginTransaction<TTarget> () → RespTransaction  [SER103]
+BeginBatch<TTarget>       () → RespBatch
+BeginTransaction<TTarget> () → RespTransaction
 Bitmaps<TTarget>          () → RedisBitmaps
 Geospatial<TTarget>       () → RedisGeospatial
 Hashes<TTarget>           () → RedisHashes
@@ -465,9 +461,6 @@ change existing callers can see.
     ClientCache: CacheOptions? { get; set }
 + StackExchange.Redis.CommandFlags
     = CacheNoLocalServe=8388608, CacheNoLocalStore=16777216, CacheOptIn=2097152, CacheOptOut=1048576
-+ StackExchange.Redis.Configuration.Tunnel
-    BeforeAuthenticate(endpoint, EndPoint connectTo, connectionType, Socket? socket, cancellationToken) → Stream?
-    GetSocketConnectEndpoint(endpoint, EndPoint connectTo, cancellationToken) → EndPoint?
 + StackExchange.Redis.ConfigurationOptions
     ClientCache: CacheOptions? { get; set }
 + StackExchange.Redis.ConnectionMultiplexer
@@ -618,12 +611,12 @@ RedisStrings
 RedisVectorSets
     new()
     new(RespContext context)
-RespBatch [SER103]
-    Context: RespDatabaseContext { get }  [SER103]
-    Count: int { get }  [SER103]
-    Dispose() → void  [SER103]
-    Execute() → Task  [SER103]  ⚑ Task, no token
-    new()  [SER103]
+RespBatch
+    Context: RespDatabaseContext { get }
+    Count: int { get }
+    Dispose() → void
+    Execute() → void
+    new()
 RespBatching
 RespConnectionExtensions
 RespContext
@@ -712,14 +705,14 @@ RespServerExtensions
     static get_PubSub<TTarget>(TTarget target) → RedisPubSub
     static get_Scripts<TTarget>(TTarget target) → RedisScripts
 RespSurface
-RespTransaction [SER103]
-    Context: RespDatabaseContext { get }  [SER103]
-    Count: int { get }  [SER103]
-    WasWatchConflict: bool { get }  [SER103]
-    AddCondition(condition) → ConditionResult  [SER103]
-    Dispose() → void  [SER103]
-    Execute() → Task<bool>  [SER103]  ⚑ Task, no token
-    new()  [SER103]
+RespTransaction
+    Context: RespDatabaseContext { get }
+    Count: int { get }
+    WasWatchConflict: bool { get }
+    AddCondition(condition) → ConditionResult
+    Dispose() → void
+    Execute() → bool
+    new()
 Scripts
 Sets
 SortedSetRange
@@ -967,6 +960,7 @@ RespRequestBuilder
     AppendFormatted(RespKey value) → void
     AppendFormatted(TimeSpan value, string? format) → void
     AppendFormatted(TimeSpan? value, string? format) → void
+    AppendFormatted(double value) → void
     AppendFormatted(double? value) → void
     AppendFormatted(float value) → void
     AppendFormatted(float? value) → void
@@ -1041,8 +1035,8 @@ Send<TResult> (ref RespRequestBuilder request, CommandFlags flags, IRespHandler<
 `RespDatabaseContext`:
 
 ```
-BeginBatch       () → RespBatch  [SER103]
-BeginTransaction () → RespTransaction  [SER103]
+BeginBatch       () → RespBatch
+BeginTransaction () → RespTransaction
 Send             (ref RespRequestBuilder request) → void
 Send<TResult>    (ref RespRequestBuilder request, IRespHandler<TResult>? handler = null) → TResult
 WithRetry        (RetryPolicy? retryPolicy = null) → RespDatabaseContext

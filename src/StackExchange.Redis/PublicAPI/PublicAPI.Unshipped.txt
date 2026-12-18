@@ -393,6 +393,7 @@ StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(StackExchange.Re
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(StackExchange.Redis.RespKey value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(System.TimeSpan value, string? format) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(System.TimeSpan? value, string? format) -> void
+StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(double value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(double? value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(float value) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.AppendFormatted(float? value) -> void
@@ -454,7 +455,7 @@ StackExchange.Redis.RespBatch
 StackExchange.Redis.RespBatch.Context.get -> StackExchange.Redis.RespDatabaseContext
 StackExchange.Redis.RespBatch.Count.get -> int
 StackExchange.Redis.RespBatch.Dispose() -> void
-StackExchange.Redis.RespBatch.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+StackExchange.Redis.RespBatch.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 StackExchange.Redis.RespBatch.RespBatch() -> void
 StackExchange.Redis.RespBatching
 static StackExchange.Redis.RespBatching.BeginBatch(this StackExchange.Redis.RespDatabaseContext context) -> StackExchange.Redis.RespBatch
@@ -641,7 +642,7 @@ StackExchange.Redis.RespTransaction.AddCondition(StackExchange.Redis.Condition! 
 StackExchange.Redis.RespTransaction.Context.get -> StackExchange.Redis.RespDatabaseContext
 StackExchange.Redis.RespTransaction.Count.get -> int
 StackExchange.Redis.RespTransaction.Dispose() -> void
-StackExchange.Redis.RespTransaction.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+StackExchange.Redis.RespTransaction.ExecuteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
 StackExchange.Redis.RespTransaction.RespTransaction() -> void
 StackExchange.Redis.RespTransaction.WasWatchConflict.get -> bool
 StackExchange.Redis.RedisVectorSets
