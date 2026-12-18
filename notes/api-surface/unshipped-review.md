@@ -26,7 +26,7 @@ as async. Where a name has both forms, the synchronous one is marked `(sync)`.
 
 | package | API lines | command groups | group signatures | new types | shipped types touched | shipped-surface lines | experimental lines | removed |
 |---|---:|---:|---:|---:|---:|---:|---|---:|
-| StackExchange.Redis | 871 | 17 | 286 | 96 | 13 | 25 | SER101: 1 | 1 |
+| StackExchange.Redis | 863 | 17 | 286 | 95 | 13 | 25 | SER101: 1 | 1 |
 | RESPite | 54 | 0 | 0 | 7 | 1 | 2 | SER102: 50 | 0 |
 
 ## Exceptions to the conventions
@@ -923,14 +923,6 @@ RespFragment
     new(ROS<byte> bytes, int argCount = 1)  [SER101]
     When(bool condition) → RespFragment
     When<T>(T? value) → RespFragment
-RespFrameWriter
-    Span: ROS<byte> { get }
-    Advance(int count) → void
-    Complete(int slot = -1) → RespRequestFrame
-    GetMemory(int sizeHint = 0) → Memory<byte>
-    GetSpan(int sizeHint = 0) → Span<byte>
-    Reset() → void
-    new(int capacity = 256)
 RespHandlers
     static Boolean: IRespHandler<bool> { get }
     static Double: IRespHandler<double> { get }
