@@ -81,7 +81,7 @@ will be marked as cancelled - otherwise, *after* the command has executed you ca
 
 Fetch them by awaiting (or `Wait`-ing on) each `Task`, rather than by checking `IsCompleted` or reading `.Result` straight away. The replies are all in hand by the time `Execute`/`ExecuteAsync` returns, but a queued command's `Task` is completed off the IO thread, through the thread pool, so it can trail the `Execute` call by a moment. An `await` never notices; code that peeks at `IsCompleted` can. (Versions before 4.0 set every queued `Task` complete before `Execute` returned.)
 
-The transaction carries the same command groups as the database (`tran.Strings`, `tran.Hashes`, ...), so commands are queued with the same spelling you would use outside it. There is also an experimental `db.BeginTransaction()` / `db.BeginBatch()` pair, where execution is explicit and leaving a `using` scope discards rather than sends; it is gated behind [SER103](exp/SER103) while its shape settles, so `CreateTransaction()` remains the one to reach for.
+The transaction carries the same command groups as the database (`tran.Strings`, `tran.Hashes`, ...), so commands are queued with the same spelling you would use outside it. There is also a `db.BeginTransaction()` / `db.BeginBatch()` pair, where execution is explicit (`ExecuteAsync`, which takes a `CancellationToken`) and leaving a `using` scope discards rather than sends. `CreateTransaction()` is unchanged and fully supported.
 
 The set of available *conditions* is not extensive, but covers the most common scenarios; please contact me (or better: submit a pull-request) if
 there are additional conditions that you would like to see.
