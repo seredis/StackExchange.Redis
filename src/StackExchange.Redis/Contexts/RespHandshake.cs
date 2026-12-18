@@ -316,6 +316,24 @@ namespace StackExchange.Redis
                     // wants to happen where the error kind is already classified, which is
                     // RespPayloadOperation.ParseFrame - and that has no multiplexer to report to, which is
                     // the real work in it.
+                    //
+                    // ...EXCEPT when the refusal leaves the connection unusable, which is the line v3 drew too:
+                    // with a server that requires a password, everything after a refused AUTH is answered
+                    // NOAUTH, v3's connection never established, and AbortOnConnectFail threw at startup. That
+                    // is the case a wrong password most often is, and "connected" is the wrong answer to it. So
+                    // one round trip, paid only after a refusal, asks the question directly: a server without a
+                    // password (MutableOptions' case) answers PONG and the connection carries on as above; one
+                    // that wants a password answers NOAUTH, and the handshake fails with the refusal it gave.
+                    if (await IsUnusableWithoutAuthAsync(context).ConfigureAwait(false))
+                    {
+                        // as a connection failure, so the attempt, the connect and anything that reads FailureType
+                        // all say "authentication" - with the server's own refusal inside it
+                        throw new RedisConnectionException(
+                            ConnectionFailureType.AuthenticationFailure,
+                            CommandFlags.CommandRetryNever,
+                            "The server refused the credentials, and does not serve unauthenticated connections: " + ex.Message,
+                            ex);
+                    }
                 }
             }
 
@@ -1324,6 +1342,31 @@ namespace StackExchange.Redis
                 return reader.TryMoveNext() && reader.IsScalar && reader.TryMoveNext() && reader.IsScalar
                     ? reader.ReadString()
                     : null;
+            }
+        }
+
+        /// <summary>Whether a connection whose AUTH was refused can do anything at all.</summary>
+        /// <remarks>
+        /// <c>PING</c>, because every server answers it and it needs no permissions beyond being allowed in. Only
+        /// <c>NOAUTH</c> counts as "unusable": any other answer, including any other error, says the server is
+        /// talking to this connection, and the refusal stays a suspicion rather than a failure. A command map that
+        /// disables <c>PING</c> leaves no way to ask, so that keeps the old behaviour.
+        /// </remarks>
+        private static async Task<bool> IsUnusableWithoutAuthAsync(RespDatabaseContext context)
+        {
+            if (!context.Raw.CommandMap.IsAvailable(RedisCommand.PING)) return false;
+            try
+            {
+                await context.SendAsync($"{RedisCommand.PING}").ConfigureAwait(false);
+                return false;
+            }
+            catch (RedisServerException ex) when (ex.Kind == RedisErrorKind.NoAuth)
+            {
+                return true;
+            }
+            catch (RedisServerException)
+            {
+                return false;
             }
         }
 
