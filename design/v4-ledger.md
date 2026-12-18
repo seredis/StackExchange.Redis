@@ -41,9 +41,8 @@ Closed since the last update:
   heartbeat half has no v4 counterpart), and #3334, which also stops `ZREMRANGEBYLEX` reordering its bounds, as
   v3 never did. #3435 (release.yml) was already on v4. On 2026-12-16 `main` through ec723598 (#3474): the
   GHSA-xwcw-j975-4rq6 fix (#3476), #3455 (#3479), #3465 as pinning tests (#3477), #3468 (#3478), and #3474's
-  API ship (the same 3.5.15 lines moved to Shipped here). **True drift (2026-12-18): four `main` commits** -
-  #3482 (29f3dcfe, CI Redis package key; check whether v4's CI installs from the same repo), #3488 (a8d9fbcb,
-  Azure role instance id as a string), #3486 (97ae936f, the SER309 password-in-config analyzer and canary tests)
+  API ship (the same 3.5.15 lines moved to Shipped here). **True drift (2026-12-18): three `main` commits** -
+  #3488 (a8d9fbcb, Azure role instance id as a string), #3486 (97ae936f, the SER309 password-in-config analyzer and canary tests)
   and #3494 (c48eff88, `CycleBuffer` never offers an empty first page). The final landing on `main` must be a
   real merge, never a squash.
 - **Cache performance — ideas still to explore** (the design as built, with reasons and rejections:
