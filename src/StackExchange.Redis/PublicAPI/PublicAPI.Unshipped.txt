@@ -865,3 +865,4 @@ static StackExchange.Redis.ReadOnlyLease<T>.Rent(int length, out System.Span<T> 
 static StackExchange.Redis.RespExecutor.SendAsync(this StackExchange.Redis.RespContext! context, ref StackExchange.Redis.Protocol.RespRequestFrame request, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 StackExchange.Redis.RespContext.WithServerFor(StackExchange.Redis.RedisKey key, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None) -> StackExchange.Redis.RespContext!
 StackExchange.Redis.RespDatabaseContext.WithServerFor(StackExchange.Redis.RedisKey key, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None) -> StackExchange.Redis.RespDatabaseContext
+static StackExchange.Redis.RedisKey.Null.get -> StackExchange.Redis.RedisKey

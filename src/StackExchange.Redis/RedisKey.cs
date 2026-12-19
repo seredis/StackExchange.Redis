@@ -25,7 +25,11 @@ namespace StackExchange.Redis
 
         internal bool IsNull => KeyPrefix == null && KeyValue == null;
 
-        internal static RedisKey Null { get; } = new RedisKey(null, null);
+        /// <summary>
+        /// The null key, the same as <c>default(RedisKey)</c>: no key at all, rather than an empty one. Where a key
+        /// is asked for only to route by, such as <see cref="RespContext.WithServerFor"/>, it means "not routed by a key".
+        /// </summary>
+        public static RedisKey Null { get; } = new RedisKey(null, null);
 
         internal bool IsEmpty
         {
