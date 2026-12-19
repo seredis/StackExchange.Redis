@@ -252,7 +252,7 @@ public class AsciiHashGenerator : IIncrementalGenerator
     private static string InferPayload(string name) => name.Replace("_", "-");
 
     private (string Namespace, string ParentType, Accessibility Accessibility, string Name,
-        (string Type, string Name, bool IsBytes, RefKind RefKind) From, (string Type, string Name, RefKind RefKind) To,
+        (string Type, string Name, bool IsBytes, RefKind RefKind, bool Scoped) From, (string Type, string Name, RefKind RefKind) To,
         (string Name, bool Value, RefKind RefKind) CaseSensitive,
         BasicArray<(string EnumMember, string ParseText)> Members, int DefaultValue) TransformMethods(
             GeneratorAttributeSyntaxContext ctx,
@@ -302,7 +302,7 @@ public class AsciiHashGenerator : IIncrementalGenerator
 
         var fromType = arg.Type.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
         bool fromBytes = IsBytes(arg.Type);
-        var from = (fromType, arg.Name, fromBytes, arg.RefKind);
+        var from = (fromType, arg.Name, fromBytes, arg.RefKind, IsScoped(arg, cancellationToken));
 
         arg = method.Parameters[1];
         if (arg is not
@@ -485,7 +485,7 @@ public class AsciiHashGenerator : IIncrementalGenerator
         SourceProductionContext ctx,
         ImmutableArray<(string Namespace, string ParentType, string Name, string Value)> types,
         ImmutableArray<(string Namespace, string ParentType, Accessibility Accessibility, string Name,
-            (string Type, string Name, bool IsBytes, RefKind RefKind) From, (string Type, string Name, RefKind RefKind) To,
+            (string Type, string Name, bool IsBytes, RefKind RefKind, bool Scoped) From, (string Type, string Name, RefKind RefKind) To,
             (string Name, bool Value, RefKind RefKind) CaseSensitive,
             BasicArray<(string EnumMember, string ParseText)> Members, int DefaultValue)> parseMethods,
         ImmutableArray<(string Namespace, string ParentType, Accessibility Accessibility, string Name,
@@ -576,7 +576,7 @@ public class AsciiHashGenerator : IIncrementalGenerator
     private void BuildEnumParsers(
         CodeWriter writer,
         in ImmutableArray<(string Namespace, string ParentType, Accessibility Accessibility, string Name,
-            (string Type, string Name, bool IsBytes, RefKind RefKind) From,
+            (string Type, string Name, bool IsBytes, RefKind RefKind, bool Scoped) From,
             (string Type, string Name, RefKind RefKind) To,
             (string Name, bool Value, RefKind RefKind) CaseSensitive,
             BasicArray<(string EnumMember, string ParseText)> Members, int DefaultValue)> enums)
@@ -620,6 +620,7 @@ public class AsciiHashGenerator : IIncrementalGenerator
             {
                 var line = writer.NewLine().Append(Format(method.Accessibility)).Append(" static partial bool ")
                     .Append(method.Name).Append("(")
+                    .Append(method.From.Scoped ? "scoped " : "")
                     .Append(Format(method.From.RefKind))
                     .Append(method.From.Type).Append(" ").Append(method.From.Name).Append(", ")
                     .Append(Format(method.To.RefKind))
@@ -900,6 +901,29 @@ public class AsciiHashGenerator : IIncrementalGenerator
             if (HasCaseSensitiveCharacters(member.ParseText)) return true;
         }
 
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the parameter is declared <c>scoped</c>, which the implementing part must repeat (CS8988). A
+    /// <c>scoped</c> input is what lets the parser convert to a delegate such as RESPite's <c>ScalarParser</c>.
+    /// </summary>
+    /// <remarks>
+    /// Read from the declaration rather than <c>IParameterSymbol.ScopedKind</c>, which arrived in Roslyn 4.4;
+    /// this project builds against 4.3, so that it loads in older hosts.
+    /// </remarks>
+    private static bool IsScoped(IParameterSymbol parameter, CancellationToken cancellationToken)
+    {
+        foreach (var reference in parameter.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax(cancellationToken) is ParameterSyntax syntax)
+            {
+                foreach (var modifier in syntax.Modifiers)
+                {
+                    if (modifier.ValueText == "scoped") return true;
+                }
+            }
+        }
         return false;
     }
 

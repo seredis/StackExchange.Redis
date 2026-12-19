@@ -458,6 +458,34 @@ public partial class AsciiHashUnitTests
         Assert.True(foo_bar_hyphen.IsCI(upper, AsciiHash.HashUC(upper)));
     }
 
+    // a scoped input is carried into the implementation (without it, CS8988), which is what lets the parser
+    // stand in for a delegate whose input is scoped - here RESPite's ScalarParser, read off a RespReader
+    [Fact]
+    public void ScopedParserConvertsToScalarParser()
+    {
+        var reader = new RESPite.Messages.RespReader("$5\r\ngamma\r\n"u8.ToArray());
+        reader.MoveNext();
+        RESPite.Messages.RespReader.ScalarParser<byte, ScopedToken> parser = TryParseScoped;
+#pragma warning disable CS0618 // DEBUG-only steer to the function-pointer overload, for internal callers; this is the consumer shape
+        Assert.True(reader.TryParseScalar(parser, out var token));
+#pragma warning restore CS0618
+        Assert.Equal(ScopedToken.Gamma, token);
+
+        Assert.True(TryParseScoped("alpha"u8, out token));
+        Assert.Equal(ScopedToken.Alpha, token);
+        Assert.False(TryParseScoped("delta"u8, out _));
+    }
+
+    internal enum ScopedToken
+    {
+        [AsciiHash("")] Unknown,
+        [AsciiHash("alpha")] Alpha,
+        [AsciiHash("gamma")] Gamma,
+    }
+
+    [AsciiHash]
+    private static partial bool TryParseScoped(scoped ReadOnlySpan<byte> value, out ScopedToken token);
+
     [AsciiHash] private static partial class a { }
     [AsciiHash] private static partial class ab { }
     [AsciiHash] private static partial class abc { }
