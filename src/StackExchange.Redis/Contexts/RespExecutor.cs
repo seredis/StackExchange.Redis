@@ -1485,6 +1485,52 @@ namespace StackExchange.Redis
         {
             DemandCancellable(context, ref request, cancellationToken);
             var frame = request.Complete();
+            return SendVoidAsync(context, ref frame, flags, cancellationToken);
+        }
+
+        /// <summary>
+        /// Send a rendered command whose reply carries nothing worth reading.
+        /// </summary>
+        /// <param name="context">The context to send through.</param>
+        /// <param name="request">The rendered request; consumed by this call on every path.</param>
+        /// <param name="flags">The command's flags.</param>
+        /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+        /// <remarks>
+        /// <para>
+        /// The frame twin of the interpolated result-less overload, for a command factory: one that renders
+        /// the frame in one place - so that a test, or an older surface, can read the same request back -
+        /// and sends it in another. Without it, such a factory has to ask for a <see cref="bool"/> it does not
+        /// want and then strip the result off again, which costs an adapter per uncached send.
+        /// </para>
+        /// <para>
+        /// As with the interpolated form, the reply is still read with <see cref="RespHandlers.Success"/>, so
+        /// a server error surfaces, and a synchronously-completed send allocates nothing.
+        /// </para>
+        /// </remarks>
+        public static ValueTask SendAsync(
+            this RespContext context,
+            ref RespRequestFrame request,
+            CommandFlags flags = CommandFlags.None,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Blocks(context))
+            {
+                try
+                {
+                    DemandCancellable(context, cancellationToken);
+                }
+                catch
+                {
+                    request.Dispose();
+                    throw;
+                }
+            }
+
+            return SendVoidAsync(context, ref request, flags, cancellationToken);
+        }
+
+        private static ValueTask SendVoidAsync(RespContext context, ref RespRequestFrame frame, CommandFlags flags, CancellationToken cancellationToken)
+        {
             if (Blocks(context))
             {
                 var done = SendBlocking(context, ref frame, flags, RespHandlers.Success, cancellationToken);

@@ -466,8 +466,8 @@ static StackExchange.Redis.RespConnectionExtensions.GetServerContext(this StackE
 static StackExchange.Redis.RespConnectionExtensions.GetServerContext(this StackExchange.Redis.IConnectionMultiplexer! multiplexer, string! host, int port, object? asyncState = null) -> StackExchange.Redis.RespServerContext
 StackExchange.Redis.RespContext
 StackExchange.Redis.RespContext.Blocking() -> StackExchange.Redis.RespContext!
-StackExchange.Redis.RespContext.Compose(ref StackExchange.Redis.Protocol.RespRequestBuilder handler) -> StackExchange.Redis.Protocol.RespRequestBuilder
-StackExchange.Redis.RespContext.Compose(string! command, ref StackExchange.Redis.Protocol.RespRequestBuilder handler) -> StackExchange.Redis.Protocol.RespRequestBuilder
+StackExchange.Redis.RespContext.Compose(scoped ref StackExchange.Redis.Protocol.RespRequestBuilder handler) -> StackExchange.Redis.Protocol.RespRequestBuilder
+StackExchange.Redis.RespContext.Compose(string! command, scoped ref StackExchange.Redis.Protocol.RespRequestBuilder handler) -> StackExchange.Redis.Protocol.RespRequestBuilder
 StackExchange.Redis.RespContext.Multiplexer.get -> StackExchange.Redis.IConnectionMultiplexer?
 StackExchange.Redis.RespContext.Render(ref StackExchange.Redis.Protocol.RespRequestBuilder handler) -> StackExchange.Redis.Protocol.RespRequestFrame
 StackExchange.Redis.RespContext.Render(string! command, ref StackExchange.Redis.Protocol.RespRequestBuilder handler) -> StackExchange.Redis.Protocol.RespRequestFrame
@@ -861,3 +861,5 @@ StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Holder() -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Store(ref StackExchange.Redis.Protocol.RespRequestBuilder builder) -> void
 StackExchange.Redis.Protocol.RespRequestBuilder.Holder.Take(out StackExchange.Redis.Protocol.RespRequestBuilder builder) -> void
 static StackExchange.Redis.ConnectionMultiplexer.SetFeatureFlag(string! flag, long value) -> void
+static StackExchange.Redis.ReadOnlyLease<T>.Rent(int length, out System.Span<T> target) -> StackExchange.Redis.ReadOnlyLease<T>!
+static StackExchange.Redis.RespExecutor.SendAsync(this StackExchange.Redis.RespContext! context, ref StackExchange.Redis.Protocol.RespRequestFrame request, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask

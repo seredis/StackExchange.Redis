@@ -77,6 +77,29 @@ namespace StackExchange.Redis
             _secondary = secondary;
         }
 
+        /// <summary>
+        /// Create a lease of <paramref name="length"/> elements, from pooled storage, for the caller to fill.
+        /// </summary>
+        /// <param name="length">The number of elements the lease holds.</param>
+        /// <param name="target">The lease's storage, to write the data into.</param>
+        /// <returns>The lease; disposing it returns the storage to the pool.</returns>
+        /// <remarks>
+        /// <para>
+        /// For a reply handler outside this library whose result is a lease of its own element type: it
+        /// reads the reply's children straight into <paramref name="target"/>, as the inbuilt handlers do,
+        /// rather than building an array only to copy it.
+        /// </para>
+        /// <para>
+        /// The storage is <b>not</b> cleared first, so every element of <paramref name="target"/> must be
+        /// written before the lease is handed on. If filling it throws, dispose the lease.
+        /// </para>
+        /// </remarks>
+        public static ReadOnlyLease<T> Rent(int length, out Span<T> target)
+        {
+            if (length < 0) throw new ArgumentOutOfRangeException(nameof(length));
+            return Rent(length, null, out target);
+        }
+
         /// <summary>Create a lease over a rented array, for data that had to be copied.</summary>
         /// <param name="length">The size required.</param>
         /// <param name="pool">The pool to rent from; the shared array pool when null.</param>

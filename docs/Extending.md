@@ -181,7 +181,7 @@ Getting this wrong is invisible on a single non-clustered server with no key pre
 
 ### Reading the reply
 
-If the result type is one the client already knows - `RedisValue`, `long`, `bool`, `double`, `string`, `ReadOnlyLease<T>`, `RespResult` - name it and you are done:
+If the result type is one the client already knows, name it and you are done. That covers `RedisValue`, `long`, `bool`, `double`, `string` and `RespResult`, arrays and `ReadOnlyLease<T>`s of the common element types (`long`, `double`, `RedisValue` and others), and `RedisResult`:
 
 ```csharp
 => contoso.Context.SendAsync<RedisValue>($"{Substr}{key}{start}{end}", flags, cancellationToken: cancellationToken);
@@ -202,6 +202,10 @@ private sealed class LengthHandler : IRespHandler<int>
 ```
 
 A singleton, not a lambda: the handler is stateless, so one instance serves every call and the send allocates nothing for it.
+
+When the reply is a list of your own type, read it into a lease. `ReadOnlyLease<T>.Rent(count, out var target)` hands you pooled storage to fill. The storage is not cleared, so write every element, and dispose the lease if filling it throws.
+
+`RedisResult` is for a reply whose shape you can't know in advance, such as a command that returns a document. It reads the whole reply into objects. For any reply with a known shape, a handler of your own is both cheaper and better typed. If you need a `RedisResult` for just one part of a reply, call `reader.ReadRedisResult()` inside your handler.
 
 `RespReader` gives you the reply where it landed - `ReadInt64()`, `ReadRedisValue()`, `ReadString()`, `CopyTo(Span<byte>)`, `CopyTo(Span<char>, Encoding?)` for text without a `string`, and `ScalarChunks()` when you want the bytes as they arrived. Test the shape of a reply with `IsScalar`/`IsAggregate`/`IsNull` rather than comparing `Prefix` to a literal: RESP2 and RESP3 spell the same reply differently, and the category tests cover both.
 
