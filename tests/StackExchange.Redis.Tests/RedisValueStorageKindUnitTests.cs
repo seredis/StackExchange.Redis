@@ -45,15 +45,16 @@ public class RedisValueStorageKindUnitTests(ITestOutputHelper output, InProcServ
     // canonical, non-negative, and > long.MaxValue => UInt64 (covers the full ulong range on read)
     [InlineData("9223372036854775808", "UInt64")] // long.MaxValue + 1 (19 bytes)
     [InlineData("18446744073709551615", "UInt64")] // ulong.MaxValue (20 bytes)
-    [InlineData("1048576.5", "Double")] // 9 bytes, exactly representable => canonical under G17
+    [InlineData("1048576.5", "Double")] // 9 bytes, exactly representable => canonical
     [InlineData("-1048576.25", "Double")] // 11 bytes
+    [InlineData("119999.99", "Double")] // a price: not exact in binary, but it is how the double is written
     // > 8 bytes and not a canonical number => materialized as a byte[]
     [InlineData("99999999999999999999999", "ByteArray")] // oversize numeric
     [InlineData("the quick brown fox", "ByteArray")] // long text
-    // > 8 bytes, parses as a double but does NOT round-trip under G17 (IEEE-754 noise), so it must stay a
+    // > 8 bytes, parses as a double but is NOT the text that double is written as, so it must stay a
     // byte[] to preserve byte-for-byte string behaviour rather than being mangled into a reformatted double
-    [InlineData("119999.99", "ByteArray")] // a price; G17 => "119999.99000000001"
-    [InlineData("2.675000000", "ByteArray")] // classic: the nearest double is < 2.675 => G17 "2.6749999999999998"
+    [InlineData("2.675000000", "ByteArray")] // trailing zeros: written as "2.675"
+    [InlineData("119999.99000000001", "ByteArray")] // the G17 form 3.x wrote: the same double, written as "119999.99"
     public async Task FetchedValue_StorageKindAndRoundTrip(string stored, string expectedKind)
     {
         await using var conn = Create();

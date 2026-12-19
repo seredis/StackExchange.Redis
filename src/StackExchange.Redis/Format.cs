@@ -101,8 +101,72 @@ namespace StackExchange.Redis
                 if (double.IsPositiveInfinity(value)) return "+inf";
                 if (double.IsNegativeInfinity(value)) return "-inf";
             }
-            return value.ToString("G17", NumberFormatInfo.InvariantInfo);
+            return DoubleToString(value);
         }
+
+        // Doubles are written as the shortest text that parses back to the same value: 0.7, not the G17
+        // 0.69999999999999996. That is "R" on .NET Core 3.0 and later; on .NET Framework "R" can produce text that
+        // does not parse back exactly, so it is checked there, falling back to G17, which always does.
+        //
+        // The notation stays G17's, though: "R" turns to an exponent from 1E+15, G17 only from 1E+17, and between
+        // the two a whole number written as 1E+15 is not one Redis's integer parser accepts (INCR on a value
+        // stored from a double, say). So when "R" uses an exponent and G17 does not, G17 is written - which in
+        // that range is exact, with no noise digits. Below 1E-05 both use an exponent, as G17 always has.
+        private static string DoubleToString(double value)
+        {
+            var s = value.ToString("R", NumberFormatInfo.InvariantInfo);
+#if !NET
+            if (!double.TryParse(s, NumberStyles.Float, NumberFormatInfo.InvariantInfo, out var parsed)
+                || BitConverter.DoubleToInt64Bits(parsed) != BitConverter.DoubleToInt64Bits(value))
+            {
+                return value.ToString("G17", NumberFormatInfo.InvariantInfo);
+            }
+#endif
+            if (s.IndexOf('E') >= 0)
+            {
+                var g17 = value.ToString("G17", NumberFormatInfo.InvariantInfo);
+                if (g17.IndexOf('E') < 0) return g17;
+            }
+            return s;
+        }
+
+#if NET
+        private static int FormatDoubleCore(double value, Span<char> destination)
+        {
+            if (!value.TryFormat(destination, out int len, "R", NumberFormatInfo.InvariantInfo)) ThrowFormatFailed();
+            if (destination.Slice(0, len).IndexOf('E') >= 0)
+            {
+                Span<char> g17 = stackalloc char[MaxDoubleTextLen];
+                if (!value.TryFormat(g17, out int g17Len, "G17", NumberFormatInfo.InvariantInfo)) ThrowFormatFailed();
+                g17 = g17.Slice(0, g17Len);
+                if (g17.IndexOf('E') < 0)
+                {
+                    if (!g17.TryCopyTo(destination)) ThrowFormatFailed();
+                    return g17Len;
+                }
+            }
+            return len;
+        }
+#endif
+
+#if NET8_0_OR_GREATER // can use IUtf8Formattable
+        private static int FormatDoubleCore(double value, Span<byte> destination)
+        {
+            if (!value.TryFormat(destination, out int len, "R", NumberFormatInfo.InvariantInfo)) ThrowFormatFailed();
+            if (destination.Slice(0, len).IndexOf((byte)'E') >= 0)
+            {
+                Span<byte> g17 = stackalloc byte[MaxDoubleTextLen];
+                if (!value.TryFormat(g17, out int g17Len, "G17", NumberFormatInfo.InvariantInfo)) ThrowFormatFailed();
+                g17 = g17.Slice(0, g17Len);
+                if (g17.IndexOf((byte)'E') < 0)
+                {
+                    if (!g17.TryCopyTo(destination)) ThrowFormatFailed();
+                    return g17Len;
+                }
+            }
+            return len;
+        }
+#endif
 
         [return: NotNullIfNotNull("value")]
         internal static string? ToString(object? value) => value switch
@@ -482,7 +546,7 @@ namespace StackExchange.Redis
         internal const int
             MaxInt32TextLen = 11, // -2,147,483,648 (not including the commas)
             MaxInt64TextLen = 20, // -9,223,372,036,854,775,808 (not including the commas),
-            MaxDoubleTextLen = 40; // we use G17, allow for sign/E/and allow plenty of panic room
+            MaxDoubleTextLen = 40; // at most G17, allow for sign/E/and allow plenty of panic room
 
         internal static int MeasureDouble(double value)
         {
@@ -490,14 +554,10 @@ namespace StackExchange.Redis
 
 #if NET8_0_OR_GREATER // can use IUtf8Formattable
             Span<byte> buffer = stackalloc byte[MaxDoubleTextLen];
-            if (value.TryFormat(buffer, out int len, "G17", NumberFormatInfo.InvariantInfo))
-            {
-                return len;
-            }
+            return FormatDoubleCore(value, buffer);
+#else
+            return DoubleToString(value).Length;
 #endif
-            // fallback (TFM or unexpected size)
-            var s = value.ToString("G17", NumberFormatInfo.InvariantInfo); // this looks inefficient, but is how Utf8Formatter works too, just: more direct
-            return s.Length;
         }
 
         internal static int FormatDouble(double value, Span<byte> destination)
@@ -509,14 +569,9 @@ namespace StackExchange.Redis
             }
 
 #if NET8_0_OR_GREATER // can use IUtf8Formattable
-            if (!value.TryFormat(destination, out int len, "G17", NumberFormatInfo.InvariantInfo))
-            {
-                ThrowFormatFailed();
-            }
-
-            return len;
+            return FormatDoubleCore(value, destination);
 #else
-            var s = value.ToString("G17", NumberFormatInfo.InvariantInfo); // this looks inefficient, but is how Utf8Formatter works too, just: more direct
+            var s = DoubleToString(value); // this looks inefficient, but is how Utf8Formatter works too, just: more direct
             if (s.Length > destination.Length) ThrowFormatFailed();
 
             var chars = s.AsSpan();
@@ -539,14 +594,9 @@ namespace StackExchange.Redis
             }
 
 #if NET
-            if (!value.TryFormat(destination, out int len, "G17", NumberFormatInfo.InvariantInfo))
-            {
-                ThrowFormatFailed();
-            }
-
-            return len;
+            return FormatDoubleCore(value, destination);
 #else
-            s = value.ToString("G17", NumberFormatInfo.InvariantInfo); // this looks inefficient, but is how Utf8Formatter works too, just: more direct
+            s = DoubleToString(value); // this looks inefficient, but is how Utf8Formatter works too, just: more direct
             if (s.Length > destination.Length) ThrowFormatFailed();
             s.AsSpan().CopyTo(destination);
             return s.Length;

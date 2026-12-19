@@ -111,11 +111,18 @@ public class RespSurfaceStringsTests
     {
         var (ctx, exec) = Target("$3\r\n1.5\r\n");
 
-        // a value with an exact binary form, on purpose: a RedisValue renders a double round-trippably
-        // (G17), so 0.14 would go out as 0.14000000000000001 - which is what the old writer sends too,
-        // since it takes the same RedisValue conversion
         Assert.Equal(1.5, await ctx.Strings.IncrementAsync("k", 1.5));
         Assert.Equal("*3|$11|INCRBYFLOAT|$1|k|$3|1.5|", Assert.Single(exec.Sent));
+    }
+
+    [Fact]
+    public async Task ADoubleIsSentAsItsShortestExactText()
+    {
+        var (ctx, exec) = Target("$4\r\n0.14\r\n");
+
+        // 0.14 has no exact binary form; G17 would send 0.14000000000000001, which parses to the same double
+        Assert.Equal(0.14, await ctx.Strings.IncrementAsync("k", 0.14));
+        Assert.Equal("*3|$11|INCRBYFLOAT|$1|k|$4|0.14|", Assert.Single(exec.Sent));
     }
 
     [Fact]

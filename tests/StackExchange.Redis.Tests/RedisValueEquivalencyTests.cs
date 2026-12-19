@@ -141,12 +141,12 @@ public class RedisValueEquivalencyUnitTests
         Check(1099511627848.6001, "1099511627848.6001");
         Check(1099511627848.6001, Bytes("1099511627848.6001"u8));
         Check(1099511627848.6001, Bytes("1099511627848"u8, ".6001"u8)); // multi-segment sequence
-        CheckString(1099511627848.6001, "1099511627848.6001");
+        CheckString(1099511627848.6001, "1099511627848.6"); // the same double: written as the shortest text that reads back as it
 
         Check(-1099511627848.6001, -1099511627848.6001);
         Check(-1099511627848.6001, "-1099511627848.6001");
         Check(-1099511627848.6001, Bytes("-1099511627848.6001"u8));
-        CheckString(-1099511627848.6001, "-1099511627848.6001");
+        CheckString(-1099511627848.6001, "-1099511627848.6");
 
         Check(double.NegativeInfinity, double.NegativeInfinity);
         CheckString(double.NegativeInfinity, "-inf");
@@ -595,7 +595,11 @@ public class RedisValueEquivalencyUnitTests
     {
         RedisValue value = Math.PI;
         Assert.Equal(RedisValue.StorageType.Double, value.Type);
-        Assert.Equal(18, value.Length());
+#if NET
+        Assert.Equal(17, value.Length()); // 3.141592653589793
+#else
+        Assert.Equal(18, value.Length()); // .NET Framework needs all 17 digits to read back exactly: 3.1415926535897931
+#endif
     }
 
     [Fact]

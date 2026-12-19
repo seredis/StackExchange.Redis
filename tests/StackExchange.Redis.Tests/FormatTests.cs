@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using Xunit;
@@ -292,13 +293,29 @@ public class FormatTests(ITestOutputHelper output) : TestBase(output)
     [InlineData(1, "1")]
     [InlineData(-1, "-1")]
     [InlineData(0.5, "0.5")]
-    [InlineData(0.50001, "0.50000999999999995")]
-    [InlineData(Math.PI, "3.1415926535897931")]
+    [InlineData(0.50001, "0.50001")] // the shortest text that parses back exactly, not G17's 0.50000999999999995
+    [InlineData(0.7, "0.7")]
+    [InlineData(0.30000000000000004, "0.30000000000000004")] // 0.1 + 0.2: these digits are all needed
+    [InlineData(119999.99, "119999.99")]
+    // the notation is G17's: "R" alone would write these with an exponent, which Redis does not take as an integer
+    [InlineData(1e15, "1000000000000000")]
+    [InlineData(-1.5e16, "-15000000000000000")]
+    [InlineData(1e17, "1E+17")]
+    [InlineData(1.5e17, "1.5E+17")] // where G17 has always used an exponent; shorter digits only
+    [InlineData(0.0001, "0.0001")]
+    [InlineData(0.00001, "1E-05")] // G17: 1.0000000000000001E-05
+#if NET
+    [InlineData(Math.PI, "3.141592653589793")]
+#else
+    [InlineData(Math.PI, "3.1415926535897931")] // .NET Framework's "R" is not always the shortest, but it reads back exactly
+#endif
     [InlineData(100, "100")]
     [InlineData(-100, "-100")]
     [InlineData(double.MaxValue, "1.7976931348623157E+308")]
     [InlineData(double.MinValue, "-1.7976931348623157E+308")]
-    [InlineData(double.Epsilon, "4.9406564584124654E-324")]
+#if NET // .NET Framework writes the 15-digit form, which also parses back exactly
+    [InlineData(double.Epsilon, "5E-324")]
+#endif
     [InlineData(double.PositiveInfinity, "+inf")]
     [InlineData(double.NegativeInfinity, "-inf")]
     [InlineData(double.NaN, "NaN")] // never used in normal code
@@ -311,6 +328,43 @@ public class FormatTests(ITestOutputHelper output) : TestBase(output)
         fixed (byte* s = dest)
         {
             Assert.Equal(expectedValue, Encoding.ASCII.GetString(s, expectedValue.Length));
+        }
+        Assert.Equal(expectedValue, Format.ToString(value));
+        Span<char> chars = stackalloc char[Format.MaxDoubleTextLen];
+        Assert.Equal(expectedValue, chars.Slice(0, Format.FormatDouble(value, chars)).ToString());
+    }
+
+    // whatever the runtime's formatter does, the text must parse back to exactly the same double (on .NET
+    // Framework "R" alone does not promise that), and must never be longer than G17
+    [Fact]
+    public void FormattedDoublesParseBackExactly()
+    {
+        var rand = new Random(12345);
+        var bits = new byte[8];
+        Span<byte> dest = stackalloc byte[Format.MaxDoubleTextLen];
+        for (int i = 0; i < 200_000; i++)
+        {
+            double value;
+            if ((i & 1) == 0)
+            {
+                rand.NextBytes(bits);
+                value = BitConverter.ToDouble(bits, 0);
+                if (double.IsNaN(value) || double.IsInfinity(value)) continue;
+            }
+            else
+            {
+                value = Math.Round((rand.NextDouble() - 0.5) * Math.Pow(10, rand.Next(-8, 12)), rand.Next(0, 10));
+            }
+
+            var text = Format.ToString(value);
+            Assert.True(double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed), text);
+            if (value == 0) Assert.Equal(0, parsed); // .NET Framework writes -0 as 0, as it always has
+            else Assert.Equal(BitConverter.DoubleToInt64Bits(value), BitConverter.DoubleToInt64Bits(parsed));
+            Assert.True(text.Length <= value.ToString("G17", CultureInfo.InvariantCulture).Length, text);
+
+            int len = Format.FormatDouble(value, dest);
+            Assert.Equal(text, Encoding.ASCII.GetString(dest.Slice(0, len).ToArray()));
+            Assert.Equal(text.Contains("E"), value.ToString("G17", CultureInfo.InvariantCulture).Contains("E")); // G17's notation
         }
     }
 }
