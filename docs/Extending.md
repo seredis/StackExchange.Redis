@@ -281,6 +281,18 @@ It returns the task `IDatabaseAsync`'s own methods would: it carries the databas
 
 `Blocking()` for the synchronous methods and `AsTask` for the `Task` ones are the two halves of serving a legacy surface from a group.
 
+### Several commands on one server
+
+Some conversations have to stay on one server: a cursor that only the node which created it knows about, say, or a read that must follow a write to the same replica. Each send is routed on its own - by its keys, or to any suitable server if it has none - so on a cluster consecutive commands can land on different nodes. Pin the context first, with `WithServerFor`:
+
+```csharp
+var pinned = contoso.Context.WithServerFor(RedisKey.Null, flags); // no key: any server the flags allow
+var cursor = await new ContosoCommands(pinned).OpenCursorAsync(...);
+// ... later commands through `pinned` reach the same node
+```
+
+The server is chosen exactly as a send would choose it: by the key's slot (after any key prefix), and by the flags for primary or replica (`PreferReplica`, `DemandReplica`, ...). Pass `RedisKey.Null` when the conversation has no key. The pinned context keeps everything else - the database, the key prefix, `Blocking()` - so the synchronous and `Task` forms above work through it unchanged. A pinned send does not follow a `MOVED` or retry elsewhere: if the node goes away, so does the conversation, which is what a server-side cursor needs. A batch or transaction is returned as it is, because it routes when it is executed, not per command.
+
 ### Announcing your library
 
 Redis records which client library each connection belongs to (`CLIENT SETINFO lib-name`, shown in `CLIENT LIST`). To add your library's name to it, call `AddLibraryNameSuffix` on the multiplexer - which a context exposes:
