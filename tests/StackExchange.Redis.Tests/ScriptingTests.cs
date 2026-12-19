@@ -31,6 +31,28 @@ public class ScriptingTests(ITestOutputHelper output, SharedConnectionFixture fi
         _ = GetDatabase(conn).ScriptEvaluate(script: "return redis.call('info','server')", keys: null, values: null);
     }
 
+    // a table holding redis.error_reply is a reply with an error *element*: the error is part of the result
+    [Fact]
+    public async Task ScriptReturningAnErrorElement()
+    {
+        await using var conn = GetScriptConn();
+        var db = GetDatabase(conn);
+        const string script = "return {1, redis.error_reply('boom')}";
+
+        AssertOneThenError(db.ScriptEvaluate(script));
+        AssertOneThenError(await db.ScriptEvaluateAsync(script));
+        AssertOneThenError(db.Execute("EVAL", script, 0));
+
+        static void AssertOneThenError(RedisResult result)
+        {
+            var elements = (RedisResult[])result!;
+            Assert.Equal(2, elements.Length);
+            Assert.Equal(1, (long)elements[0]);
+            Assert.Equal(ResultType.Error, elements[1].Resp2Type);
+            Assert.Contains("boom", elements[1].ToString());
+        }
+    }
+
     [Fact]
     public async Task BasicScripting()
     {

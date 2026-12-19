@@ -153,24 +153,24 @@ namespace StackExchange.Redis
                         throw new InvalidOperationException("RESP protocol failure: reply nested too deeply");
                     }
 
+                    // Each child is stepped into WITHOUT the reader's own error check, which would throw at an
+                    // error element (and the catch below would then fail the whole reply). An error inside an
+                    // aggregate - a Lua table holding redis.error_reply, an EXEC slot, TS.MADD's rejected
+                    // sample - is a value of the result: it becomes an ErrorRedisResult element, as in 2.x.
                     var childDepth = depth + 1;
-                    var arr = reader.ReadPastArray(
-                        ref childDepth,
-                        static (ref int d, ref RespReader r) =>
-                        {
-                            if (!TryCreate(d, ref r, out var result))
-                            {
-                                return null!; // Will be caught by null check below
-                            }
-                            return result;
-                        },
-                        scalar: false);
-
-                    if (arr is null || arr.AnyNull())
+                    var arr = new RedisResult[reader.AggregateLength()];
+                    var children = reader.AggregateChildren();
+                    for (int i = 0; i < arr.Length; i++)
                     {
-                        redisResult = null;
-                        return false;
+                        if (!children.MoveNextRaw() || !children.Value.TryMoveNext(checkError: false)
+                            || !TryCreate(childDepth, ref children.Value, out var child))
+                        {
+                            redisResult = null;
+                            return false;
+                        }
+                        arr[i] = child;
                     }
+                    children.MovePast(out reader);
 
                     redisResult = new ArrayRedisResult(arr, type);
                     return true;
