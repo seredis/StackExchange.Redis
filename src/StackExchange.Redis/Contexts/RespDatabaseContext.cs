@@ -84,6 +84,10 @@ namespace StackExchange.Redis
         /// <inheritdoc cref="RespContext.Blocking"/>
         public RespDatabaseContext Blocking() => new(Raw.Blocking());
 
+        /// <inheritdoc cref="RespContext.WithServerFor"/>
+        public RespDatabaseContext WithServerFor(RedisKey key, CommandFlags flags = CommandFlags.None)
+            => new(Raw.WithServerFor(key, flags));
+
         /// <inheritdoc cref="RespContext.Multiplexer"/>
         public IConnectionMultiplexer? Multiplexer => Raw.Multiplexer;
 

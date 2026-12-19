@@ -566,6 +566,67 @@ namespace StackExchange.Redis
             return WithServices(new ChannelPrefixService(channelPrefix));
         }
 
+        /// <summary>
+        /// A copy of this context pinned to the server that serves <paramref name="key"/>: for a conversation that has
+        /// to stay on one server, such as a cursor that lives on the node that created it.
+        /// </summary>
+        /// <param name="key">The key to route by, before this context's key prefix; <see cref="RedisKey.Null"/> for a conversation that names no key, which can be on any server.</param>
+        /// <param name="flags">The flags its commands will be sent with, which can steer it to a replica.</param>
+        /// <returns>
+        /// This context, with its configuration - key prefix, database, services, <see cref="Blocking"/> - but
+        /// sending everything to that one server.
+        /// </returns>
+        /// <remarks>
+        /// <para>
+        /// <b>The choice routing would make, made once.</b> The server is picked as a send would pick it: by the
+        /// key's slot on a cluster, by the flags' replica preference, and anywhere at all for <see cref="RedisKey.Null"/>.
+        /// Send the first command, and every follow-up the server's state belongs to, through the returned context and
+        /// they all reach that server. A routed send cannot say afterwards where it went, which is why the choice
+        /// comes first.
+        /// </para>
+        /// <para>
+        /// <b>The flags decide between primary and replica</b>, because there is no command yet to say whether it is
+        /// a write: preferring a replica for a write is refused by the server, not here.
+        /// </para>
+        /// <para>
+        /// <b>It does not follow the server anywhere.</b> If that server goes away, or stops owning the slot, the
+        /// pinned context's commands fail rather than move: whatever the conversation kept on that server went
+        /// with it. For the same reason a pinned context does not retry on another server.
+        /// </para>
+        /// <para>
+        /// <b>A batch or transaction is returned as it is.</b> Its commands are not sent until it is executed, and
+        /// are routed then; resolving through it would find the server underneath, and commands sent there would
+        /// leave the batch.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="RedisConnectionException">No server is available for <paramref name="key"/>.</exception>
+        public RespContext WithServerFor(RedisKey key, CommandFlags flags = CommandFlags.None)
+        {
+            // nothing to route, so a send would fail the same way; or a batch or transaction, which routes when it runs
+            if (Executor is not { Accumulates: false } executor) return this;
+
+            CommandFlagsInternal.ThrowIfPreferAnyCombined(flags);
+
+            // PING, as IdentifyEndpointAsync asks: a command that any server can serve, so the flags alone decide
+            var routed = PrefixKey(in key);
+            var target = executor.ResolveFor(in routed, RedisCommand.PING, flags)
+                ?? throw new RedisConnectionException(
+                    ConnectionFailureType.UnableToResolvePhysicalConnection,
+                    CommandFlags.CommandRetryNever,
+                    "No endpoint is available to serve this key.",
+                    null,
+                    CommandStatus.WaitingToBeSent);
+            if (ReferenceEquals(target, executor)) return this; // already one server
+
+            // resolving went through the database layer to the server underneath, so put the database back
+            if (Database >= 0 && target.Database != Database)
+            {
+                target = target.WithDatabase(Database) ?? throw new NotSupportedException(
+                    $"The executor for this server ({target.GetType().Name}) cannot be pointed at database {Database}.");
+            }
+            return WithExecutor(target);
+        }
+
         /// <summary>A copy of this context that sends through <paramref name="executor"/>.</summary>
         /// <param name="executor">The executor to send through.</param>
         internal RespContext WithExecutor(RespExecutorBase? executor)
