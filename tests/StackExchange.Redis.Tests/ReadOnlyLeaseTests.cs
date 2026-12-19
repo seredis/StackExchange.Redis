@@ -19,6 +19,36 @@ public class ReadOnlyLeaseTests
 {
     private static RespResult Reply(string raw) => RespResult.Capture(Encoding.UTF8.GetBytes(raw));
 
+    /// <summary>
+    /// The public factory, for a handler outside this library whose result is a lease of its own type.
+    /// </summary>
+    [Fact]
+    public void ACallerCanRentAndFillALease()
+    {
+        using var lease = ReadOnlyLease<(int, string)>.Rent(3, out var target);
+        Assert.Equal(3, target.Length);
+        target[0] = (1, "a");
+        target[1] = (2, "b");
+        target[2] = (3, "c");
+
+        Assert.Equal(3, lease.Length);
+        Assert.Equal([(1, "a"), (2, "b"), (3, "c")], lease.ToArray());
+    }
+
+    [Fact]
+    public void RentingNothingIsTheSharedEmptyLease()
+    {
+        var lease = ReadOnlyLease<int>.Rent(0, out var target);
+        Assert.Same(ReadOnlyLease<int>.Empty, lease);
+        Assert.True(target.IsEmpty);
+        lease.Dispose(); // harmless: the singleton holds nothing
+        Assert.Same(ReadOnlyLease<int>.Empty, ReadOnlyLease<int>.Rent(0, out _));
+    }
+
+    [Fact]
+    public void RentingANegativeLengthThrows()
+        => Assert.Throws<ArgumentOutOfRangeException>(() => ReadOnlyLease<int>.Rent(-1, out _));
+
     [Fact]
     public void ItSharesTheReplyBufferRatherThanCopying()
     {

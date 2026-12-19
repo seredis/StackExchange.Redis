@@ -119,6 +119,51 @@ public class BasicAggregates(ITestOutputHelper log) : ResultProcessorUnitTest(lo
     [InlineData(ATTRIB_FOO_BAR + "*2\r\n,1.1\r\n,2.2\r\n", "1.1,2.2")]
     public void NullableDoubleArray(string resp, string? expected) => Assert.Equal(expected, Join(Execute(resp, RespHandlers.Inbuilt<double?[]>.Require())));
 
+    // non-nullable doubles: RESP3 doubles, RESP2 bulk text, and the inf/nan spellings modules use
+    [Theory]
+    [InlineData("*3\r\n,1.5\r\n,2.5\r\n,3.5\r\n", "1.5,2.5,3.5")]
+    [InlineData("*3\r\n$3\r\n1.5\r\n$3\r\ninf\r\n$4\r\n-inf\r\n", "1.5,Infinity,-Infinity")] // RESP2 text
+    [InlineData("*2\r\n,inf\r\n,nan\r\n", "Infinity,NaN")]
+    [InlineData("*?\r\n,1.5\r\n,2.5\r\n.\r\n", "1.5,2.5")] // streaming aggregate
+    [InlineData("*0\r\n", "")]
+    [InlineData("*-1\r\n", "")]
+    [InlineData("_\r\n", "")]
+    [InlineData(ATTRIB_FOO_BAR + "*2\r\n,1.1\r\n,2.2\r\n", "1.1,2.2")]
+    public void DoubleArray(string resp, string? expected)
+    {
+        var array = Execute(resp, RespHandlers.Inbuilt<double[]>.Require());
+        Assert.Equal(expected, string.Join(",", array!.Select(d => d.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+
+        using var lease = Execute(resp, RespHandlers.Inbuilt<ReadOnlyLease<double>>.Require());
+        Assert.Equal(array, lease!.ToArray());
+    }
+
+    [Theory]
+    [InlineData("*2\r\n$1\r\nx\r\n,1.5\r\n")] // not a number
+    [InlineData("*2\r\n,1.5\r\n_\r\n")] // a null element has nowhere to go in a non-nullable array
+    public void DoubleArrayRejectsNonNumbers(string resp)
+    {
+        ExecuteUnexpected(resp, RespHandlers.Inbuilt<double[]>.Require());
+        ExecuteUnexpected(resp, RespHandlers.Inbuilt<ReadOnlyLease<double>>.Require());
+    }
+
+    // SendAsync<RedisResult> with no handler named: the reply's shape is not known in advance, so it is kept whole
+    [Theory]
+    [InlineData("*2\r\n:1\r\n*2\r\n$1\r\na\r\n_\r\n", ResultType.Array, "[1,[a,null]]")]
+    [InlineData("%1\r\n+k\r\n,1.5\r\n", ResultType.Map, "[k,1.5]")]
+    [InlineData("$3\r\nabc\r\n", ResultType.BulkString, "abc")]
+    [InlineData("_\r\n", ResultType.Null, "null")]
+    public void RedisResultByDefault(string resp, ResultType type, string expected)
+    {
+        var result = Execute(resp, RespHandlers.Inbuilt<RedisResult>.Require());
+        Assert.Equal(type, result.Resp3Type);
+        Assert.Equal(expected, Flatten(result));
+
+        static string Flatten(RedisResult r) => r.IsNull ? "null"
+            : r.Length < 0 ? r.ToString()
+            : "[" + string.Join(",", Enumerable.Range(0, r.Length).Select(i => Flatten(r[i]))) + "]";
+    }
+
     // a nil aggregate now reads as empty rather than null: every caller of an array reply wants to iterate it
     [Theory]
     [InlineData("*3\r\n:0\r\n:1\r\n:2\r\n", "ConditionNotMet,Success,Due")]

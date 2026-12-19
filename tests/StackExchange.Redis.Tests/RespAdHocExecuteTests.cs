@@ -93,6 +93,47 @@ public class RespAdHocExecuteTests
         Assert.Equal(3, await ctx.SendAsync<long>(ref frame, CommandFlags.None));
     }
 
+    /// <summary>
+    /// A pre-built frame for a command with nothing worth reading back is sent without naming a result type -
+    /// and a server error still surfaces, because the reply is still read.
+    /// </summary>
+    [Fact]
+    public async Task APrebuiltFrameCanBeSentForNoResult()
+    {
+        var executor = new FakeExecutor("+OK\r\n", "-ERR nope\r\n") { CaptureKeys = true };
+        var ctx = (RespContext)Context(executor);
+
+        var frame = ctx.Compose($"{Set} {(RedisKey)"a"} {(RedisValue)"b"}").Complete();
+        await ctx.SendAsync(ref frame);
+        Assert.Equal("*3|$3|SET|$1|a|$1|b|", Assert.Single(executor.Sent));
+
+        frame = ctx.Compose($"{Set} {(RedisKey)"a"} {(RedisValue)"b"}").Complete();
+        var ex = await Assert.ThrowsAsync<RESPite.RespException>(async () => await ctx.SendAsync(ref frame));
+        Assert.Contains("nope", ex.Message);
+    }
+
+    /// <summary>
+    /// A helper can hand back a composed command for its caller to finish: the interpolated-string handler is
+    /// <c>scoped</c>, so the builder does not inherit the lifetime of the temporary the compiler made for it.
+    /// This is a compile-time property; the assertion is only that the result is the expected request.
+    /// </summary>
+    [Fact]
+    public async Task AComposedCommandCanBeReturnedFromAHelper()
+    {
+        var executor = new FakeExecutor("+OK\r\n") { CaptureKeys = true };
+        var ctx = (RespContext)Context(executor);
+
+        var cmd = StartSet(ctx, "user:1", "marc");
+        cmd.AppendFormatted((RedisValue)"EX");
+        cmd.AppendFormatted(30L);
+
+        Assert.True(await ctx.SendAsync<bool>(ref cmd));
+        Assert.Equal("*5|$3|SET|$6|user:1|$4|marc|$2|EX|$2|30|", Assert.Single(executor.Sent));
+
+        static RespRequestBuilder StartSet(RespContext ctx, RedisKey key, RedisValue value)
+            => ctx.Compose($"{Set} {key} {value}");
+    }
+
     [Fact]
     public async Task AnUnmodelledCommandRoundTrips()
     {

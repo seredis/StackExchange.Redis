@@ -220,6 +220,9 @@ namespace StackExchange.Redis.Protocol
             /// <summary>A score element; <c>ZMSCORE</c> replies nil for a member that is not there.</summary>
             internal static readonly RespReader.Projection<double?> NullableDouble = static (ref r) => r.IsNull ? (double?)null : r.ReadDouble();
 
+            /// <summary>A non-nullable double element; a nil here is a malformed reply, not an absent value.</summary>
+            internal static readonly RespReader.Projection<double> Double = static (ref r) => r.ReadDouble();
+
             /// <summary>A <c>BITFIELD</c> element; nil where <c>OVERFLOW FAIL</c> skipped an operation.</summary>
             internal static readonly RespReader.Projection<long?> NullableInt64 = static (ref r) => r.IsNull ? (long?)null : r.ReadInt64();
 
@@ -554,6 +557,9 @@ namespace StackExchange.Redis.Protocol
             IRespHandler<double?>,
             IRespHandler<double?[]>,
             IRespHandler<ReadOnlyLease<double?>>,
+            IRespHandler<double[]>,
+            IRespHandler<ReadOnlyLease<double>>,
+            IRespHandler<RedisResult>,
             IRespHandler<long>,
             IRespHandler<long?>,
             IRespHandler<long[]>,
@@ -888,6 +894,22 @@ namespace StackExchange.Redis.Protocol
             {
                 return reader.IsNull ? null : reader.ReadDouble();
             }
+
+            double[] IRespHandler<double[]>.Parse(ref RespReader reader)
+            {
+                return reader.ReadPastArray(Elements.Double, scalar: true) ?? Array.Empty<double>();
+            }
+
+            ReadOnlyLease<double> IRespHandler<ReadOnlyLease<double>>.Parse(ref RespReader reader)
+                => ReadScalarLease(ref reader, Elements.Double);
+
+            /// <remarks>
+            /// So that <c>SendAsync&lt;RedisResult&gt;</c> works without naming a handler, as it does for the
+            /// other result types: for a reply whose shape is not known in advance. The parse is the one
+            /// <c>IDatabase.Execute</c> uses.
+            /// </remarks>
+            RedisResult IRespHandler<RedisResult>.Parse(ref RespReader reader)
+                => RedisResultHandler.Instance.Parse(ref reader);
 
             double?[] IRespHandler<double?[]>.Parse(ref RespReader reader)
             {

@@ -80,6 +80,8 @@ long removed = await ctx.SendAsync<long>(ref del);
 - **Send it from the context you composed it on.** The builder has already applied that context's key prefix and command map; sending it through a different context would mix the two.
 - **Send it once.** Sending consumes it. If something between `Compose` and the send can throw, use `try`/`finally` and call `Dispose()` on it - it cannot be a `using` variable, because it is passed by `ref`.
 - **For a command whose arguments are all known**, the single-expression `db.Context.SendAsync<T>($"...")` above is simpler and just as cheap; `Compose` is for when they are not.
+- **A helper can start a command and hand it back** for its caller to finish: `static RespRequestBuilder StartSet(RespContext ctx, RedisKey key, RedisValue value) => ctx.Compose($"{Set} {key} {value}");`.
+- **To render a command in one place and send it in another**, call `Complete()` on the builder. That gives a `RespRequestFrame`, which you send with `ctx.SendAsync<T>(ref frame)`, or with `ctx.SendAsync(ref frame)` when the reply has nothing worth reading. That form still reads the reply, so a server error is still thrown.
 
 ### Holding a command across an `await`
 

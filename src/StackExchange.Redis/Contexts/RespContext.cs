@@ -726,7 +726,7 @@ namespace StackExchange.Redis
         /// an interpolation throws.
         /// </para>
         /// </remarks>
-        public RespRequestBuilder Compose([InterpolatedStringHandlerArgument("")] ref RespRequestBuilder handler)
+        public RespRequestBuilder Compose([InterpolatedStringHandlerArgument("")] scoped ref RespRequestBuilder handler)
             => handler;
 
         /// <summary>
@@ -742,7 +742,7 @@ namespace StackExchange.Redis
         /// </remarks>
         internal RespRequestBuilder Compose(
             RedisCommand command,
-            [InterpolatedStringHandlerArgument("", nameof(command))] ref RespRequestBuilder handler)
+            [InterpolatedStringHandlerArgument("", nameof(command))] scoped ref RespRequestBuilder handler)
             => handler;
 
         /// <summary>
@@ -767,7 +767,7 @@ namespace StackExchange.Redis
         /// <param name="handler">The interpolated arguments.</param>
         public RespRequestBuilder Compose(
             string command,
-            [InterpolatedStringHandlerArgument("", nameof(command))] ref RespRequestBuilder handler)
+            [InterpolatedStringHandlerArgument("", nameof(command))] scoped ref RespRequestBuilder handler)
             => handler;
 
         /// <summary>As the <c>RedisCommand</c> overload, taking a command <b>name</b>.</summary>

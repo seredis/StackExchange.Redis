@@ -6,9 +6,10 @@ namespace StackExchange.Redis.Protocol;
 /// <remarks>
 /// <para>
 /// <b>The bridge from the context surface to the older result type</b>, for the <c>IDatabase</c> members
-/// that promise one - <c>ScriptEvaluate</c> and the ad-hoc <c>Execute</c> family. It is not offered on the
-/// new surface: <see cref="RedisResult"/> materialises the whole reply into a tree of objects and arrays,
-/// which is precisely what <see cref="RespResult"/> exists to avoid.
+/// that promise one - <c>ScriptEvaluate</c> and the ad-hoc <c>Execute</c> family - and behind
+/// <c>SendAsync&lt;RedisResult&gt;</c>, for a reply whose shape is not known in advance. The group methods
+/// do not return it: <see cref="RedisResult"/> materialises the whole reply into a tree of objects and
+/// arrays, which is precisely what <see cref="RespResult"/> exists to avoid.
 /// </para>
 /// <para>
 /// <b>The parse is the shipped one</b>, reused rather than rewritten, so the two paths cannot disagree
