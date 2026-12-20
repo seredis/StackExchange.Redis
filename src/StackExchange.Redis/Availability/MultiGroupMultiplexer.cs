@@ -396,7 +396,7 @@ namespace StackExchange.Redis
             }
         }
 
-        internal sealed partial class MultiGroupMultiplexer : IConnectionGroup
+        internal sealed partial class MultiGroupMultiplexer : IConnectionGroup, ILibraryRegistry
         {
             private ActiveStub _activeStub = new(null);
 
@@ -1633,6 +1633,28 @@ namespace StackExchange.Redis
                 }
             }
 
+            private readonly Dictionary<string, string> _libraries = new(StringComparer.Ordinal); // in case we need to add to a new muxer
+
+            bool ILibraryRegistry.AddLibrary(string name, string version)
+            {
+                if (string.IsNullOrWhiteSpace(name)) return false;
+                bool isNew;
+                lock (_libraries)
+                {
+                    isNew = !_libraries.ContainsKey(name);
+                    if (isNew) _libraries.Add(name, version);
+                }
+
+                if (isNew)
+                {
+                    foreach (var member in _members)
+                    {
+                        ((ILibraryRegistry)member.Multiplexer).AddLibrary(name, version);
+                    }
+                }
+                return true;
+            }
+
             public event EventHandler<GroupConnectionChangedEventArgs>? ConnectionChanged;
 
             private void OnConnectionChanged(
@@ -1684,6 +1706,13 @@ namespace StackExchange.Redis
                     foreach (var suffix in _suffixes)
                     {
                         muxer.AddLibraryNameSuffix(suffix);
+                    }
+                }
+                lock (_libraries)
+                {
+                    foreach (var library in _libraries)
+                    {
+                        ((ILibraryRegistry)muxer).AddLibrary(library.Key, library.Value);
                     }
                 }
 

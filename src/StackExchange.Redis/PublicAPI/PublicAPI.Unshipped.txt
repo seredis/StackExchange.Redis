@@ -866,3 +866,5 @@ static StackExchange.Redis.RespExecutor.SendAsync(this StackExchange.Redis.RespC
 StackExchange.Redis.RespContext.WithServerFor(StackExchange.Redis.RedisKey key, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None) -> StackExchange.Redis.RespContext!
 StackExchange.Redis.RespDatabaseContext.WithServerFor(StackExchange.Redis.RedisKey key, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None) -> StackExchange.Redis.RespDatabaseContext
 static StackExchange.Redis.RedisKey.Null.get -> StackExchange.Redis.RedisKey
+static StackExchange.Redis.RespConnectionExtensions.TryAddLibrary(this StackExchange.Redis.IConnectionMultiplexer! multiplexer, string! name, string! version) -> bool
+virtual StackExchange.Redis.Configuration.DefaultOptionsProvider.AdditionalLibraries.get -> System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>!

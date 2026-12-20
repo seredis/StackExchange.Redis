@@ -295,13 +295,20 @@ The server is chosen exactly as a send would choose it: by the key's slot (after
 
 ### Announcing your library
 
-Redis records which client library each connection belongs to (`CLIENT SETINFO lib-name`, shown in `CLIENT LIST`). To add your library's name to it, call `AddLibraryNameSuffix` on the multiplexer - which a context exposes:
+Redis records which client library each connection belongs to (`CLIENT SETINFO`, shown in `CLIENT LIST` as `lib-name` and `lib-ver`). To report your library beside this one, name and version, call `TryAddLibrary` on the multiplexer - which a context exposes:
 
 ```csharp
-db.Context.Multiplexer?.AddLibraryNameSuffix("Contoso");
+db.Context.Multiplexer?.TryAddLibrary("Contoso", ContosoVersion);
+// lib-name SE.Redis/Contoso, lib-ver 4.0.0/1.2.3
 ```
 
-It is idempotent and applies to every connection, including ones made later, so once per multiplexer is enough - not once per command: each call takes a lock to find out it has nothing to do. `Multiplexer` is `null` for a context with no multiplexer behind it (a test fake, say); for a multi-group connection it is the group, so the suffix reaches every member.
+Your library is added to this one, never in place of it, so the server still sees which StackExchange.Redis version is connecting. Every connection is told, including those made later and those that reconnect, and on a connection group every member. Several libraries are listed in name order, with their versions in the same order. The first version given for a name is kept, and a repeat call is only a lookup, so calling it on each use is fine. It returns `false` for a multiplexer this library did not make (a test double, say), and `Multiplexer` is `null` for a context with no multiplexer behind it.
+
+Do not send `CLIENT SETINFO` yourself: it reaches one connection, and the next handshake on that connection puts this library's name back.
+
+A package that ships its own options provider can report itself without a call, by overriding `DefaultOptionsProvider.AdditionalLibraries`; those are reported from the first handshake.
+
+`AddLibraryNameSuffix` remains for a usage marker with no version (`SE.Redis-DC`); suffixes follow the libraries (`SE.Redis/Contoso-DC`).
 
 ### What you do not have to do
 

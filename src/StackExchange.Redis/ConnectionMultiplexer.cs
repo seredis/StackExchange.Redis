@@ -204,6 +204,7 @@ namespace StackExchange.Redis
 
             GroupCircuitBreaker = groupCircuitBreaker;
             RawConfig = configuration ?? throw new ArgumentNullException(nameof(configuration));
+            AddProviderLibraries();
             EndPoints = endpoints ?? RawConfig.EndPoints.Clone();
             EndPoints.SetDefaultPorts(serverType, ssl: RawConfig.Ssl);
             Logger = configuration.LoggerFactory?.CreateLogger<ConnectionMultiplexer>();
