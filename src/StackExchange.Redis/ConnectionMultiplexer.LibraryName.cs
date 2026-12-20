@@ -80,7 +80,8 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
             _suffixesSeen.TryAdd(raw, true);
             if (!_libraryNameSuffixHash.Add(suffix)) return; // already cited; nothing to do
 
-            _libraryNameSuffixCombined = "-" + string.Join("-", _libraryNameSuffixHash.OrderBy(_ => _));
+            // ordinal, as for the libraries: the current culture must not decide what the server is told
+            _libraryNameSuffixCombined = "-" + string.Join("-", _libraryNameSuffixHash.OrderBy(static s => s, StringComparer.Ordinal));
         }
 
         // if we get here, we *actually changed something*; we can retroactively fixup the connections

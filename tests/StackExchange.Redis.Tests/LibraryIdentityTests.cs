@@ -153,6 +153,25 @@ public class LibraryIdentityTests(ITestOutputHelper output) : TestBase(output)
         await ReportsAsync(conn, "SE.Redis/Lib", $"{Version}/1.0", atLeast: conn.GetEndPoints().Length);
     }
 
+    // suffixes are ordered ordinally, like the libraries, whatever the current culture: upper case first
+    [Fact]
+    public void SuffixesAreInOrdinalOrder()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("en-US");
+            using var muxer = ConnectionMultiplexer.Connect(new ConfigurationOptions { AbortOnConnectFail = false, EndPoints = { "127.0.0.1:1" }, ConnectTimeout = 1 });
+            muxer.AddLibraryNameSuffix("aspnet");
+            muxer.AddLibraryNameSuffix("DC");
+            Assert.Equal("SE.Redis-DC-aspnet", muxer.GetFullLibraryName()); // en-US culture order would give aspnet-DC
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+    }
+
     // a connection group tells every member, and replays what it was told to a member added later
     [Fact]
     public async Task AGroupTellsMembersAddedLater()
