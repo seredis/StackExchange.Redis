@@ -84,7 +84,9 @@ namespace StackExchange.Redis
         /// <param name="version">The library's version.</param>
         /// <returns>
         /// Whether the library is reported: <see langword="false"/> when this multiplexer cannot report one (an
-        /// implementation other than this library's own, such as a test double), or the name is empty.
+        /// implementation other than this library's own, such as a test double), or the name is empty. A repeat call
+        /// for a name already reported returns <see langword="true"/> whatever its version, and the first version
+        /// stays the one reported.
         /// </returns>
         /// <remarks>
         /// <para>
