@@ -76,6 +76,44 @@ namespace StackExchange.Redis
         }
 
         /// <summary>
+        /// Report a library that is layered over this one - its name and version - in the client metadata of every
+        /// connection (<c>CLIENT SETINFO</c>, as shown by <c>CLIENT LIST</c>).
+        /// </summary>
+        /// <param name="multiplexer">The connection.</param>
+        /// <param name="library">The library: create it once and keep it, so that the name and version are cleaned up once.</param>
+        /// <returns>
+        /// Whether the library is reported: <see langword="false"/> only when this multiplexer cannot report one (an
+        /// implementation other than this library's own, such as a test double). A repeat for a name already
+        /// reported returns <see langword="true"/> whatever its version, and the first version stays the one reported.
+        /// </returns>
+        /// <remarks>
+        /// <para>
+        /// Each library is added to this library's name and version, never in place of them: after
+        /// <c>TryAddLibrary(new ClientLibrary("ANOtherLib", "4.21"))</c> the connection reports <c>lib-name SE.Redis/ANOtherLib</c> and
+        /// <c>lib-ver 4.0.0/4.21</c>. Several libraries are listed in name order, with their versions in the same
+        /// order; suffixes from <see cref="IConnectionMultiplexer.AddLibraryNameSuffix"/> follow the names
+        /// (<c>SE.Redis/A/B-DC</c>).
+        /// </para>
+        /// <para>
+        /// Every connection is told, including those made later and those that reconnect, on a connection group every
+        /// member. The first version given for a name is kept: a repeat with the same instance is a lock-free lookup
+        /// and nothing else, so it is cheap enough to make on every use. Nothing is reported if
+        /// <see cref="ConfigurationOptions.SetClientLibrary"/> is off; and as with suffixes, a RESP2 subscription
+        /// connection keeps what it was told when it connected.
+        /// </para>
+        /// <para>
+        /// An extension method rather than an interface member for the reason given on this type: implementing
+        /// <see cref="IConnectionMultiplexer"/> outside this library must not break.
+        /// </para>
+        /// </remarks>
+        public static bool TryAddLibrary(this IConnectionMultiplexer multiplexer, ClientLibrary library)
+        {
+            if (multiplexer is null) throw new ArgumentNullException(nameof(multiplexer));
+            if (library is null) throw new ArgumentNullException(nameof(library));
+            return multiplexer is ILibraryRegistry registry && registry.AddLibrary(library);
+        }
+
+        /// <summary>
         /// The context for one server on this connection: the entry point to the server-scoped groups.
         /// </summary>
         /// <param name="multiplexer">The connection.</param>

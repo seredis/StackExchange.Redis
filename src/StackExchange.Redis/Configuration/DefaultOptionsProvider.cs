@@ -355,6 +355,24 @@ namespace StackExchange.Redis.Configuration
         protected static string LibraryVersion => Utils.GetLibVersion();
 
         /// <summary>
+        /// Libraries layered over this one that every connection using this provider reports alongside
+        /// <see cref="LibraryName"/> and this library's version; none by default.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// For a package that ships its own provider: override this to identify the package without having to make
+        /// any call. Each is reported as if passed to <see cref="RespConnectionExtensions.TryAddLibrary"/> when
+        /// the connection is created, so it is there from the first handshake. Call the base and add to it, so that
+        /// a provider derived from another keeps what that one reports.
+        /// </para>
+        /// <para>
+        /// Read once per connection, when it is created; a failure here is ignored, because the client metadata is
+        /// a diagnostic and not worth failing a connection over.
+        /// </para>
+        /// </remarks>
+        public virtual IEnumerable<ClientLibrary> AdditionalLibraries => [];
+
+        /// <summary>
         /// Name of the machine we're running on, for use in any options.
         /// </summary>
         protected static string ComputerName => Environment.MachineName ?? Environment.GetEnvironmentVariable("ComputerName") ?? "Unknown";
