@@ -73,7 +73,11 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
         // sanitize and re-check
         var raw = suffix;
         suffix = ServerEndPoint.ClientInfoSanitize(suffix ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(suffix)) return; // trivial
+        if (string.IsNullOrWhiteSpace(suffix))
+        {
+            _suffixesSeen.TryAdd(raw, true); // nothing left once sanitized: remember that, rather than sanitize it again
+            return;
+        }
 
         lock (_libraryNameSuffixHash)
         {

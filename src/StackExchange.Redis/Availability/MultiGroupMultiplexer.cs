@@ -1620,6 +1620,7 @@ namespace StackExchange.Redis
             public void AddLibraryNameSuffix(string suffix)
             {
                 if (string.IsNullOrWhiteSpace(suffix)) return; // trivial
+                if (_suffixes.ContainsKey(suffix)) return; // the fast path, without TryAdd's lock: already cited
                 if (_suffixes.TryAdd(suffix, true))
                 {
                     foreach (var member in _members)

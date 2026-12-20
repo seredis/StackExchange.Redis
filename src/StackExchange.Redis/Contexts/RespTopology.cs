@@ -437,7 +437,14 @@ namespace StackExchange.Redis
         /// selectable, and one that is connected may still be retiring.
         /// </remarks>
         internal bool IsSelectable(EndPoint endpoint)
-            => endpoint is not null && !_unselectable.ContainsKey(endpoint) && !IsLoadingSuppressed(endpoint);
+        {
+            if (endpoint is null) return false;
+
+            // per routed command, and nothing is barred nearly always: two reads, rather than hashing the endpoint
+            // for two lookups that cannot find anything
+            if (_unselectable.IsEmpty && _loadingUntil.IsEmpty) return true;
+            return !_unselectable.ContainsKey(endpoint) && !IsLoadingSuppressed(endpoint);
+        }
 
         /// <summary>Whether anything at all is currently barred, so the common case can skip the check.</summary>
         internal bool HasUnselectable => !_unselectable.IsEmpty || !_loadingUntil.IsEmpty;
@@ -453,7 +460,7 @@ namespace StackExchange.Redis
         // endpoint => the Environment.TickCount at which it may be selected again; empty in the common case, so
         // the selectability check costs one read until a replica has actually said -LOADING. That read is why this
         // is a SparseConcurrentMap: IsSelectable runs per routed command, and an empty ConcurrentDictionary answers
-        // IsEmpty by taking every one of its locks (38% of concurrent throughput, from 4.0.183 to 4.0.0-rc1)
+        // IsEmpty by taking every one of its locks (in a VM, 38-64% of concurrent throughput, from 4.0.183 to rc1)
         private readonly SparseConcurrentMap<EndPoint, int> _loadingUntil = new();
 
         /// <summary>Leave a replica that answered <c>-LOADING</c> out of selection for a probe interval.</summary>

@@ -15,8 +15,9 @@ namespace StackExchange.Redis
     /// (an entry could have moved while it looked), so it then takes every one of the dictionary's locks and scans
     /// again. <see cref="ConcurrentDictionary{TKey, TValue}.Count"/> takes them all regardless. So the "skip the check
     /// when nothing is barred" pattern costs the most in exactly the state it was meant for, and per command, with
-    /// every concurrent caller contending for the same locks: guarding endpoint selection that way cost 38% of
-    /// concurrent throughput.
+    /// every concurrent caller contending for the same locks. How much that costs depends on where it runs: a few
+    /// percent of CPU on bare metal, but 38-64% of concurrent throughput in a VM (measured under Docker Desktop),
+    /// where a virtual CPU descheduled while holding one of those locks stalls every caller behind it.
     /// </para>
     /// <para>
     /// Here, writes (rare: an endpoint barred, a replica loading, a subscription settling) take a lock and keep an
