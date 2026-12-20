@@ -355,13 +355,13 @@ namespace StackExchange.Redis.Configuration
         protected static string LibraryVersion => Utils.GetLibVersion();
 
         /// <summary>
-        /// Libraries layered over this one - name, then version - that every connection using this provider reports
-        /// alongside <see cref="LibraryName"/> and this library's version; none by default.
+        /// Libraries layered over this one that every connection using this provider reports alongside
+        /// <see cref="LibraryName"/> and this library's version; none by default.
         /// </summary>
         /// <remarks>
         /// <para>
         /// For a package that ships its own provider: override this to identify the package without having to make
-        /// any call. Each pair is reported as if passed to <see cref="RespConnectionExtensions.TryAddLibrary"/> when
+        /// any call. Each is reported as if passed to <see cref="RespConnectionExtensions.TryAddLibrary"/> when
         /// the connection is created, so it is there from the first handshake. Call the base and add to it, so that
         /// a provider derived from another keeps what that one reports.
         /// </para>
@@ -370,7 +370,7 @@ namespace StackExchange.Redis.Configuration
         /// a diagnostic and not worth failing a connection over.
         /// </para>
         /// </remarks>
-        public virtual IEnumerable<KeyValuePair<string, string>> AdditionalLibraries => [];
+        public virtual IEnumerable<ClientLibrary> AdditionalLibraries => [];
 
         /// <summary>
         /// Name of the machine we're running on, for use in any options.

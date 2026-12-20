@@ -10,10 +10,14 @@ internal static class Utils
     {
         if (_libVersion == null)
         {
-            var assembly = typeof(ConnectionMultiplexer).Assembly;
-            _libVersion = ((AssemblyFileVersionAttribute)Attribute.GetCustomAttribute(assembly, typeof(AssemblyFileVersionAttribute))!)?.Version
-                ?? assembly.GetName().Version!.ToString();
+            _libVersion = GetAssemblyVersion(typeof(ConnectionMultiplexer).Assembly);
         }
         return _libVersion;
     }
+
+    // the file version, else the assembly version; for this library and for those reported over it (ClientLibrary)
+    internal static string GetAssemblyVersion(Assembly assembly)
+        => ((AssemblyFileVersionAttribute?)Attribute.GetCustomAttribute(assembly, typeof(AssemblyFileVersionAttribute)))?.Version
+            ?? assembly.GetName().Version?.ToString()
+            ?? "";
 }

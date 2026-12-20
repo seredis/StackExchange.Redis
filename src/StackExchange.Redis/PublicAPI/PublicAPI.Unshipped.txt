@@ -866,5 +866,11 @@ static StackExchange.Redis.RespExecutor.SendAsync(this StackExchange.Redis.RespC
 StackExchange.Redis.RespContext.WithServerFor(StackExchange.Redis.RedisKey key, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None) -> StackExchange.Redis.RespContext!
 StackExchange.Redis.RespDatabaseContext.WithServerFor(StackExchange.Redis.RedisKey key, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None) -> StackExchange.Redis.RespDatabaseContext
 static StackExchange.Redis.RedisKey.Null.get -> StackExchange.Redis.RedisKey
-static StackExchange.Redis.RespConnectionExtensions.TryAddLibrary(this StackExchange.Redis.IConnectionMultiplexer! multiplexer, string! name, string! version) -> bool
-virtual StackExchange.Redis.Configuration.DefaultOptionsProvider.AdditionalLibraries.get -> System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>!
+StackExchange.Redis.ClientLibrary
+StackExchange.Redis.ClientLibrary.ClientLibrary(string! name, string? version) -> void
+StackExchange.Redis.ClientLibrary.ClientLibrary(string! name, System.Type! type) -> void
+StackExchange.Redis.ClientLibrary.Name.get -> string!
+StackExchange.Redis.ClientLibrary.Version.get -> string!
+override StackExchange.Redis.ClientLibrary.ToString() -> string!
+static StackExchange.Redis.RespConnectionExtensions.TryAddLibrary(this StackExchange.Redis.IConnectionMultiplexer! multiplexer, StackExchange.Redis.ClientLibrary! library) -> bool
+virtual StackExchange.Redis.Configuration.DefaultOptionsProvider.AdditionalLibraries.get -> System.Collections.Generic.IEnumerable<StackExchange.Redis.ClientLibrary!>!

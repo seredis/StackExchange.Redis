@@ -12,43 +12,32 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
     private readonly HashSet<string> _libraryNameSuffixHash = new();
     private string _libraryNameSuffixCombined = "";
 
-    // Both are meant to be called on every use, so a repeat is answered from what the caller passed - a lock-free
-    // lookup, before any sanitising (a regex) or locking. Only a new value takes the lock, and the combined text is
-    // rebuilt there, so that the name and the version can never disagree.
+    // Both are meant to be called on every use, so a repeat is answered by a lock-free lookup, before any sanitising
+    // (a regex) or locking: of the instance, for a library (already clean, and compared by reference), or of the
+    // text the caller passed, for a suffix. Only a new value takes the lock, and the combined text is rebuilt there,
+    // so that the name and the version can never disagree.
     private readonly ConcurrentDictionary<string, bool> _suffixesSeen = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, bool> _librariesSeen = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<ClientLibrary, bool> _librariesSeen = new();
 
-    // the libraries layered over this one, by sanitised name (see AddLibrary); combined in name order on each change,
-    // so that the name and the version list them in the same order
+    // the libraries layered over this one, by name (see AddLibrary); combined in name order on each change, so that
+    // the name and the version list them in the same order
     private readonly Dictionary<string, string> _libraries = new(StringComparer.Ordinal);
     private string _librariesNames = "", _librariesVersions = "";
 
-    /// <summary>Report a library layered over this one, by name and version, on every connection.</summary>
-    /// <param name="name">The library's name.</param>
-    /// <param name="version">The library's version.</param>
-    /// <returns>Whether the library is reported: <see langword="false"/> only if its name is empty once sanitised.</returns>
-    /// <remarks>
-    /// The first version given for a name is the one kept: adding a name again changes nothing, whatever its
-    /// version, so a library can call this on every use for the cost of a lookup. See
-    /// <see cref="RespConnectionExtensions.TryAddLibrary"/>.
-    /// </remarks>
-    bool ILibraryRegistry.AddLibrary(string name, string version)
+    /// <summary>Report a library layered over this one on every connection; see <see cref="RespConnectionExtensions.TryAddLibrary"/>.</summary>
+    /// <remarks>The first version reported for a name is the one kept: another, later, changes nothing.</remarks>
+    bool ILibraryRegistry.AddLibrary(ClientLibrary library)
     {
-        if (name is null) return false;
-        if (_librariesSeen.ContainsKey(name)) return true; // the fast path: already reported, whatever the version
-
-        var cleanName = SanitizeLibraryPart(name);
-        if (cleanName.Length == 0) return false;
-        var cleanVersion = SanitizeLibraryPart(version);
-        if (cleanVersion.Length == 0) cleanVersion = "0";
+        if (library is null) return false;
+        if (_librariesSeen.ContainsKey(library)) return true; // the fast path: this instance, already reported
 
         lock (_libraries)
         {
-            _librariesSeen.TryAdd(name, true);
+            _librariesSeen.TryAdd(library, true);
 
-            // two spellings can sanitise alike ("A B", "A-B"): the first one reported wins
-            if (_libraries.ContainsKey(cleanName)) return true;
-            _libraries.Add(cleanName, cleanVersion);
+            // another instance with the same name, whatever its version: the first one reported wins
+            if (_libraries.ContainsKey(library.Name)) return true;
+            _libraries.Add(library.Name, library.Version);
 
             var names = _libraries.Keys.OrderBy(static n => n, StringComparer.Ordinal).ToArray();
             Volatile.Write(ref _librariesNames, "/" + string.Join("/", names));
@@ -66,7 +55,7 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
         {
             foreach (var library in RawConfig.Defaults.AdditionalLibraries)
             {
-                ((ILibraryRegistry)this).AddLibrary(library.Key, library.Value);
+                ((ILibraryRegistry)this).AddLibrary(library);
             }
         }
         catch
@@ -74,10 +63,6 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
             // a diagnostic; see DefaultOptionsProvider.AdditionalLibraries
         }
     }
-
-    // '/' separates the libraries in both the name and the version, so it cannot appear inside one
-    private static string SanitizeLibraryPart(string? value)
-        => ServerEndPoint.ClientInfoSanitize(value).Replace('/', '-');
 
     /// <inheritdoc cref="IConnectionMultiplexer.AddLibraryNameSuffix(string)" />
     public void AddLibraryNameSuffix(string suffix)
@@ -143,5 +128,5 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
 /// <summary>A multiplexer that can report the libraries layered over it; see <see cref="RespConnectionExtensions.TryAddLibrary"/>.</summary>
 internal interface ILibraryRegistry
 {
-    bool AddLibrary(string name, string version);
+    bool AddLibrary(ClientLibrary library);
 }

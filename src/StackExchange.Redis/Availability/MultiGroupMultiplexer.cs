@@ -1630,16 +1630,21 @@ namespace StackExchange.Redis
             }
 
             // in case we need to add to a new muxer; see AddAsync for why recording comes before forwarding
-            private readonly ConcurrentDictionary<string, string> _libraries = new(StringComparer.Ordinal);
+            // by instance, for the fast path; and by name, first one wins - which is what members are told, and replayed
+            // to one added later, so that a later instance with another version can never reach a member first
+            private readonly ConcurrentDictionary<ClientLibrary, bool> _librariesSeen = new();
+            private readonly ConcurrentDictionary<string, ClientLibrary> _libraries = new(StringComparer.Ordinal);
 
-            bool ILibraryRegistry.AddLibrary(string name, string version)
+            bool ILibraryRegistry.AddLibrary(ClientLibrary library)
             {
-                if (string.IsNullOrWhiteSpace(name)) return false;
-                if (_libraries.TryAdd(name, version))
+                if (library is null) return false;
+                if (_librariesSeen.ContainsKey(library)) return true;
+                _librariesSeen.TryAdd(library, true);
+                if (_libraries.TryAdd(library.Name, library))
                 {
                     foreach (var member in _members)
                     {
-                        ((ILibraryRegistry)member.Multiplexer).AddLibrary(name, version);
+                        ((ILibraryRegistry)member.Multiplexer).AddLibrary(library);
                     }
                 }
                 return true;
@@ -1728,9 +1733,9 @@ namespace StackExchange.Redis
                 {
                     muxer.AddLibraryNameSuffix(suffix);
                 }
-                foreach (var library in _libraries)
+                foreach (var library in _libraries.Values)
                 {
-                    ((ILibraryRegistry)muxer).AddLibrary(library.Key, library.Value);
+                    ((ILibraryRegistry)muxer).AddLibrary(library);
                 }
 
                 LinkCaches();
