@@ -295,18 +295,37 @@ The server is chosen exactly as a send would choose it: by the key's slot (after
 
 ### Announcing your library
 
-Redis records which client library each connection belongs to (`CLIENT SETINFO`, shown in `CLIENT LIST` as `lib-name` and `lib-ver`). To report your library beside this one, name and version, call `TryAddLibrary` on the multiplexer - which a context exposes:
+Redis records which client library each connection belongs to (`CLIENT SETINFO`, shown in `CLIENT LIST` as `lib-name` and `lib-ver`). A library built on this one can report itself beside it - never in place of it, so the server still sees which StackExchange.Redis version is connecting. Which of the two ways to use depends on how your library meets the connection.
+
+**Your library is handed a connection, or a database from it** - a command library such as NRedisStack. Report yourself from wherever you first see the multiplexer; a context exposes it:
 
 ```csharp
-db.Context.Multiplexer?.TryAddLibrary("Contoso", ContosoVersion);
-// lib-name SE.Redis/Contoso, lib-ver 4.0.0/1.2.3
+public static RespSearch Search(this IDatabase db)
+{
+    db.Multiplexer.TryAddLibrary("NRedisStack", NRedisStackVersion);
+    // ...
+}
+// lib-name SE.Redis/NRedisStack, lib-ver 4.0.0/1.2.0
 ```
 
-Your library is added to this one, never in place of it, so the server still sees which StackExchange.Redis version is connecting. Every connection is told, including those made later and those that reconnect, and on a connection group every member. Several libraries are listed in name order, with their versions in the same order. The first version given for a name is kept, and a repeat call is only a lookup, so calling it on each use is fine. It returns `false` for a multiplexer this library did not make (a test double, say), and `Multiplexer` is `null` for a context with no multiplexer behind it.
+The first call does the work; every later call is a lock-free lookup that changes nothing and returns `true`, so calling it on each use is fine - there is no need for a static "already done" flag, which would be wrong anyway once a process has more than one multiplexer. It returns `false` for a multiplexer this library did not make (a test double, say).
+
+**Your library configures the connection** - for example, a package that sets up Entra ID authentication, which runs before any multiplexer exists. Ship an options provider and override `AdditionalLibraries`; the libraries it lists are reported from the very first handshake, with no call to make:
+
+```csharp
+public class ContosoOptionsProvider : AzureOptionsProvider
+{
+    public override IEnumerable<KeyValuePair<string, string>> AdditionalLibraries
+        => [.. base.AdditionalLibraries, new("Contoso.Redis", ContosoVersion)];
+}
+// lib-name SE.Redis/Contoso.Redis, lib-ver 4.0.0/3.1.0
+```
+
+Call the base and add to it, so that a provider derived from another keeps what that one reports.
+
+Either way, every connection is told, including those made later and those that reconnect, and on a connection group every member, including members added later. Several libraries are listed in name order, with their versions in the same order; the first version given for a name is the one reported. `/` separates them, so a `/` inside a name or version becomes `-`.
 
 Do not send `CLIENT SETINFO` yourself: it reaches one connection, and the next handshake on that connection puts this library's name back.
-
-A package that ships its own options provider can report itself without a call, by overriding `DefaultOptionsProvider.AdditionalLibraries`; those are reported from the first handshake.
 
 `AddLibraryNameSuffix` remains for a usage marker with no version (`SE.Redis-DC`); suffixes follow the libraries (`SE.Redis/Contoso-DC`).
 

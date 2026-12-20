@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -1613,18 +1614,13 @@ namespace StackExchange.Redis
             public void ExportConfiguration(Stream destination, ExportOptions options = ExportOptions.All) =>
                 Active.ExportConfiguration(destination, options);
 
-            private readonly HashSet<string> _suffixes = new(); // in case we need to add to a new muxer
+            // in case we need to add to a new muxer; see AddAsync for why recording comes before forwarding
+            private readonly ConcurrentDictionary<string, bool> _suffixes = new(StringComparer.Ordinal);
 
             public void AddLibraryNameSuffix(string suffix)
             {
                 if (string.IsNullOrWhiteSpace(suffix)) return; // trivial
-                bool isNew;
-                lock (_suffixes)
-                {
-                    isNew = _suffixes.Add(suffix);
-                }
-
-                if (isNew)
+                if (_suffixes.TryAdd(suffix, true))
                 {
                     foreach (var member in _members)
                     {
@@ -1633,19 +1629,13 @@ namespace StackExchange.Redis
                 }
             }
 
-            private readonly Dictionary<string, string> _libraries = new(StringComparer.Ordinal); // in case we need to add to a new muxer
+            // in case we need to add to a new muxer; see AddAsync for why recording comes before forwarding
+            private readonly ConcurrentDictionary<string, string> _libraries = new(StringComparer.Ordinal);
 
             bool ILibraryRegistry.AddLibrary(string name, string version)
             {
                 if (string.IsNullOrWhiteSpace(name)) return false;
-                bool isNew;
-                lock (_libraries)
-                {
-                    isNew = !_libraries.ContainsKey(name);
-                    if (isNew) _libraries.Add(name, version);
-                }
-
-                if (isNew)
+                if (_libraries.TryAdd(name, version))
                 {
                     foreach (var member in _members)
                     {
@@ -1701,20 +1691,6 @@ namespace StackExchange.Redis
                 // apply any shared hooks
                 AddEventHandlers(muxer); // includes circuit-breaker
                 if (_profilingSessionProvider is not null) muxer.RegisterProfiler(_profilingSessionProvider);
-                lock (_suffixes)
-                {
-                    foreach (var suffix in _suffixes)
-                    {
-                        muxer.AddLibraryNameSuffix(suffix);
-                    }
-                }
-                lock (_libraries)
-                {
-                    foreach (var library in _libraries)
-                    {
-                        ((ILibraryRegistry)muxer).AddLibrary(library.Key, library.Value);
-                    }
-                }
 
                 // update the members array
                 while (true)
@@ -1742,6 +1718,19 @@ namespace StackExchange.Redis
                         await dropped.DisposeAsync().ConfigureAwait(false);
                     }
                     throw new ObjectDisposedException(ToString());
+                }
+
+                // the group's suffixes and libraries, only NOW that the member is published: one added to the group
+                // concurrently is either recorded before this reads the record, or forwarded to a _members that already
+                // holds this member. Replayed before publishing, one added in between reached neither. Both are
+                // idempotent, so being told twice is harmless.
+                foreach (var suffix in _suffixes.Keys)
+                {
+                    muxer.AddLibraryNameSuffix(suffix);
+                }
+                foreach (var library in _libraries)
+                {
+                    ((ILibraryRegistry)muxer).AddLibrary(library.Key, library.Value);
                 }
 
                 LinkCaches();

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -11,9 +12,15 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
     private readonly HashSet<string> _libraryNameSuffixHash = new();
     private string _libraryNameSuffixCombined = "";
 
-    // the libraries layered over this one, by name (see AddLibrary); the names and versions are combined once per
-    // change, in name order, so that the name and the version always list them in the same order
-    private readonly SortedDictionary<string, string> _libraries = new(StringComparer.Ordinal);
+    // Both are meant to be called on every use, so a repeat is answered from what the caller passed - a lock-free
+    // lookup, before any sanitising (a regex) or locking. Only a new value takes the lock, and the combined text is
+    // rebuilt there, so that the name and the version can never disagree.
+    private readonly ConcurrentDictionary<string, bool> _suffixesSeen = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _librariesSeen = new(StringComparer.Ordinal);
+
+    // the libraries layered over this one, by sanitised name (see AddLibrary); combined in name order on each change,
+    // so that the name and the version list them in the same order
+    private readonly Dictionary<string, string> _libraries = new(StringComparer.Ordinal);
     private string _librariesNames = "", _librariesVersions = "";
 
     /// <summary>Report a library layered over this one, by name and version, on every connection.</summary>
@@ -27,17 +34,25 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
     /// </remarks>
     bool ILibraryRegistry.AddLibrary(string name, string version)
     {
-        name = SanitizeLibraryPart(name);
-        if (name.Length == 0) return false;
-        version = SanitizeLibraryPart(version);
-        if (version.Length == 0) version = "0";
+        if (name is null) return false;
+        if (_librariesSeen.ContainsKey(name)) return true; // the fast path: already reported, whatever the version
+
+        var cleanName = SanitizeLibraryPart(name);
+        if (cleanName.Length == 0) return false;
+        var cleanVersion = SanitizeLibraryPart(version);
+        if (cleanVersion.Length == 0) cleanVersion = "0";
 
         lock (_libraries)
         {
-            if (_libraries.ContainsKey(name)) return true; // already reported; a different version is not a change
-            _libraries.Add(name, version);
-            Volatile.Write(ref _librariesNames, "/" + string.Join("/", _libraries.Keys));
-            Volatile.Write(ref _librariesVersions, "/" + string.Join("/", _libraries.Values));
+            _librariesSeen.TryAdd(name, true);
+
+            // two spellings can sanitise alike ("A B", "A-B"): the first one reported wins
+            if (_libraries.ContainsKey(cleanName)) return true;
+            _libraries.Add(cleanName, cleanVersion);
+
+            var names = _libraries.Keys.OrderBy(static n => n, StringComparer.Ordinal).ToArray();
+            Volatile.Write(ref _librariesNames, "/" + string.Join("/", names));
+            Volatile.Write(ref _librariesVersions, "/" + string.Join("/", names.Select(n => _libraries[n])));
         }
 
         AnnounceLibrary(versionChanged: true);
@@ -68,13 +83,16 @@ public partial class ConnectionMultiplexer : ILibraryRegistry
     public void AddLibraryNameSuffix(string suffix)
     {
         if (string.IsNullOrWhiteSpace(suffix)) return; // trivial
+        if (_suffixesSeen.ContainsKey(suffix)) return; // the fast path: already cited
 
         // sanitize and re-check
+        var raw = suffix;
         suffix = ServerEndPoint.ClientInfoSanitize(suffix ?? "").Trim();
         if (string.IsNullOrWhiteSpace(suffix)) return; // trivial
 
         lock (_libraryNameSuffixHash)
         {
+            _suffixesSeen.TryAdd(raw, true);
             if (!_libraryNameSuffixHash.Add(suffix)) return; // already cited; nothing to do
 
             _libraryNameSuffixCombined = "-" + string.Join("-", _libraryNameSuffixHash.OrderBy(_ => _));

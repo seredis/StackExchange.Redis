@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using NSubstitute;
+using StackExchange.Redis.Availability;
 using StackExchange.Redis.Configuration;
 using Xunit;
 
@@ -151,6 +152,30 @@ public class LibraryIdentityTests(ITestOutputHelper output) : TestBase(output)
         foreach (var endpoint in conn.GetEndPoints()) await conn.GetServer(endpoint).PingAsync();
         Assert.True(conn.TryAddLibrary("Lib", "1.0"));
         await ReportsAsync(conn, "SE.Redis/Lib", $"{Version}/1.0", atLeast: conn.GetEndPoints().Length);
+    }
+
+    // a connection group tells every member, and replays what it was told to a member added later
+    [Fact]
+    public async Task AGroupTellsMembersAddedLater()
+    {
+        using var server0 = new InProcessTestServer(Output);
+        using var server1 = new InProcessTestServer(Output);
+        var m0 = new ConnectionGroupMember(server0.GetClientConfig(), "m0");
+        await using var group = await ConnectionMultiplexer.ConnectGroupAsync([m0]);
+
+        Assert.True(group.TryAddLibrary("Lib", "1.0"));
+        group.AddLibraryNameSuffix("dc");
+        Assert.True(group.TryAddLibrary("Lib", "2.0")); // a repeat: true, and the first version stays
+
+        var m1 = new ConnectionGroupMember(server1.GetClientConfig(), "m1");
+        await group.AddAsync(m1);
+
+        foreach (var member in new[] { m0, m1 })
+        {
+            var muxer = (ConnectionMultiplexer)member.Multiplexer;
+            Assert.Equal("SE.Redis/Lib-dc", muxer.GetFullLibraryName());
+            Assert.Equal($"{Version}/1.0", muxer.GetFullLibraryVersion());
+        }
     }
 
     // a multiplexer this library did not make cannot report one, and says so rather than throwing
