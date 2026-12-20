@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net;
 using System.Threading;
@@ -376,7 +375,7 @@ namespace StackExchange.Redis
         /// pair has no slots at all and still has to answer <see cref="CommandFlags.PreferReplica"/>, and a
         /// keyless command in a cluster has no slot to look the answer up by.
         /// </remarks>
-        private readonly ConcurrentDictionary<EndPoint, RespEndpointRole> _roles = new();
+        private readonly SparseConcurrentMap<EndPoint, RespEndpointRole> _roles = new();
 
         /// <summary>The endpoints known to be replicas, for choosing one without a slot.</summary>
         /// <remarks>
@@ -396,7 +395,10 @@ namespace StackExchange.Redis
         internal bool WantsRoles { get; set; }
 
         /// <summary>Whether anything is known about any endpoint's role.</summary>
-        /// <remarks>False means "defer to whoever does know" rather than "there are no replicas".</remarks>
+        /// <remarks>
+        /// False means "defer to whoever does know" rather than "there are no replicas". Asked per keyless
+        /// <see cref="CommandFlags.PreferAny"/> command, hence a map whose emptiness is a single read.
+        /// </remarks>
         internal bool HasRoles => !_roles.IsEmpty;
 
         /// <summary>What role an endpoint plays, as far as anyone has said.</summary>
@@ -423,7 +425,9 @@ namespace StackExchange.Redis
         /// the reading side changes.
         /// </para>
         /// </remarks>
-        private readonly ConcurrentDictionary<EndPoint, bool> _unselectable = new();
+        // a SparseConcurrentMap, not a ConcurrentDictionary: HasUnselectable is asked per routed command, and an empty
+        // ConcurrentDictionary answers IsEmpty by taking every one of its locks
+        private readonly SparseConcurrentMap<EndPoint, bool> _unselectable = new();
 
         /// <summary>Whether an endpoint may be chosen for new work.</summary>
         /// <param name="endpoint">The endpoint.</param>
@@ -447,8 +451,10 @@ namespace StackExchange.Redis
         internal const int LoadingProbeIntervalMilliseconds = 2000;
 
         // endpoint => the Environment.TickCount at which it may be selected again; empty in the common case, so
-        // the selectability check costs one IsEmpty read until a replica has actually said -LOADING
-        private readonly ConcurrentDictionary<EndPoint, int> _loadingUntil = new();
+        // the selectability check costs one read until a replica has actually said -LOADING. That read is why this
+        // is a SparseConcurrentMap: IsSelectable runs per routed command, and an empty ConcurrentDictionary answers
+        // IsEmpty by taking every one of its locks (38% of concurrent throughput, from 4.0.183 to 4.0.0-rc1)
+        private readonly SparseConcurrentMap<EndPoint, int> _loadingUntil = new();
 
         /// <summary>Leave a replica that answered <c>-LOADING</c> out of selection for a probe interval.</summary>
         /// <param name="endpoint">The replica.</param>
@@ -459,7 +465,7 @@ namespace StackExchange.Redis
         internal void SuppressWhileLoading(EndPoint endpoint)
         {
             if (endpoint is null) return;
-            _loadingUntil[endpoint] = unchecked(Environment.TickCount + LoadingProbeIntervalMilliseconds);
+            _loadingUntil.Set(endpoint, unchecked(Environment.TickCount + LoadingProbeIntervalMilliseconds));
         }
 
         private bool IsLoadingSuppressed(EndPoint endpoint)
@@ -468,7 +474,7 @@ namespace StackExchange.Redis
             if (unchecked(Environment.TickCount - until) < 0) return true;
 
             // expired: remove THIS entry only, so a refresh that raced in is kept
-            ((ICollection<KeyValuePair<EndPoint, int>>)_loadingUntil).Remove(new KeyValuePair<EndPoint, int>(endpoint, until));
+            _loadingUntil.TryRemove(endpoint, until);
             return false;
         }
 
@@ -480,7 +486,7 @@ namespace StackExchange.Redis
             if (endpoint is null) return;
 
             if (selectable) _unselectable.TryRemove(endpoint, out _);
-            else _unselectable[endpoint] = true;
+            else _unselectable.Set(endpoint, true);
         }
 
         /// <summary>Told whenever a role is learned or changes, so the answer does not stay in here.</summary>
@@ -515,7 +521,7 @@ namespace StackExchange.Redis
             if (endpoint is null || role == RespEndpointRole.Unknown) return;
 
             if (_roles.TryGetValue(endpoint, out var existing) && existing == role) return;
-            _roles[endpoint] = role;
+            _roles.Set(endpoint, role);
             RoleLearned?.Invoke(endpoint, role == RespEndpointRole.Replica);
 
             lock (_roles)

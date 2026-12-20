@@ -1609,7 +1609,7 @@ namespace StackExchange.Redis
             // the worker is written too late to be seen by the thing it exists to hold back.
             if (holdPublishes)
             {
-                _settling[endpoint] = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _settling.Set(endpoint, new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
             }
 
             ThreadPool.QueueUserWorkItem(
@@ -1668,7 +1668,8 @@ namespace StackExchange.Redis
             public bool HoldsPublishes => holdPublishes;
         }
 
-        private readonly ConcurrentDictionary<EndPoint, TaskCompletionSource<bool>> _settling = new();
+        // asked IsEmpty on every publish (SubscriptionsSettling) and empty nearly always: see SparseConcurrentMap
+        private readonly SparseConcurrentMap<EndPoint, TaskCompletionSource<bool>> _settling = new();
 
         /// <summary>Release anything held back waiting for this endpoint's subscriptions.</summary>
         /// <param name="endpoint">The endpoint whose subscriptions are back on the wire.</param>
