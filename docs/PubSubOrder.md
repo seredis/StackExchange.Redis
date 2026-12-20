@@ -23,3 +23,10 @@ multiplexer.GetSubscriber().Subscribe("messages", (channel, message) => {
     Console.WriteLine((string)message);
 });
 ```
+
+Delivery around a reconnect
+---
+
+Redis pub/sub is fire-and-forget: a message published while the client is disconnected is not delivered later. When the connection comes back, the client restores its subscriptions by itself, so you don't need to subscribe again; anything published in the gap is lost. If you need every message, use [streams](Streams) instead.
+
+If your code subscribes to a channel at the same moment the client is restoring the subscription to it after a reconnect, a message on that channel can briefly be delivered twice. Handlers that can't tolerate an occasional duplicate should de-duplicate, for example by an ID carried in the message.

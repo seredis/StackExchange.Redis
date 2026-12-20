@@ -28,7 +28,9 @@ This will connect to a single server on the local machine using the default redi
 var conn = ConnectionMultiplexer.Connect("redis0:6380,redis1:6380,allowAdmin=true");
 ```
 
-If you specify a serviceName in the connection string, it will trigger sentinel mode. This example will connect to a sentinel server on the local machine
+Outside cluster and sentinel, the client only knows about the endpoints you list: it does not discover replicas from a primary's `INFO replication`. To send reads to a replica (with `CommandFlags.PreferReplica` or `DemandReplica`), list the replica's endpoint as well as the primary's; the client works out which is which and routes writes to the primary. This includes cloud deployments that expose a separate reader endpoint, such as ElastiCache with cluster mode disabled. With cluster or [sentinel](Sentinel), replicas are discovered for you.
+
+If you specify a serviceName in the connection string, it will trigger sentinel mode (see [Sentinel](Sentinel) for a usage guide). This example will connect to a sentinel server on the local machine
 using the default sentinel port (26379), discover the current primary server for the `myprimary` service and return a managed connection
 pointing to that primary server that will automatically be updated if the primary changes:
 
@@ -254,7 +256,7 @@ If the user you're connecting to Redis with is limited, it still needs to have c
 - (Optional) `SUBSCRIBE` to observe change events
 - (Optional) `CONFIG` to get/understand settings
 - (Optional) `CLUSTER` to get cluster nodes
-- (Optional) `SENTINEL` only for Sentinel servers
+- (Optional) `SENTINEL` only for Sentinel servers; see [Sentinel permissions](Sentinel#permissions) for a minimal sentinel ACL
 - (Optional) `GET` to determine tie breakers
 - (Optional) `SET` (_only_ if `INFO` is disabled) to see if we're writable
  

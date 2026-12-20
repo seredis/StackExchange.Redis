@@ -313,7 +313,7 @@ namespace StackExchange.Redis
         /// </summary>
         /// <param name="x">The first <see cref="RedisKey"/> to add.</param>
         /// <param name="y">The second <see cref="RedisKey"/> to add.</param>
-        [Obsolete("Prefer WithPrefix")]
+        [Obsolete("Prefer Prepend or Append, or IDatabase.WithKeyPrefix to prefix every key a database uses")]
         public static RedisKey operator +(RedisKey x, RedisKey y) =>
             new RedisKey(ConcatenateBytes(x.KeyPrefix, x.KeyValue, y.KeyPrefix), y.KeyValue);
 

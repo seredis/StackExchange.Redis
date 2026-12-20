@@ -23,6 +23,9 @@
 - title: Client-side geographic failover
   url: /Failover
   section: Getting started
+- title: Sentinel
+  url: /Sentinel
+  section: Getting started
 - title: Pipelines and multiplexers
   url: /PipelinesMultiplexers
   section: Getting started

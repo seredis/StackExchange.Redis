@@ -72,6 +72,8 @@ How to configure this setting:
    - The `ThreadPoolMinThreads` MSBuild property
    - The `System.Threading.ThreadPool.MinThreads` setting in your `runtimeconfig.json`
 
+**WCF services.** WCF runs service code on the IOCP thread pool, so a WCF service that blocks (on synchronous I/O, a wait, or sync-over-async) uses up the IOCP threads that redis replies need, and unrelated operations time out. Before raising the IOCP minimum, try moving the service onto the worker pool with the `WorkerThreadPoolBehaviorAttribute` described in [WCF service may scale up slowly under load](https://learn.microsoft.com/troubleshoot/developer/dotnet/wcf/service-scale-up-slowly); it addresses the cause rather than the symptom.
+
 Explanation for abbreviations appearing in exception messages
 ---
 By default Redis Timeout exception(s) includes useful information, which can help in understanding & diagnosing the timeouts. Some of the abbreviations are as follows:

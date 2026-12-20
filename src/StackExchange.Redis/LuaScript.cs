@@ -257,8 +257,9 @@ namespace StackExchange.Redis
         /// <summary>
         /// <para>Evaluates this LoadedLuaScript against the given database, extracting parameters for the passed in object if any.</para>
         /// <para>
-        /// This method sends the SHA1 hash of the ExecutableScript instead of the script itself.
-        /// If the script has not been loaded into the passed Redis instance, it will fail.
+        /// This method sends the SHA1 hash of the ExecutableScript (<c>EVALSHA</c>), loading the script first if the server is not known to hold it.
+        /// If the server answers <c>NOSCRIPT</c> (after a <c>SCRIPT FLUSH</c>, a restart or a failover), the script body is re-sent
+        /// automatically, so it does not fail if the script is missing from the passed Redis instance.
         /// </para>
         /// </summary>
         /// <param name="db">The redis database to evaluate against.</param>
@@ -275,8 +276,9 @@ namespace StackExchange.Redis
         /// <summary>
         /// <para>Evaluates this LoadedLuaScript against the given database, extracting parameters for the passed in object if any.</para>
         /// <para>
-        /// This method sends the SHA1 hash of the ExecutableScript instead of the script itself.
-        /// If the script has not been loaded into the passed Redis instance, it will fail.
+        /// This method sends the SHA1 hash of the ExecutableScript (<c>EVALSHA</c>), loading the script first if the server is not known to hold it.
+        /// If the server answers <c>NOSCRIPT</c> (after a <c>SCRIPT FLUSH</c>, a restart or a failover), the script body is re-sent
+        /// automatically, so it does not fail if the script is missing from the passed Redis instance.
         /// </para>
         /// </summary>
         /// <param name="db">The redis database to evaluate against.</param>
