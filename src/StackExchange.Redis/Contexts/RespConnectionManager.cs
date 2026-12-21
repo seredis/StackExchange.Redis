@@ -2397,7 +2397,14 @@ namespace StackExchange.Redis
                 }
             }
 
-            if (pending is null) return recycled;
+            // leased connections: the pooled ones are re-authenticated here and awaited; those in use get AUTH queued on
+            // their own connection and are counted as issued, since one may be blocked for as long as its caller asked
+            foreach (var pair in _leasePools)
+            {
+                recycled += pair.Value.Reauthenticate(executor => SendAuthAsync(executor, user, password, flags), pending ??= new());
+            }
+
+            if (pending is null || pending.Count == 0) return recycled;
 
             var succeeded = recycled;
             Exception? firstFailure = null;
@@ -2436,6 +2443,20 @@ namespace StackExchange.Redis
         /// </remarks>
         internal void MirrorAuthToSubscription(EndPoint endpoint, string command, ICollection<object>? args, CommandFlags flags)
         {
+            if (endpoint is not null && LeasePoolIfCreated(endpoint) is { } leases)
+            {
+                // the same AUTH, onto that server's leased connections; nothing awaits it, as nothing awaits the subscription's
+                var leaseArgs = args is null || args.Count == 0 ? [] : new object[args.Count];
+                args?.CopyTo(leaseArgs, 0);
+                leases.Reauthenticate(
+                    executor => RespAdHoc.ExecuteAsync(
+                        new RespContext(_multiplexer.CommandMap, database: -1).WithExecutor(executor),
+                        command,
+                        leaseArgs,
+                        flags | CommandFlagsInternal.InternalCallFlag).AsTask(),
+                    awaited: null);
+            }
+
             if (endpoint is null
                 || !_subscriptions.TryGetValue(endpoint, out var subscription)
                 || !subscription.IsConnectedNow
@@ -2480,7 +2501,7 @@ namespace StackExchange.Redis
             => (_protocols.TryGetValue(endpoint, out var negotiated) && negotiated >= RedisProtocol.Resp3)
                 || (_multiplexer.GetSubscriptionsCount() == 0 && _multiplexer.GetRetiringSubscriptionsCount() == 0);
 
-        private Task SendAuthAsync(RespEndpointExecutor executor, string? user, string password, CommandFlags flags)
+        private Task SendAuthAsync(RespExecutorBase executor, string? user, string password, CommandFlags flags)
         {
             return SendAsync();
 
@@ -2501,7 +2522,7 @@ namespace StackExchange.Redis
         }
 
         // a named type rather than a tuple: the library must not reference System.ValueTuple (see SanityCheckTests)
-        private readonly struct PendingAuth(Task task, EndPoint endpoint, ConnectionType type)
+        internal readonly struct PendingAuth(Task task, EndPoint endpoint, ConnectionType type)
         {
             public Task Task { get; } = task;
 

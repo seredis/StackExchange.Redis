@@ -163,7 +163,7 @@ and every place that tears down its own connections learns to include them:
 | multiplexer `Dispose`/`Close` | closed | closed; the command faults `RedisConnectionException(ConnectionDisposed)` |
 | maintenance `MOVING` handoff (`RecycleConnections`) | closed | closed after the drain cap; faults `RedisConnectionException(MaintenanceHandoff)` |
 | Active-Active switch (`MultiGroupMultiplexer.SetActive`) | closed | closed; faults `RedisConnectionException` |
-| re-authentication (token refresh) | closed (re-dialled on demand) | see open questions |
+| re-authentication (`ReauthenticateAsync`, or `AUTH` via `IServer.Execute`) | re-`AUTH`ed in place, out of the pool meanwhile; closed if refused | `AUTH` pipelined on it (after the block, if blocked); closed on release unless it was accepted |
 
 A blocking command is never re-run on another connection behind the caller's back: the first run may already have
 popped an item. They are `CommandRetryNever` today, and stay so.
@@ -222,8 +222,18 @@ The first cut differs from the sketch below in three places, all simplifications
 - **No command deadlines, and a weak-reference leak sweep** on the heartbeat, as described above.
 
 Not in the first cut: following a `MOVED`/`ASK` once (it surfaces as the error), the per-endpoint counts in
-`GetCounters()` and the status text, and lease passes in `RecycleConnections`, re-auth and the Active-Active and
+`GetCounters()` and the status text, and lease passes in `RecycleConnections` and the Active-Active and
 maintenance handoffs (a lease on a server that goes away fails its next command, and the caller takes a new one).
+
+- **Re-authentication reaches leases.** Each pool has a credential generation, and each leased connection records the
+  generation it last authenticated at (stamped at dial with the generation read *before* dialling, so a refresh during
+  the dial leaves it stale). A refresh bumps the generation, takes the pooled connections out of the pool, `AUTH`s them
+  (awaited, counted, put back only if accepted), and pipelines `AUTH` on every connection in use - counted as issued, not
+  awaited, because one may be blocked: Redis runs nothing from a blocked client until its block ends, so the `AUTH`
+  lands straight after the pop and before the caller's next command. Waking the block (`CLIENT UNBLOCK`) to re-auth
+  sooner would hand the caller a timeout they never asked for, so it is not done. A connection whose stamp is behind
+  the pool's when its lease is disposed is closed, never pooled. The same pass runs for an `AUTH` sent through
+  `IServer.Execute` (how the Azure extension refreshes an Entra token), re-sending the caller's own arguments.
 
 ## Implementation sketch
 
@@ -244,7 +254,7 @@ differ (there is no `RespLeaseExecutor`, and no executor capability). The pieces
    `CLIENT UNBLOCK` path on cancellation.
 4. **The registry, pool and cap** in `RespConnectionManager`: dispose, `RecycleConnections`, the Active-Active token,
    reauth and the heartbeat (idle pings, closing abandoned connections) each gain a lease pass; the
-   `MaxLeasedConnections` count, its first-come waiters, the leak finalizer, the counters and the failure message.
+   `MaxLeasedConnections` count, its waiters (roughly in arrival order, which `SemaphoreSlim` does in practice but does not promise), the leak finalizer, the counters and the failure message.
 5. **The surface**: `RespConnectionLease` and the two `LeaseConnectionAsync` entry points, `WaitAsync`/`WaitAofAsync`,
    the `Blocking*` methods and their `RedisCommand` entries (only `BLPOP`, `BRPOP`, `BRPOPLPUSH` exist today; `WAIT` and
    `WAITAOF` are new) via the `implement-resp-command` skill, the `CommandCoverage` ledger rows moving from `policy` to covered,
@@ -268,9 +278,9 @@ by the GA cut, it slips to 4.1 at no cost, for the same reason.
 
 ## Open questions
 
-- **Re-authentication.** Entra tokens expire, and some services close a connection whose token has expired. A connection
-  in the middle of a 30 second block cannot be re-`AUTH`ed. Options: re-`AUTH` pooled connections when a refresh is due
-  (they are idle by definition), and let one in use finish or fail. Needs a look at what Azure Managed Redis actually does.
+- **Re-authentication of a block that outlives the token.** Settled for everything else (see As built); what remains is
+  a block longer than the time between the refresh and the token's expiry, which only the server can end. Whether Azure
+  Managed Redis closes such a connection, or lets the blocked command finish, decides whether this needs more.
 - **Does `CLIENT UNBLOCK` exist everywhere we care about?** Redis 5+ has it; Valkey inherits it; Garnet and the proxies
   (Envoy, twemproxy - where blocking commands are disabled anyway) need checking. The discard fallback covers the rest,
   so this decides only how often a cancelled call costs a reconnect.

@@ -176,12 +176,15 @@ namespace StackExchange.Redis
             private readonly RespConnectionManager _owner;
             private readonly EndPoint _endpoint;
             private readonly int _max;
-            private readonly SemaphoreSlim _slots; // async waiters are served first come, first served
+            // Roughly in arrival order, NOT guaranteed: SemaphoreSlim keeps its async waiters in a queue and hands a released
+            // slot straight to the oldest (so a newcomer cannot barge in), but that is how it is built, not a documented
+            // contract, and the woken continuations still race on the thread pool. Nothing here depends on the order.
+            private readonly SemaphoreSlim _slots;
             private readonly CancellationTokenSource _closing = new();
             private readonly ConcurrentStack<IdleConnection> _idle = new();
             private readonly ConcurrentDictionary<long, Entry> _inUse = new();
             private long _nextId, _leaked;
-            private int _waiting;
+            private int _waiting, _authGeneration;
 
             internal LeasePool(RespConnectionManager owner, EndPoint endpoint)
             {
@@ -239,7 +242,17 @@ namespace StackExchange.Redis
                 RespConnection? connection = null;
                 try
                 {
-                    connection = TakeIdle() ?? await _owner.DialLeaseAsync(_endpoint, linked.Token).ConfigureAwait(false);
+                    // read BEFORE dialling: a re-authentication that lands during the dial leaves this connection stamped
+                    // older than the pool, so it is closed on release rather than pooled on credentials it may not have
+                    var generation = Volatile.Read(ref _authGeneration);
+                    connection = TakeIdle();
+                    if (connection is null)
+                    {
+                        var dialled = await _owner.DialLeaseAsync(_endpoint, linked.Token).ConfigureAwait(false);
+                        dialled.AuthGeneration = generation;
+                        connection = dialled;
+                    }
+
                     if (_closing.IsCancellationRequested) throw Disposed();
 
                     // the database the lease was asked for, NOT the one a pooled connection was left on: whether a SELECT is
@@ -274,6 +287,7 @@ namespace StackExchange.Redis
                 var connection = executor.DetachLeased();
                 if (clean
                     && connection is { IsClosed: false, PendingCount: 0 }
+                    && IsCurrent(connection)
                     && !_closing.IsCancellationRequested
                     && _idle.Count < _max)
                 {
@@ -291,11 +305,129 @@ namespace StackExchange.Redis
             {
                 while (_idle.TryPop(out var idle))
                 {
-                    if (!idle.Connection.IsClosed && idle.Connection.PendingCount == 0) return idle.Connection;
+                    if (!idle.Connection.IsClosed && idle.Connection.PendingCount == 0 && IsCurrent(idle.Connection)) return idle.Connection;
                     _ = idle.Connection.DisposeAsync();
                 }
 
                 return null;
+            }
+
+            /// <summary>Whether a connection has authenticated with the pool's current credentials.</summary>
+            private bool IsCurrent(RespConnection connection)
+                => connection is not RespClientConnection client || client.AuthGeneration == Volatile.Read(ref _authGeneration);
+
+            /// <summary>
+            /// New credentials: re-authenticate the pooled connections now, and queue <c>AUTH</c> on those in use.
+            /// </summary>
+            /// <param name="send">Sends the <c>AUTH</c> through an executor over one connection.</param>
+            /// <param name="awaited">
+            /// Where the pooled connections' <c>AUTH</c>s go for the caller to await; null to observe them here (an ad-hoc
+            /// <c>AUTH</c> mirrored from <c>IServer</c>, which nothing awaits).
+            /// </param>
+            /// <returns>How many in-use leases had <c>AUTH</c> queued: issued, not awaited.</returns>
+            /// <remarks>
+            /// <para>
+            /// <b>Pooled connections</b> are taken out of the pool while they authenticate, so that no lease gets one
+            /// half-way, and go back only if the server accepted it; one that refuses is closed, and the next lease dials
+            /// with the configured credentials.
+            /// </para>
+            /// <para>
+            /// <b>A connection in use</b> gets the <c>AUTH</c> pipelined on it like any command, between the caller's own.
+            /// If it is blocked (a <c>BLPOP</c>, say), the server runs the <c>AUTH</c> as soon as the block ends, before
+            /// anything the caller sends next. That is as soon as the server allows: it will not run a command from a
+            /// blocked client, and waking the block would hand the caller a timeout they did not ask for. So it is not
+            /// awaited - it may take as long as the caller's block - and a failure is logged. Either way the connection is
+            /// stamped only when the server accepts, and one still unstamped when its lease is disposed is closed, not
+            /// pooled.
+            /// </para>
+            /// </remarks>
+            internal int Reauthenticate(Func<RespExecutorBase, Task> send, List<PendingAuth>? awaited)
+            {
+                var generation = Interlocked.Increment(ref _authGeneration);
+
+                List<IdleConnection>? pooled = null;
+                while (_idle.TryPop(out var idle))
+                {
+                    (pooled ??= new()).Add(idle);
+                }
+                if (pooled is not null)
+                {
+                    foreach (var idle in pooled)
+                    {
+                        var task = ReauthenticateIdleAsync(idle.Connection, send, generation);
+                        if (awaited is not null)
+                        {
+                            awaited.Add(new(task, _endpoint, ConnectionType.Interactive));
+                        }
+                        else
+                        {
+                            _ = Observe(task);
+                        }
+                    }
+                }
+
+                var issued = 0;
+                foreach (var pair in _inUse)
+                {
+                    if (!pair.Value.Lease.TryGetTarget(out var lease)
+                        || lease.Executor.LeasedConnection is not RespClientConnection { IsClosed: false } connection)
+                    {
+                        continue;
+                    }
+
+                    _ = Observe(ReauthenticateInUseAsync(lease.Executor, connection, send, generation));
+                    issued++;
+                }
+
+                return issued;
+            }
+
+            private async Task ReauthenticateIdleAsync(RespConnection connection, Func<RespExecutorBase, Task> send, int generation)
+            {
+                try
+                {
+                    if (connection.IsClosed) throw new RedisConnectionException(ConnectionFailureType.SocketClosed, CommandFlags.None, "The pooled connection was closed.", null, CommandStatus.WaitingToBeSent);
+                    await send(new RespConnectionExecutor(connection, 0)).ConfigureAwait(false);
+                }
+                catch
+                {
+                    _ = connection.DisposeAsync();
+                    throw;
+                }
+
+                Stamp(connection, generation);
+                if (!_closing.IsCancellationRequested && _idle.Count < _max && IsCurrent(connection))
+                {
+                    _idle.Push(new IdleConnection(connection, Environment.TickCount));
+                }
+                else
+                {
+                    _ = connection.DisposeAsync(); // closing, full, or a newer generation arrived while this one authenticated
+                }
+            }
+
+            private static async Task ReauthenticateInUseAsync(RespEndpointExecutor executor, RespConnection connection, Func<RespExecutorBase, Task> send, int generation)
+            {
+                await send(executor).ConfigureAwait(false);
+                Stamp(connection, generation);
+            }
+
+            /// <summary>Record an accepted <c>AUTH</c>; never moves a connection backwards past a newer one.</summary>
+            private static void Stamp(RespConnection connection, int generation)
+            {
+                if (connection is RespClientConnection client && client.AuthGeneration < generation) client.AuthGeneration = generation;
+            }
+
+            private async Task Observe(Task task)
+            {
+                try
+                {
+                    await task.ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _owner._multiplexer.Logger?.LogWarningReauthenticateFailed(ex, $"{Format.ToString(_endpoint)}/leased");
+                }
             }
 
             /// <summary>The heartbeat's pass: leaks, and idle connections past their time. Commands on a lease are not timed out.</summary>

@@ -44,6 +44,9 @@ namespace StackExchange.Redis
         private readonly RespConnectionManager.LeasePool? _pool; // null for a borrowed view, which owns nothing
         private readonly long _id;
         private readonly RespEndpointExecutor _executor;
+
+        /// <summary>The executor over this lease's connection, for the pool's own traffic (re-authentication).</summary>
+        internal RespEndpointExecutor Executor => _executor;
         private readonly RespContext _template;
         private int _disposed;
 

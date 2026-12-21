@@ -477,6 +477,14 @@ namespace StackExchange.Redis
 
         internal int CurrentDatabase { get; set; }
 
+        /// <summary>Which of its pool's credential generations a leased connection last authenticated at.</summary>
+        /// <remarks>
+        /// Only leased connections use it: a shared connection is re-authenticated in place and redialled with the current
+        /// credentials, so it never needs to know. A lease pool compares this with its own generation to tell a pooled
+        /// connection that missed a re-authentication from one that did not.
+        /// </remarks>
+        internal int AuthGeneration { get; set; }
+
         /// <inheritdoc/>
         protected override bool TryHandOff(ReadOnlySpan<byte> frame, IRespMessage message)
         {

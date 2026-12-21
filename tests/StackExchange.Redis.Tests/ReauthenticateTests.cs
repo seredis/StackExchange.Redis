@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,7 +23,11 @@ public class ReauthenticateTests(ITestOutputHelper log)
     private sealed class AuthCountingServer(ITestOutputHelper log, EndPoint? endpoint = null) : InProcessTestServer(log, endpoint)
     {
         private int _authCommands, _subscriberAuthCommands;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, int> _authsByClient = new();
         public int AuthCommands => Volatile.Read(ref _authCommands);
+
+        /// <summary>How many <c>AUTH</c>s arrived on one client connection, by its <c>CLIENT ID</c>.</summary>
+        public int AuthsFor(long clientId) => _authsByClient.TryGetValue((int)clientId, out var n) ? n : 0;
 
         /// <summary>
         /// <c>AUTH</c> commands that arrived on a connection with live subscriptions - the connection that
@@ -36,11 +41,16 @@ public class ReauthenticateTests(ITestOutputHelper log)
         /// </summary>
         public bool RejectSubscriberAuth { get; set; }
 
+        /// <summary>Refuse every <c>AUTH</c>, to simulate a refresh the server does not accept.</summary>
+        public bool RejectAllAuth { get; set; }
+
         public override TypedRedisValue Execute(RedisClient client, in RedisRequest request)
         {
             if (request.Count > 0 && string.Equals(request.GetString(0), "auth", StringComparison.OrdinalIgnoreCase))
             {
                 Interlocked.Increment(ref _authCommands);
+                _authsByClient.AddOrUpdate(client.Id, 1, static (_, n) => n + 1);
+                if (RejectAllAuth) return TypedRedisValue.Error("ERR simulated AUTH failure");
                 if (client.IsSubscriber)
                 {
                     Interlocked.Increment(ref _subscriberAuthCommands);
@@ -591,4 +601,120 @@ public class ReauthenticateTests(ITestOutputHelper log)
             await Assert.ThrowsAsync<RedisServerException>(() => conn.ReauthenticateAsync());
         }
     }
+
+    // leased connections (SER104): not in the core's endpoint or subscription maps, so re-authentication has to reach
+    // them separately - a lease held across an Entra ID token refresh would otherwise keep the expiring token
+
+    private static RespConnectionManager.LeasePool Pool(ConnectionMultiplexer conn)
+        => conn.Connections.LeasePoolIfCreated(conn.GetEndPoints().Single()) ?? throw new InvalidOperationException("No lease pool");
+
+    /// <summary>How many AUTHs one re-authentication sends with no leases: the multiplexer's own connections.</summary>
+    private static async Task<int> BaselineAsync(AuthCountingServer server, ConnectionMultiplexer conn)
+    {
+        var before = server.AuthCommands;
+        var count = await conn.ReauthenticateAsync();
+        Assert.Equal(count, server.AuthCommands - before);
+        return count;
+    }
+
+    [Fact]
+    public async Task APooledLeasedConnectionIsReauthenticatedAndStaysPooled()
+    {
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3);
+        using (server)
+        await using (conn)
+        {
+            var baseline = await BaselineAsync(server, conn);
+            await (await conn.LeaseConnectionAsync(conn.GetEndPoints().Single())).DisposeAsync();
+            Assert.Equal(1, Pool(conn).Idle);
+
+            var before = server.AuthCommands;
+            Assert.Equal(baseline + 1, await conn.ReauthenticateAsync()); // awaited: the server accepted it
+            Assert.Equal(baseline + 1, server.AuthCommands - before);
+            Assert.Equal(1, Pool(conn).Idle); // back in the pool, not closed
+
+            await using var again = await conn.LeaseConnectionAsync(conn.GetEndPoints().Single());
+            Assert.Equal(0, Pool(conn).Idle); // and it is the one the next lease gets
+        }
+    }
+
+    [Fact]
+    public async Task ALeaseInUseGetsAuthQueuedAndIsPooledAfterwards()
+    {
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3);
+        using (server)
+        await using (conn)
+        {
+            var baseline = await BaselineAsync(server, conn);
+            var lease = await conn.LeaseConnectionAsync(conn.GetEndPoints().Single());
+
+            var before = server.AuthCommands;
+            Assert.Equal(baseline + 1, await conn.ReauthenticateAsync()); // counted as issued
+            await lease.Server.Raw.SendAsync<RedisValue>($"{RedisCommand.PING}"); // in order: behind the AUTH
+            Assert.Equal(baseline + 1, server.AuthCommands - before);
+
+            await lease.DisposeAsync();
+            Assert.Equal(1, Pool(conn).Idle); // it authenticated at the current generation, so it is reusable
+        }
+    }
+
+    [Fact]
+    public async Task ALeaseThatMissedTheNewCredentialsIsClosedNotPooled()
+    {
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3);
+        using (server)
+        await using (conn)
+        {
+            var lease = await conn.LeaseConnectionAsync(conn.GetEndPoints().Single());
+            server.RejectAllAuth = true; // the refresh fails on every connection
+            try
+            {
+                await conn.ReauthenticateAsync(); // the in-use lease counts as issued, so this need not throw
+            }
+            catch (RedisServerException)
+            {
+            }
+
+            server.RejectAllAuth = false;
+            await Poll.UntilAsync(() => false, timeoutMilliseconds: 200, pollMilliseconds: 50); // let the lease's AUTH reply land
+
+            await lease.DisposeAsync();
+            Assert.Equal(0, Pool(conn).Idle); // not stamped with the new generation: closed, so the next lease dials fresh
+        }
+    }
+
+    [Fact]
+    public async Task AnAdHocAuthThroughIServerReachesLeasedConnections()
+    {
+        var (server, conn) = await ConnectAsync(RedisProtocol.Resp3);
+        using (server)
+        await using (conn)
+        {
+            var endpoint = conn.GetEndPoints().Single();
+            var target = conn.GetServer(endpoint);
+            static Task<long> IdOf(RespConnectionLease lease) => lease.Server.Raw.SendAsync<long>($"{RedisCommand.CLIENT}{(RedisValue)"ID"}").AsTask();
+
+            var held = await conn.LeaseConnectionAsync(endpoint);
+            var spare = await conn.LeaseConnectionAsync(endpoint);
+            var heldId = await IdOf(held);
+            var spareId = await IdOf(spare);
+            await spare.DisposeAsync();
+            Assert.Equal(1, Pool(conn).Idle);
+
+            var heldBefore = server.AuthsFor(heldId);
+            var spareBefore = server.AuthsFor(spareId);
+            await target.ExecuteAsync("AUTH", Password);
+
+            await IdOf(held); // in order on the held lease: behind its AUTH
+            Assert.Equal(heldBefore + 1, server.AuthsFor(heldId));
+            Assert.True(
+                await Poll.UntilAsync(() => server.AuthsFor(spareId) == spareBefore + 1, timeoutMilliseconds: 10_000, pollMilliseconds: 20),
+                "the pooled leased connection was not re-authenticated");
+            Assert.True(await Poll.UntilAsync(() => Pool(conn).Idle == 1, timeoutMilliseconds: 10_000, pollMilliseconds: 20)); // and put back
+
+            await held.DisposeAsync();
+            Assert.Equal(2, Pool(conn).Idle);
+        }
+    }
 }
+

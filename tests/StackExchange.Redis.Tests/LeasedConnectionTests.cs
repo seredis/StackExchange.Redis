@@ -231,6 +231,43 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         Assert.Equal("four", (string?)await third.Database.Strings.GetAsync(key));
     }
 
+    /// <summary>
+    /// Re-authentication reaches a lease that is blocked: the server will not run a command from a blocked client, so the
+    /// AUTH runs as soon as the pop returns, before anything the caller sends next. Observed by changing USER, which
+    /// <c>ACL WHOAMI</c> reports.
+    /// </summary>
+    [Fact]
+    public async Task ABlockedLeaseIsReauthenticatedWhenItsBlockEnds()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        if (muxer.GetServer(muxer.GetEndPoints().Single()).Version < RedisFeatures.v6_0_0) Assert.Skip("ACL needs 6.0");
+        var user = "lease-reauth-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        const string password = "lease-reauth-pw";
+        var admin = db.Raw;
+        await admin.SendAsync<RedisValue>($"{LeaseDocCommands.Acl}{(RedisValue)"SETUSER"}{(RedisValue)user}{(RedisValue)"on"}{(RedisValue)(">" + password)}{(RedisValue)"~*"}{(RedisValue)"&*"}{(RedisValue)"+@all"}");
+        try
+        {
+            RedisKey key = Me();
+            await db.Keys.DeleteAsync(key);
+            await using var lease = await db.LeaseConnectionAsync(key);
+            var popping = lease.Database.Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(10));
+            await Task.Delay(200); // in the block
+
+            muxer.RawConfig.User = user;
+            muxer.RawConfig.Password = password;
+            await muxer.ReauthenticateAsync(); // returns without waiting for the blocked lease
+
+            await db.Lists.RightPushAsync(key, "x");
+            Assert.Equal("x", (string?)(await popping).Values.Single());
+            Assert.Equal(user, (string?)await lease.Server.Raw.SendAsync<RedisValue>($"{LeaseDocCommands.Acl}{(RedisValue)"WHOAMI"}"));
+        }
+        finally
+        {
+            await admin.SendAsync<RedisValue>($"{LeaseDocCommands.Acl}{(RedisValue)"DELUSER"}{(RedisValue)user}");
+        }
+    }
+
     [Fact]
     public async Task ALeaseFromALeaseIsTheSameConnectionAndOwnsNothing()
     {
@@ -454,6 +491,9 @@ internal static partial class LeaseDocCommands
 {
     [Resp("BLMOVE")]
     internal static partial RespCommand BlMove { get; }
+
+    [Resp("ACL")]
+    internal static partial RespCommand Acl { get; }
 
     [Resp("RIGHT", "LEFT")]
     internal static partial RespFragment RightLeft { get; }

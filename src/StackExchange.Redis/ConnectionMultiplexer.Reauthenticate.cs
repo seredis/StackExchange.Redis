@@ -33,6 +33,11 @@ public partial class ConnectionMultiplexer
     /// failed connection authenticates with the configured credentials when it next reconnects. The returned task
     /// only faults if connections were attempted and none succeeded.
     /// </para>
+    /// <para>
+    /// Leased connections (<c>LeaseConnectionAsync</c> and the <c>Blocking*</c> methods) are included: pooled ones are
+    /// re-authenticated before this returns; one in use has <c>AUTH</c> queued on it and is counted as issued, without
+    /// waiting, since it may be blocked for as long as its caller asked.
+    /// </para>
     /// </remarks>
     /// <param name="options">Controls how connections that cannot be re-authenticated in place are treated;
     /// see <see cref="ReauthenticateOptions.AllowReconnect"/>.</param>
