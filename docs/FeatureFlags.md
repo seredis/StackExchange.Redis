@@ -32,6 +32,7 @@ Setting a flag with `true` (or `1`/`true`/`yes` in the environment) puts it back
 | `CombineWrites` | off | Experimental: a send that finds the write lock busy leaves its command for the lock holder to write. |
 | `InlineSends` | on | A caller whose request is alone in flight sends it itself, rather than waking the writer. |
 | `LargeReceiveBuffer` | on, Windows only | Gives TCP sockets a fixed receive buffer: 1MiB, or the flag's value in bytes; see below. |
+| `BatchCompletions` | off | Runs the continuations one read completes as a few thread-pool work items rather than one each: 8 per work item, or the flag's value; see below. .NET 8 and later. |
 
 ## `LargeReceiveBuffer`
 
@@ -58,3 +59,32 @@ options.BeforeSocketConnect = (endpoint, connectionType, socket) => socket.Recei
 ```
 
 Unix domain sockets are never affected.
+
+## `BatchCompletions`
+
+A reply's continuation - the code after your `await` - never runs on the thread that reads the socket, so each one
+is queued to the thread-pool as its own work item. A busy connection completes dozens of replies per read, and each
+work item can wake a pool thread that runs one short continuation and then spins, idle, before it sleeps again; with
+many concurrent callers that spinning is a large part of the client's CPU. With this flag on, the continuations one
+read completes are queued in chunks, and a pool thread runs a chunk's continuations one after another. They still
+never run on the reader.
+
+Measured against Garnet with 64 concurrent callers, CPU per operation, throughput in brackets:
+
+| | `INCR` | `GET` 1KiB | `GET` 8KiB |
+| --- | ---: | ---: | ---: |
+| Linux (Docker Desktop VM), off | 9.5us | 12.3us | 32.6us |
+| Linux (Docker Desktop VM), on | 7.5us (-2%) | 11.1us (-3%) | 25.5us (+9%) |
+| Windows, off | 6.4us | 7.3us | 15.8us |
+| Windows, on, with `SingleReadLoop` | 4.0us (+3%) | 5.1us (+4%) | 13.7us (+4%) |
+
+A caller with one request at a time completes one reply per read, so there is nothing to batch, and it is unaffected.
+
+The cost is that continuations in one chunk share a thread: one that blocks - synchronously waiting on another task,
+say - holds up the rest of its chunk until a watchdog gives the chunk another thread, which takes 50-100ms. Only
+continuations the thread-pool would have run anyway are batched; one that resumes on a captured
+`SynchronizationContext` or `TaskScheduler` is dispatched as before.
+
+On Windows, an application that sets `System.Threading.ThreadPool.UseWindowsThreadPool` does not need this flag,
+and is better off without it: that thread-pool does not spin the same way, and there the flag measured 5-15% slower.
+
