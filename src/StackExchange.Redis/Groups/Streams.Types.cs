@@ -197,12 +197,22 @@ public static partial class Streams
         /// <summary>Read a multi-stream read reply from a payload.</summary>
         /// <param name="payload">The reply's bytes, with one reference already taken on this reply's behalf.</param>
         /// <remarks><inheritdoc cref="RespRangeReply(RespPayload)" path="/remarks"/></remarks>
-        public RespMultiReadReply(RespPayload payload) : base(payload)
+        public RespMultiReadReply(RespPayload payload) : this(payload, null)
         {
+        }
+
+        /// <summary>Read a multi-stream read reply sent through a context with a key prefix.</summary>
+        /// <param name="payload">The reply's bytes, with one reference already taken on this reply's behalf.</param>
+        /// <param name="keyPrefix">The context's key prefix, which <see cref="RespNamedStream.Key"/> and <see cref="ToArray"/> remove.</param>
+        internal RespMultiReadReply(RespPayload payload, byte[]? keyPrefix) : base(payload)
+        {
+            _keyPrefix = keyPrefix is { Length: > 0 } ? keyPrefix : null;
             var reader = GetReader();
             RespPairAggregate<RespNamedStream>.TryCaptureNext(
-                Payload, ref reader, RespNamedStream.Projection, allowJagged: true, out _streams);
+                Payload, ref reader, RespNamedStream.ProjectionFor(_keyPrefix), allowJagged: true, out _streams);
         }
+
+        private readonly byte[]? _keyPrefix;
 
         /// <summary>The streams that replied, in the order the server returned them.</summary>
         /// <exception cref="ObjectDisposedException">If this reply has already been disposed.</exception>
@@ -225,7 +235,8 @@ public static partial class Streams
         {
             var reader = GetReader();
             if (!reader.TryMoveNext()) return [];
-            return RespParsers.ParseRedisStreams(ref reader, reader.Prefix == RespPrefix.Map, allowJaggedFields: true);
+            var streams = RespParsers.ParseRedisStreams(ref reader, reader.Prefix == RespPrefix.Map, allowJaggedFields: true);
+            return KeyPrefixReplies.Unprefix(streams, _keyPrefix);
         }
 
         /// <inheritdoc/>
@@ -242,26 +253,56 @@ public static partial class Streams
     public readonly struct RespNamedStream
     {
         /// <summary>Captures a stream's name and entries; handed readers positioned before each.</summary>
-        internal static readonly RespReader.PairProjection<object?, RespNamedStream> Projection =
-            static (ref object? owner, ref RespReader first, ref RespReader second) =>
+        internal static readonly RespReader.PairProjection<object?, RespNamedStream> Projection = ProjectionFor(null);
+
+        /// <summary>The projection for a reply read through a context with this key prefix.</summary>
+        /// <remarks>
+        /// The prefix cannot travel as the projection's <c>owner</c>, which has to be the buffer the windows read from,
+        /// so a prefixed read gets its own projection (one allocation per prefixed reply; none otherwise).
+        /// </remarks>
+        internal static RespReader.PairProjection<object?, RespNamedStream> ProjectionFor(byte[]? keyPrefix)
+            => (ref object? owner, ref RespReader first, ref RespReader second) =>
             {
                 RespValue.TryCaptureNext(owner, ref first, out var name);
                 RespAggregate<RespStreamEntry>.TryCaptureNext(
                     owner, ref second, RespStreamEntry.Projection, out var entries);
-                return new RespNamedStream(name, entries);
+                return new RespNamedStream(name, entries, keyPrefix);
             };
 
         private readonly RespValue _name;
         private readonly RespAggregate<RespStreamEntry> _entries;
+        private readonly byte[]? _keyPrefix;
 
-        private RespNamedStream(RespValue name, RespAggregate<RespStreamEntry> entries)
+        private RespNamedStream(RespValue name, RespAggregate<RespStreamEntry> entries, byte[]? keyPrefix)
         {
             _name = name;
             _entries = entries;
+            _keyPrefix = keyPrefix;
         }
 
-        /// <summary>The stream's key, as the server spelled it.</summary>
+        /// <summary>The stream's key exactly as the server sent it: including the context's key prefix, if it has one.</summary>
+        /// <remarks>A window over the reply, so it costs nothing; <see cref="Key"/> is the key as the caller named it.</remarks>
         public RespValue Name => _name;
+
+        /// <summary>The stream's key as the caller named it: the context's key prefix, if any, removed.</summary>
+        /// <remarks>
+        /// Computed when read, not when the reply arrives: a <see cref="RedisKey"/> cannot point into the reply's pooled
+        /// buffer, so this copies the key's bytes (only those after the prefix) each time it is read. Use
+        /// <see cref="Name"/> to compare or inspect without copying. Null when the server named no stream.
+        /// </remarks>
+        public RedisKey Key
+        {
+            get
+            {
+                if (_name.IsNull) return RedisKey.Null;
+                if (_keyPrefix is { } prefix && _name.TryGetSpan(out var span) && span.StartsWith(prefix))
+                {
+                    return new RedisKey(null, span.Slice(prefix.Length).ToArray()); // the strict sub-span, copied once
+                }
+
+                return KeyPrefixReplies.Unprefix(_name.AsRedisKey(), _keyPrefix); // no prefix, a foreign key, or a streamed name
+            }
+        }
 
         /// <summary>The entries this stream answered with.</summary>
         public RespAggregate<RespStreamEntry> Entries => _entries;
@@ -276,7 +317,7 @@ public static partial class Streams
             var entries = _entries.ToArray();
             var result = new StreamEntry[entries.Length];
             for (var i = 0; i < entries.Length; i++) result[i] = entries[i].ToStreamEntry();
-            return new RedisStream(_name.AsRedisKey(), result);
+            return new RedisStream(Key, result);
         }
 
         /// <inheritdoc/>

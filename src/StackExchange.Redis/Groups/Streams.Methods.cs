@@ -882,7 +882,7 @@ public static partial class Streams
         CancellationToken cancellationToken = default)
     {
         var cmd = MultiReadCommand(streams.Context, positions, countPerStream, maxCount, maxSize);
-        return streams.Context.SendAsync(ref cmd, flags, MultiReadReplyHandler, cancellationToken);
+        return streams.Context.SendAsync(ref cmd, flags, MultiReadReplyHandlerFor(streams.Context), cancellationToken);
     }
 
     /// <inheritdoc cref="ReadAsync(RedisStreams, ReadOnlySpan{StreamPosition}, int?, int?, int?, CommandFlags, CancellationToken)"/>
@@ -969,7 +969,7 @@ public static partial class Streams
         CancellationToken cancellationToken = default)
     {
         var cmd = MultiReadGroupCommand(streams.Context, positions, group, consumer, countPerStream, noAck, claimMinIdleTime, maxCount, maxSize);
-        return streams.Context.SendAsync(ref cmd, ReadGroupFlags(flags, positions, claimMinIdleTime), MultiReadReplyHandler, cancellationToken);
+        return streams.Context.SendAsync(ref cmd, ReadGroupFlags(flags, positions, claimMinIdleTime), MultiReadReplyHandlerFor(streams.Context), cancellationToken);
     }
 
     /// <inheritdoc cref="ReadGroupAsync(RedisStreams, ReadOnlySpan{StreamPosition}, RedisValue, RedisValue, int?, bool, TimeSpan?, int?, int?, CommandFlags, CancellationToken)"/>
@@ -1229,6 +1229,10 @@ public static partial class Streams
 
     private static readonly RespReplyHandler<RespMultiReadReply> MultiReadReplyHandler
         = new(static payload => new RespMultiReadReply(payload));
+
+    /// <summary>The multi-read handler for a context: the shared one, or one that strips its key prefix.</summary>
+    private static RespReplyHandler<RespMultiReadReply> MultiReadReplyHandlerFor(RespContext context)
+        => context.KeyPrefixBytes is { } prefix ? new(payload => new RespMultiReadReply(payload, prefix)) : MultiReadReplyHandler;
 
     private static readonly RespReplyHandler<RespReadReply> ReadReplyHandler
         = new(static payload => new RespReadReply(payload));

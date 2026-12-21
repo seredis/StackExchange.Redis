@@ -56,6 +56,33 @@ public class KeyPrefixReplyTests(ITestOutputHelper output, SharedConnectionFixtu
     }
 
     [Fact]
+    public async Task TheZeroCopyMultiReadKeepsTheWireNameAndStripsTheKey()
+    {
+        await using var conn = Create(require: RedisFeatures.v5_0_0);
+        var raw = conn.GetDatabaseContext();
+        RedisKey prefix = Me() + ":";
+        var db = raw.AppendKeyPrefix(prefix);
+        await db.Keys.DeleteAsync("s1");
+        await db.Streams.AddAsync("s1", "f", "1");
+
+        using (var reply = await db.Streams.ReadAsync([new StreamPosition("s1", StreamPosition.Beginning)]))
+        {
+            foreach (var stream in reply.Streams)
+            {
+                Assert.Equal(prefix.Append("s1").ToString(), (string?)stream.Name); // the wire form, uncopied
+                Assert.Equal("s1", (string?)stream.Key);
+                Assert.Equal("s1", (string?)stream.ToRedisStream().Key);
+            }
+
+            Assert.Equal("s1", (string?)Assert.Single(reply.ToArray()).Key);
+        }
+
+        // unprefixed: Key and Name agree
+        using var plain = await raw.Streams.ReadAsync([new StreamPosition(prefix.Append("s1"), StreamPosition.Beginning)]);
+        foreach (var stream in plain.Streams) Assert.Equal((string?)stream.Name, (string?)stream.Key);
+    }
+
+    [Fact]
     public async Task AnUnprefixedDatabaseIsUnchanged()
     {
         await using var conn = Create(require: RedisFeatures.v7_0_0_rc1);

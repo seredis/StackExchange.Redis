@@ -113,6 +113,20 @@ foreach (var stream in streams.Streams)
 
 You can limit the number of messages returned per stream by using the `countPerStream` optional parameter.
 
+Each stream's `Name` is the key exactly as the server sent it, read straight from the reply. `Key` is the same stream as you named it - without the key prefix, if your database has one - and is copied out when you read it.
+
+### Waiting for new entries
+
+`ReadAsync` returns at once, with whatever is there. To wait for entries that have not been added yet (`XREAD ... BLOCK`), use `BlockingReadAsync`, with `StreamPosition.NewMessages` (`$`) for "anything added from now on":
+
+```csharp
+using var messages = await db.Streams.BlockingReadAsync("events_stream", StreamPosition.NewMessages,
+    TimeSpan.FromSeconds(30), cancellationToken: cancellationToken);
+// empty if nothing arrived within 30 seconds
+```
+
+`BlockingReadGroupAsync` does the same for a consumer group. Both run on a dedicated connection leased for the call, so the wait does not hold up anyone else's commands; this is currently experimental, see [SER104](exp/SER104).
+
 The `RangeAsync` method allows you to return a range of entries within a stream.
 
 ```csharp

@@ -749,6 +749,7 @@ override StackExchange.Redis.Streams.RespMultiReadReply.ToString() -> string!
 StackExchange.Redis.Streams.RespNamedStream
 StackExchange.Redis.Streams.RespNamedStream.Count.get -> int
 StackExchange.Redis.Streams.RespNamedStream.Entries.get -> RESPite.Messages.RespAggregate<StackExchange.Redis.Streams.RespStreamEntry>
+StackExchange.Redis.Streams.RespNamedStream.Key.get -> StackExchange.Redis.RedisKey
 StackExchange.Redis.Streams.RespNamedStream.Name.get -> RESPite.Messages.RespValue
 StackExchange.Redis.Streams.RespNamedStream.RespNamedStream() -> void
 StackExchange.Redis.Streams.RespNamedStream.ToRedisStream() -> StackExchange.Redis.RedisStream

@@ -1,4 +1,5 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.Threading.Tasks;
 
 namespace StackExchange.Redis;
 
@@ -10,6 +11,31 @@ namespace StackExchange.Redis;
 /// </remarks>
 internal static class KeyPrefixReplies
 {
+    /// <summary>A key the server named, with <paramref name="prefix"/> removed if it starts with it.</summary>
+    /// <remarks>
+    /// A key that does not carry the prefix is returned as it is: the server named something outside the context's
+    /// keyspace, and saying so truthfully beats inventing a key.
+    /// </remarks>
+    internal static RedisKey Unprefix(RedisKey key, byte[]? prefix)
+    {
+        if (prefix is not { Length: > 0 } || key.IsNull) return key;
+        byte[]? bytes = key;
+        if (bytes is null || bytes.Length < prefix.Length || !new ReadOnlySpan<byte>(bytes, 0, prefix.Length).SequenceEqual(prefix)) return key;
+        return new RedisKey(null, new ReadOnlySpan<byte>(bytes, prefix.Length, bytes.Length - prefix.Length).ToArray());
+    }
+
+    /// <summary>Every stream's key, unprefixed in place.</summary>
+    internal static RedisStream[] Unprefix(RedisStream[] streams, byte[]? prefix)
+    {
+        if (prefix is not { Length: > 0 }) return streams;
+        for (var i = 0; i < streams.Length; i++)
+        {
+            streams[i] = new RedisStream(Unprefix(streams[i].Key, prefix), streams[i].Entries);
+        }
+
+        return streams;
+    }
+
     internal static ValueTask<ListPopResult> Unprefix(this ValueTask<ListPopResult> pending, RespContext context)
     {
         if (!context.HasKeyPrefix) return pending;
@@ -42,14 +68,6 @@ internal static class KeyPrefixReplies
         static async ValueTask<RedisStream[]> Awaited(ValueTask<RedisStream[]> pending, RespContext context)
             => Strip(await pending.ConfigureAwait(false), context);
 
-        static RedisStream[] Strip(RedisStream[] streams, RespContext context)
-        {
-            for (var i = 0; i < streams.Length; i++)
-            {
-                streams[i] = new RedisStream(context.UnprefixKey(streams[i].Key), streams[i].Entries);
-            }
-
-            return streams;
-        }
+        static RedisStream[] Strip(RedisStream[] streams, RespContext context) => Unprefix(streams, context.KeyPrefixBytes);
     }
 }

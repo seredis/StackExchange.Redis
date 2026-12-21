@@ -132,7 +132,7 @@ public static partial class Streams
             static (db, state, flags, cancellationToken) =>
             {
                 var cmd = MultiReadCommand(db.Raw, state.Positions, state.CountPerStream, state.MaxCount, state.MaxSize, state.Block);
-                return db.Raw.SendAsync(ref cmd, flags, MultiReadReplyHandler, cancellationToken);
+                return db.Raw.SendAsync(ref cmd, flags, MultiReadReplyHandlerFor(db.Raw), cancellationToken);
             },
             cancellationToken);
     }
@@ -181,7 +181,7 @@ public static partial class Streams
             static (db, state, flags, cancellationToken) =>
             {
                 var cmd = MultiReadGroupCommand(db.Raw, state.Positions, state.Group, state.Consumer, state.CountPerStream, state.NoAck, state.ClaimMinIdleTime, state.MaxCount, state.MaxSize, state.Block);
-                return db.Raw.SendAsync(ref cmd, flags, MultiReadReplyHandler, cancellationToken);
+                return db.Raw.SendAsync(ref cmd, flags, MultiReadReplyHandlerFor(db.Raw), cancellationToken);
             },
             cancellationToken);
     }

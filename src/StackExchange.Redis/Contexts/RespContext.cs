@@ -395,16 +395,13 @@ namespace StackExchange.Redis
         /// prefix is returned as it is: the server named something outside this context's keyspace, and saying so
         /// truthfully beats inventing a key.
         /// </remarks>
-        internal RedisKey UnprefixKey(in RedisKey key)
-        {
-            if (_keyPrefix is not { Length: > 0 } prefix || key.IsNull) return key;
-            byte[]? bytes = key;
-            if (bytes is null || bytes.Length < prefix.Length || !new ReadOnlySpan<byte>(bytes, 0, prefix.Length).SequenceEqual(prefix)) return key;
-            return new RedisKey(null, new ReadOnlySpan<byte>(bytes, prefix.Length, bytes.Length - prefix.Length).ToArray());
-        }
+        internal RedisKey UnprefixKey(in RedisKey key) => KeyPrefixReplies.Unprefix(key, _keyPrefix);
 
         /// <summary>Whether replies naming keys need <see cref="UnprefixKey"/> at all.</summary>
         internal bool HasKeyPrefix => _keyPrefix is { Length: > 0 };
+
+        /// <summary>The key prefix as the array it is held in, for a reply that strips it later; null for none.</summary>
+        internal byte[]? KeyPrefixBytes => _keyPrefix is { Length: > 0 } ? _keyPrefix : null;
 
         /// <summary>The prefix applied to channels written through this context.</summary>
         /// <remarks>

@@ -108,6 +108,11 @@ RedisValue first = await a, second = await b;
 
 Nothing is sent until `ExecuteAsync`, so don't await a command's result before then - it has not been asked for yet. `BeginTransaction()` is the same, inside `MULTI`/`EXEC`. See [Transactions](Transactions).
 
+Blocking commands
+---
+
+Commands that wait on the server - `BLPOP`, `BZPOPMIN`, `BLMOVE`, `XREAD ... BLOCK` and the like - are on the groups too, with a `Blocking` prefix: `db.Lists.BlockingLeftPopAsync`, `db.SortedSets.BlockingPopAsync`, `db.Lists.BlockingMoveAsync`, `db.Streams.BlockingReadAsync`. They never run on the shared connection, which would stall every other caller; each borrows a dedicated connection for the duration of the call. The prefix is there because the call holds a socket for up to its timeout, which an overload would hide. (It is unrelated to `Blocking()` on a context, which means "wait synchronously".) For `WAIT`, or a blocking command of your own, take a connection yourself with `LeaseConnectionAsync`. This is currently experimental: see [SER104](exp/SER104).
+
 Commands that aren't in a group
 ---
 
