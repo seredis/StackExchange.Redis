@@ -16,7 +16,13 @@ That policy was right for a shared connection, and it is not going away. What is
 shared, for as long as one blocking command needs it. Extension libraries hit this first - NRedisStack's blocking
 commands have nowhere honest to go on the 4.0 surface - and 4.0 is the release where adding to the surface costs least.
 
-## Primary design: blocking methods on the ordinary groups
+## Design
+
+Two layers, one implementation: blocking methods on the ordinary groups, which is what most callers use, built on a
+public connection lease, which is what extension libraries build their own blocking commands on and the only place
+`WAIT` means anything.
+
+## Blocking methods on the ordinary groups
 
 The blocking commands sit next to their non-blocking relatives, and each call borrows a dedicated connection for its
 own duration:
@@ -27,12 +33,13 @@ var item = await db.Lists.BlockingLeftPopAsync(["q:1", "q:2"], TimeSpan.FromSeco
 var entries = await db.Streams.BlockingReadAsync(positions, count: 10, TimeSpan.FromSeconds(5), cancellationToken);
 ```
 
-Inside, the method asks its context's executor for a lease, sends the one command on it, and returns the connection:
+Inside, the method leases a connection through its context - the public API below, nothing private - sends the one
+command on it, and returns the connection:
 
 ```csharp
-// roughly, in Groups/Lists.Methods.cs
-await using var dedicated = await context.LeaseConnectionAsync(key, flags, cancellationToken);
-return await dedicated.SendAsync($"{RedisCommand.BLPOP}{keys}{timeout}", handler, cancellationToken);
+// roughly, in Groups/Lists.Methods.cs; an extension library writes exactly the same thing
+await using var lease = await context.LeaseConnectionAsync(key, flags, cancellationToken);
+return await lease.Database.SendAsync($"{RedisCommand.BLPOP}{keys}{timeout}", handler, cancellationToken);
 ```
 
 - **The commands**: `BlockingLeftPopAsync` / `BlockingRightPopAsync` (`BLPOP`/`BRPOP`), `BlockingMoveAsync` (`BLMOVE`;
@@ -42,10 +49,10 @@ return await dedicated.SendAsync($"{RedisCommand.BLPOP}{keys}{timeout}", handler
 - **The `Blocking` prefix is deliberate.** It says the call holds a socket for up to its timeout, which an overload such
   as `LeftPopAsync(keys, TimeSpan timeout)` would hide. (It shares a word with `RespContext.Blocking()`, which means
   sync-over-async; at method level the two read differently enough, and the docs spell out the difference.)
-- **`WAIT` and `WAITAOF` are excluded** for now: see the alternative below, which is the only shape where they mean
+- **`WAIT` and `WAITAOF` are not group methods**: they live on the lease (below), the only shape where they mean
   anything.
-- **Extension libraries** implement their own blocking commands the same way, through the same internal lease call;
-  that is where NRedisStack's blocking commands land.
+- **Extension libraries** implement their own blocking commands the same way, through the same public lease; that is
+  where NRedisStack's blocking commands land.
 
 ### The rules
 
@@ -108,13 +115,16 @@ and every place that tears down its own connections learns to include them:
 A blocking command is never re-run on another connection behind the caller's back: the first run may already have
 popped an item. They are `CommandRetryNever` today, and stay so.
 
-## Alternative, and possible extension: an explicit lease
+## The lease itself: public
 
-The machinery above is a lease - one connection, held for a while, then returned. The alternative exposes it, as a root
-object the caller holds for as long as they like:
+The machinery above is a lease - one connection, held for a while, then returned - and it is public, for two reasons.
+**Extension libraries** have to be able to write their own blocking commands exactly as the library writes `BLPOP`,
+which means the lease they are built on cannot be internal. And **`WAIT`** needs a connection the caller holds across
+several commands, which only an explicit lease is. So the lease is a root object the caller holds as long as they like:
 
 ```csharp
 await using var lease = await muxer.LeaseConnectionAsync(key, CommandFlags.None, cancellationToken);
+// or, from any keyspace context, routed and in its database: await ctx.LeaseConnectionAsync(key, flags, ct)
 
 var db = lease.GetDatabaseContext(12);                 // the ordinary groups, all on this one socket
 await db.Strings.SetAsync("order:1", payload);
@@ -122,28 +132,30 @@ long acked = await lease.WaitAsync(replicas: 1, TimeSpan.FromSeconds(1));   // W
 var info = await lease.Server.Diagnostics.InfoAsync();                     // the server groups
 ```
 
-**The motivation is partly `WAIT`.** `WAIT` and `WAITAOF` count replica acknowledgements of writes made on *the same
+**Why `WAIT` lives here.** `WAIT` and `WAITAOF` count replica acknowledgements of writes made on *the same
 connection*. On a connection leased just for the call it has written nothing, so the answer is always immediate and
 meaningless; on the shared connection it blocks everybody. Only a caller who writes *and* waits on one dedicated
 connection can use it honestly, which is exactly what an explicit lease is. The rest of the motivation is the same
 thing more generally: any sequence that needs one connection - a run of commands whose ordering relative to others
 matters, `CLIENT` state, a long `MONITOR`-like read - has nowhere to go today.
 
-**How it combines with the primary design.** The lease's contexts are ordinary contexts over a lease executor, so the
-whole group surface works on them - including the `Blocking*` methods, whose "lease a connection" request the lease
-executor answers with *itself* rather than taking another. So the two shapes share one implementation, and the explicit
-lease adds:
+**How the layers fit.** The lease's contexts are ordinary contexts over a lease executor, so the whole group surface
+works on them - including the `Blocking*` methods, whose "lease a connection" request the lease executor answers with
+*itself* rather than taking another. The public surface is:
 
 - `LeaseConnectionAsync(key | endpoint, flags, ct)` on the multiplexer (an extension, as `GetDatabaseContext` is), and
-  `RespConnectionLease` (not `Lease`: `Lease<T>` is already the public memory lease), `IAsyncDisposable`;
-- `GetDatabaseContext(int db = -1)`, `Server`, and `WaitAsync` / `WaitAofAsync` on the lease;
+  `LeaseConnectionAsync(key, flags, ct)` on a keyspace context, which routes as the context does, keeps its database,
+  and is refused by batches and transactions - this is the one the `Blocking*` methods use;
+- `RespConnectionLease` (not `Lease`: `Lease<T>` is already the public memory lease), `IAsyncDisposable`, with
+  `Database` (the keyspace context it was leased for), `GetDatabaseContext(int db)`, `Server`, `EndPoint`, and
+  `WaitAsync` / `WaitAofAsync`;
 - **no routing** on the lease: the endpoint is chosen once, and `MOVED`/`ASK` surface as errors, because silently
   following one would break the one promise a lease makes (this socket, this server);
 - concurrency on one lease is allowed and pipelined, but a blocking command holds the line for everything sent after
   it on that lease - the caller's own socket and the caller's own choice.
 
-Everything else - handshake, pool, cap, cancellation, timeouts, failover and dispose - is the primary design's, unchanged.
-It can ship in the same release or later; nothing in the primary design has to change to add it.
+Everything else - handshake, pool, cap, cancellation, timeouts, failover and dispose - is shared with the blocking
+methods: they are the same lease, held for one command.
 
 ## Implementation sketch
 
@@ -163,8 +175,9 @@ The pieces mostly exist:
    `CLIENT UNBLOCK` path on cancellation.
 4. **The registry and pool** in `RespConnectionManager`: dispose, `RecycleConnections`, the Active-Active token, reauth
    and the heartbeat (idle pings) each gain a lease pass; the per-endpoint cap.
-5. **The surface**: the `Blocking*` methods and their `RedisCommand` entries (only `BLPOP`, `BRPOP`, `BRPOPLPUSH` exist
-   today) via the `implement-resp-command` skill, the `CommandCoverage` ledger rows moving from `policy` to covered,
+5. **The surface**: `RespConnectionLease` and the two `LeaseConnectionAsync` entry points, `WaitAsync`/`WaitAofAsync`,
+   the `Blocking*` methods and their `RedisCommand` entries (only `BLPOP`, `BRPOP`, `BRPOPLPUSH` exist today; `WAIT` and
+   `WAITAOF` are new) via the `implement-resp-command` skill, the `CommandCoverage` ledger rows moving from `policy` to covered,
    `docs/exp/SER104.md`, and public-API tracking.
 6. **Tests.** The in-process server has no blocking commands, so the blocking behaviour is integration-tested against the
    docker topology: block and wake, timeout, cancellation with `CLIENT UNBLOCK` (connection reused afterwards) and
@@ -172,7 +185,7 @@ The pieces mostly exist:
    faulting a command in flight, the pool cap. Lifecycle and pooling are unit-testable over the in-process server with
    ordinary commands.
 
-Rough size: a week to a fortnight, most of it in steps 3-4 and the tests; the explicit lease adds a few days on top.
+Rough size: two weeks, most of it in steps 3-4 and the tests.
 Nothing in it touches the shared path.
 
 ## 4.0 or 4.1?
@@ -196,4 +209,6 @@ by the GA cut, it slips to 4.1 at no cost, for the same reason.
 - **Cluster: one connection per shard per waiting call.** `BLMPOP` over keys in one slot is one connection; a caller
   watching queues on several shards needs several calls, each with its own connection. Honest, but worth an example.
 - **The names**: `BlockingLeftPopAsync` and friends (settled: keep the prefix); `LeaseConnectionAsync` /
-  `RespConnectionLease` for the alternative.
+  `RespConnectionLease`.
+- **The lease's contexts and `Blocking()`.** Sync-over-async on a lease works, and holds a thread for every wait; allow
+  it as on any context, or refuse it on leased contexts outright?
