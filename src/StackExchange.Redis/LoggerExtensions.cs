@@ -711,6 +711,12 @@ internal static partial class LoggerExtensions
     internal static partial void LogInformationConnecting(this ILogger logger, string bridgeName);
 
     [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 145,
+        Message = "A connection lease to {EndPoint} was never disposed; its connection has been closed and its slot released.{Acquired}")]
+    internal static partial void LogWarningLeaseLeaked(this ILogger logger, string endPoint, string acquired);
+
+    [LoggerMessage(
         Level = LogLevel.Error,
         EventId = 93,
         Message = "{BridgeName}: Connect failed: {ErrorMessage}")]

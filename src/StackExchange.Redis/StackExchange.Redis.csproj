@@ -77,6 +77,7 @@
     <None Include="build\StackExchange.Redis.props" Pack="true" PackagePath="build\" />
 
     <Compile Update="Contexts\RespPayloadOperation.*.cs" DependentUpon="RespPayloadOperation.cs" />
+    <Compile Update="Contexts\RespConnectionManager.*.cs" DependentUpon="RespConnectionManager.cs" />
     <Compile Update="BitFieldOperation.*.cs" DependentUpon="BitFieldOperation.cs" />
     <Compile Update="HotKeys.*.cs" DependentUpon="HotKeys.cs" />
     <Compile Update="RedisValue.*.cs" DependentUpon="RedisValue.cs" />

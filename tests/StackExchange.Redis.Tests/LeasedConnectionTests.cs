@@ -1,0 +1,359 @@
+﻿using System;
+using System.Diagnostics;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace StackExchange.Redis.Tests;
+
+/// <summary>Leased connections (SER104) and the <c>Blocking*</c> commands built on them, against a real server.</summary>
+[RunPerProtocol]
+public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFixture fixture) : TestBase(output, fixture)
+{
+    private ConnectionMultiplexer CreateLeasing(int maxLeased = 5, int asyncTimeout = 5000)
+        => (ConnectionMultiplexer)Create(
+            configuration: TestConfig.Current.PrimaryServerAndPort + ",maxLeased=" + maxLeased,
+            asyncTimeout: asyncTimeout,
+            shared: false);
+
+    private static RespConnectionManager.LeasePool Pool(ConnectionMultiplexer muxer)
+        => muxer.Connections.LeasePoolIfCreated(muxer.GetEndPoints().Single()) ?? throw new InvalidOperationException("No lease pool");
+
+    [Fact]
+    public async Task BlockingLeftPopWaitsForAPushWithoutJammingTheSharedConnection()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        var pop = db.Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(10)).AsTask();
+        await Task.Delay(200);
+        Assert.False(pop.IsCompleted);
+
+        // the shared connection is not the one blocked
+        var watch = Stopwatch.StartNew();
+        await db.Strings.SetAsync(Me() + ":other", "x");
+        Assert.True(watch.ElapsedMilliseconds < 1000, $"shared connection took {watch.ElapsedMilliseconds}ms");
+
+        await db.Lists.RightPushAsync(key, "hello");
+        var result = await pop;
+        Assert.Equal(key, result.Key);
+        Assert.Equal("hello", Assert.Single(result.Values));
+
+        var pool = Pool(muxer);
+        Assert.Equal(0, pool.InUse);
+        Assert.Equal(1, pool.Idle);
+    }
+
+    [Fact]
+    public async Task BlockingPopTimesOutAsNull()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        var result = await db.Lists.BlockingRightPopAsync([key], TimeSpan.FromMilliseconds(100));
+        Assert.True(result.IsNull);
+
+        // and the connection is clean, so it is reused
+        await db.Lists.RightPushAsync(key, "a");
+        result = await db.Lists.BlockingRightPopAsync([key], TimeSpan.FromSeconds(1));
+        Assert.Equal("a", Assert.Single(result.Values));
+        Assert.Equal(1, Pool(muxer).Idle);
+    }
+
+    [Fact]
+    public async Task CancellingABlockedCommandUnblocksAndPoolsTheConnection()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        using var cts = new CancellationTokenSource();
+        var pop = db.Lists.BlockingLeftPopAsync([key], Timeout.InfiniteTimeSpan, cancellationToken: cts.Token).AsTask();
+        await Task.Delay(200);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pop);
+
+        var pool = Pool(muxer);
+        var deadline = Environment.TickCount + 5000;
+        while (pool.InUse != 0 && Environment.TickCount < deadline) await Task.Delay(10);
+        Assert.Equal(0, pool.InUse);
+        Assert.Equal(1, pool.Idle); // CLIENT UNBLOCK released it: pooled, not closed
+
+        // and nothing was popped by the cancelled call
+        await db.Lists.RightPushAsync(key, "kept");
+        Assert.Equal("kept", (string?)await db.Lists.LeftPopAsync(key));
+    }
+
+    [Fact]
+    public async Task TheCapIsPerServerAndNamedWhenExhausted()
+    {
+        await using var muxer = CreateLeasing(maxLeased: 1);
+        var db = muxer.GetDatabaseContext();
+
+        await using (var held = await db.LeaseConnectionAsync(Me()))
+        {
+            var ex = await Assert.ThrowsAsync<RedisTimeoutException>(async () => await db.LeaseConnectionAsync(Me(), timeout: TimeSpan.FromMilliseconds(100)));
+            Log(ex.Message);
+            Assert.Contains("MaxLeasedConnections", ex.Message);
+            Assert.Contains("maxLeased=1", ex.Message);
+            Assert.Contains("1 of 1", ex.Message);
+        }
+
+        // released: available again
+        await using var next = await db.LeaseConnectionAsync(Me(), timeout: TimeSpan.FromMilliseconds(500));
+        Assert.Equal(1, Pool(muxer).InUse);
+    }
+
+    [Fact]
+    public async Task ZeroTurnsLeasingOff()
+    {
+        await using var muxer = CreateLeasing(maxLeased: 0);
+        var db = muxer.GetDatabaseContext();
+        var ex = await Assert.ThrowsAsync<RedisTimeoutException>(async () => await db.Lists.BlockingLeftPopAsync([Me()], TimeSpan.FromSeconds(1)));
+        Assert.Contains("is 0", ex.Message);
+    }
+
+    [Fact]
+    public async Task ALeaseSendsOnItsOwnConnection()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        var sharedId = (long)await db.Raw.SendAsync<long>($"{RedisCommand.CLIENT}{(RedisValue)"ID"}");
+
+        await using var lease = await db.LeaseConnectionAsync(Me());
+        var leasedId = await lease.Database.Raw.SendAsync<long>($"{RedisCommand.CLIENT}{(RedisValue)"ID"}");
+        var again = await lease.Server.Raw.SendAsync<long>($"{RedisCommand.CLIENT}{(RedisValue)"ID"}");
+        Assert.NotEqual(sharedId, leasedId);
+        Assert.Equal(leasedId, again);
+
+        // WAIT counts this connection's writes; the standalone primary has a replica, so expect at most one
+        await lease.Database.Strings.SetAsync(Me(), "x");
+        var acked = await lease.WaitAsync(1, TimeSpan.FromSeconds(2));
+        Assert.InRange(acked, 0, 1);
+    }
+
+    [Fact]
+    public async Task ALeaseKeepsItsDatabaseAndSelectsOthers()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext().WithDatabase(3);
+        RedisKey key = Me();
+        await db.Strings.SetAsync(key, "three");
+
+        await using var lease = await db.LeaseConnectionAsync(key);
+        Assert.Equal("three", (string?)await lease.Database.Strings.GetAsync(key));
+        Assert.Null((string?)await lease.GetDatabaseContext(4).Strings.GetAsync(key));
+        Assert.Equal("three", (string?)await lease.Database.Strings.GetAsync(key));
+    }
+
+    [Fact]
+    public async Task ALeaseFromALeaseIsTheSameConnectionAndOwnsNothing()
+    {
+        await using var muxer = CreateLeasing(maxLeased: 1);
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        await using var lease = await db.LeaseConnectionAsync(key);
+
+        // a blocking command on the lease's own context: no second slot (the cap is 1), and the lease survives it
+        await db.Lists.RightPushAsync(key, "a");
+        var popped = await lease.Database.Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(1));
+        Assert.Equal("a", Assert.Single(popped.Values));
+        Assert.Equal(1, Pool(muxer).InUse);
+        await lease.Database.Strings.SetAsync(key.Append(":after"), "still usable");
+    }
+
+    [Fact]
+    public async Task AnUndisposedLeaseIsReclaimedByTheHeartbeat()
+    {
+        await using var muxer = CreateLeasing(maxLeased: 1);
+        await LeaseAndDropAsync(muxer, Me());
+        var pool = Pool(muxer);
+        Assert.Equal(1, pool.InUse);
+
+        for (var i = 0; i < 10 && pool.Leaked == 0; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            muxer.Connections.OnHeartbeat();
+        }
+
+        Assert.Equal(1, pool.Leaked);
+        Assert.Equal(0, pool.InUse);
+        Assert.Equal(0, pool.Idle); // closed, not pooled: what it was left doing is unknown
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static async Task LeaseAndDropAsync(ConnectionMultiplexer muxer, string key)
+        {
+            var lease = await muxer.GetDatabaseContext().LeaseConnectionAsync(key);
+            await lease.Database.Strings.SetAsync(key, "x");
+        }
+    }
+
+    [Fact]
+    public async Task APrefixedContextLeasesWithItsPrefix()
+    {
+        await using var muxer = CreateLeasing();
+        var raw = muxer.GetDatabaseContext();
+        RedisKey prefix = Me() + ":p:";
+        var db = raw.AppendKeyPrefix(prefix);
+        await raw.Keys.DeleteAsync(prefix.Append("q"));
+
+        await db.Lists.RightPushAsync("q", "via-prefix");
+        var popped = await db.Lists.BlockingLeftPopAsync(["q"], TimeSpan.FromSeconds(1));
+        Assert.Equal("via-prefix", Assert.Single(popped.Values));
+
+        // the key the server names comes back as it named it - prefixed - exactly as LMPOP's does on the same context
+        await db.Lists.RightPushAsync("q", "again");
+        var nonBlocking = await db.Lists.LeftPopAsync(["q"], 1);
+        Assert.Equal(nonBlocking.Key, popped.Key);
+        Assert.Equal(prefix.Append("q"), popped.Key);
+
+        await using var lease = await db.LeaseConnectionAsync("q");
+        await lease.Database.Strings.SetAsync("q", "leased");
+        Assert.Equal("leased", (string?)await raw.Strings.GetAsync(prefix.Append("q")));
+    }
+
+    [Fact]
+    public async Task OnAClusterTheLeaseIsTakenOnTheKeysPrimary()
+    {
+        Skip.IfNoCluster();
+        await using var muxer = (ConnectionMultiplexer)Create(configuration: GetClusterConfiguration(), shared: false);
+        var db = muxer.GetDatabaseContext();
+
+        // keys in several slots, so that more than one primary is involved
+        for (var i = 0; i < 4; i++)
+        {
+            RedisKey key = Me() + ":" + i;
+            await db.Keys.DeleteAsync(key);
+            await db.Lists.RightPushAsync(key, "v" + i);
+
+            var popped = await db.Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(1)); // a MOVED here would throw
+            Assert.Equal("v" + i, (string?)Assert.Single(popped.Values));
+
+            await using var lease = await db.LeaseConnectionAsync(key);
+            Assert.Equal(muxer.GetServer(key).EndPoint, lease.EndPoint);
+        }
+    }
+
+    [Fact]
+    public async Task ADisposedLeaseRefusesToSend()
+    {
+        await using var muxer = CreateLeasing();
+        var lease = await muxer.GetDatabaseContext().LeaseConnectionAsync(Me());
+        var kept = lease.Database;
+        await lease.DisposeAsync();
+        await lease.DisposeAsync(); // idempotent
+
+        Assert.Throws<ObjectDisposedException>(() => lease.Database);
+        var ex = await Assert.ThrowsAsync<RedisConnectionException>(async () => await kept.Strings.GetAsync(Me()));
+        Assert.Contains("lease was disposed", ex.Message);
+        Assert.Equal(1, Pool(muxer).Idle); // the connection itself went back to the pool
+    }
+
+    [Fact]
+    public async Task BlockingCommandsAreRefusedByBatches()
+    {
+        await using var muxer = CreateLeasing();
+        using var batch = muxer.GetDatabaseContext().BeginBatch();
+        await Assert.ThrowsAsync<NotSupportedException>(async () => await batch.Context.Lists.BlockingLeftPopAsync([Me()], TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public async Task SynchronousCallersAreServed()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+        await db.Lists.RightPushAsync(key, "sync");
+
+        var pending = db.Blocking().Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(1));
+        Assert.True(pending.IsCompleted);
+        Assert.Equal("sync", Assert.Single(pending.Result.Values));
+    }
+
+    [Fact]
+    public async Task BlockingSortedSetPops()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        var pop = db.SortedSets.BlockingPopAsync([key], TimeSpan.FromSeconds(10), Order.Descending).AsTask();
+        await Task.Delay(100);
+        await db.SortedSets.AddAsync(key, [new SortedSetEntry("low", 1), new SortedSetEntry("high", 2)]);
+        var result = await pop;
+        Assert.Equal(key, result.Key);
+        var entry = Assert.Single(result.Entries);
+        Assert.Equal("high", entry.Element);
+        Assert.Equal(2, entry.Score);
+
+        Assert.True((await db.SortedSets.BlockingPopAsync([key.Append(":none")], TimeSpan.FromMilliseconds(100))).IsNull);
+    }
+
+    [Fact]
+    public async Task BlockingMultiPops()
+    {
+        await using var muxer = (ConnectionMultiplexer)Create(require: RedisFeatures.v7_0_0_rc1, shared: false);
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+        await db.Lists.RightPushAsync(key, ["a", "b", "c"]);
+
+        var lists = await db.Lists.BlockingRightPopAsync([key], 2, TimeSpan.FromSeconds(1));
+        Assert.Equal(["c", "b"], lists.Values.Select(v => (string?)v));
+
+        await db.SortedSets.AddAsync(key.Append(":z"), [new SortedSetEntry("x", 1), new SortedSetEntry("y", 2)]);
+        var sets = await db.SortedSets.BlockingPopAsync([key.Append(":z")], 5, TimeSpan.FromSeconds(1));
+        Assert.Equal(["x", "y"], sets.Entries.Select(e => (string?)e.Element));
+    }
+
+    [Fact]
+    public async Task BlockingMoveWaitsForASource()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey from = Me() + ":from", to = Me() + ":to";
+        await db.Keys.DeleteAsync([from, to]);
+
+        var move = db.Lists.BlockingMoveAsync(from, to, ListSide.Left, ListSide.Right, TimeSpan.FromSeconds(10)).AsTask();
+        await Task.Delay(100);
+        await db.Lists.RightPushAsync(from, "moved");
+        Assert.Equal("moved", (string?)await move);
+        Assert.Equal("moved", (string?)await db.Lists.GetByIndexAsync(to, 0));
+
+        Assert.True((await db.Lists.BlockingMoveAsync(from, to, ListSide.Left, ListSide.Right, TimeSpan.FromMilliseconds(100))).IsNull);
+    }
+
+    [Fact]
+    public async Task BlockingStreamReadSeesNewEntries()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+        await db.Streams.AddAsync(key, "f", "before");
+
+        var read = db.Streams.BlockingReadAsync(key, StreamPosition.NewMessages, TimeSpan.FromSeconds(10)).AsTask();
+        await Task.Delay(100);
+        await db.Streams.AddAsync(key, "f", "after");
+        using (var reply = await read)
+        {
+            var entry = Assert.Single(reply.ToArray());
+            Assert.Equal("after", (string?)entry["f"]);
+        }
+
+        using var empty = await db.Streams.BlockingReadAsync(key, StreamPosition.NewMessages, TimeSpan.FromMilliseconds(100));
+        Assert.Empty(empty.ToArray());
+    }
+}

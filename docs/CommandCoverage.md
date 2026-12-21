@@ -13,7 +13,7 @@ These dispose of a command without an entry here:
 - **`HELP` subcommands** (`CLUSTER HELP`, `XINFO HELP`, ...) are for humans at a console; not applicable.
 - **Server-internal commands** (`SYSCMD` in the upstream `doc_flags`: `REPLCONF`, `RESTORE-ASKING`, `PFDEBUG`, `BITCONVERT`, ...) are not for clients; not applicable.
 - **Deprecated upstream** (`deprecated_since` set) is never added. Rows below list them for reference only.
-- **Blocking commands** (`BLOCKING` in the upstream `command_flags`) are a policy exclusion: a command that parks the connection stalls every other caller sharing the multiplexer. See [Pipelines and Multiplexers](PipelinesMultiplexers). Use pub/sub, polling, or a dedicated connection via `Execute` if you need one.
+- **Blocking commands** (`BLOCKING` in the upstream `command_flags`) never run on the shared connection: a command that parks the connection stalls every other caller sharing the multiplexer. See [Pipelines and Multiplexers](PipelinesMultiplexers). They are exposed as `Blocking*` group methods, each on a connection leased for the call ([SER104](exp/SER104)); one without a method can be sent on a lease taken with `LeaseConnectionAsync`.
 
 House rules applied by hand:
 
@@ -23,19 +23,14 @@ House rules applied by hand:
 
 Statuses: `policy` (excluded by design), `not-applicable` (not meaningful for a client library, or covered by an existing API), `deferred` (wanted, but needs a design conversation first), `todo` (accepted gap, a PR is welcome), `new` (upstream added it, no decision yet), `deprecated`, `enum-only`, `implemented` (exposed via a hand-written message the audit script cannot see; the row vouches for it).
 
-## Policy: blocking
+## Blocking
 
 | Command | Since | Status | Notes |
 |---|---|---|---|
-| `WAIT` | 3.0.0 | `policy` | Blocks the connection until replicas acknowledge; same multiplexer-stall problem as the blocking pops. |
-| `WAITAOF` | 7.2.0 | `policy` | As `WAIT`, for AOF fsync. |
-| `BLMOVE` | 6.2.0 | `policy` | Blocking; `ListMove` covers `LMOVE`. |
-| `BLMOVEM` | 8.10.0 | `policy` | Blocking; the non-blocking `LMOVEM` is implemented. |
-| `BLMPOP` | 7.0.0 | `policy` | Blocking; `ListLeftPop`/`ListRightPop` cover `LMPOP`. |
-| `BZMOVE` | 8.12.0 | `policy` | Blocking; `SortedSetMove` covers `ZMOVE` (the `MIN`/`MAX` forms `BZMOVE` offers). |
-| `BZMPOP` | 7.0.0 | `policy` | Blocking; `SortedSetPop` covers `ZMPOP`. |
-| `BZPOPMAX` | 5.0.0 | `policy` | Blocking; `SortedSetPop` covers `ZPOPMAX`. |
-| `BZPOPMIN` | 5.0.0 | `policy` | Blocking; `SortedSetPop` covers `ZPOPMIN`. |
+| `WAIT` | 3.0.0 | `implemented` | `RespConnectionLease.WaitAsync`: not a group method, since it counts the writes of the connection it is sent on, and only a lease's are the caller's alone. |
+| `WAITAOF` | 7.2.0 | `implemented` | `RespConnectionLease.WaitAofAsync`, as `WAIT`. |
+| `BLMOVEM` | 8.10.0 | `todo` | A `Blocking*` twin of the implemented `LMOVEM`, on a leased connection like `BLMOVE`. |
+| `BZMOVE` | 8.12.0 | `todo` | A `Blocking*` twin of `SortedSetMove` (`ZMOVE`), on a leased connection. |
 
 ## Not applicable: omitted on purpose
 

@@ -397,6 +397,14 @@ namespace StackExchange.Redis
         [Resp]
         internal static partial RespFragment Kill { get; }
 
+        /// <summary>The <c>UNBLOCK</c> subcommand of <c>CLIENT</c>: release a connection blocked in a command.</summary>
+        [Resp]
+        internal static partial RespFragment Unblock { get; }
+
+        /// <summary>The <c>TIMEOUT</c> mode of <c>CLIENT UNBLOCK</c>: the blocked command replies as if it had timed out.</summary>
+        [Resp]
+        internal static partial RespFragment Timeout { get; }
+
         /// <summary>The <c>TYPE</c> operand of <c>CLIENT KILL</c>; a client type follows it.</summary>
         [Resp]
         internal static partial RespFragment Type { get; }
@@ -665,6 +673,10 @@ namespace StackExchange.Redis
         /// <summary>The <c>STREAMS</c> keyword of <c>XREAD</c>/<c>XREADGROUP</c>; keys then ids follow it.</summary>
         [Resp("STREAMS")]
         internal static partial RespFragment StreamsKeyword { get; }
+
+        /// <summary>The <c>BLOCK</c> option of <c>XREAD</c>/<c>XREADGROUP</c>; a time in milliseconds follows it.</summary>
+        [Resp]
+        internal static partial RespFragment Block { get; }
 
         /// <summary>The <c>PREPARE</c> subcommand of <c>HIMPORT</c>; a field-set name and its fields follow it.</summary>
         [Resp("PREPARE")]

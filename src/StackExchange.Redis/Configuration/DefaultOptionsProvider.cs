@@ -198,6 +198,13 @@ namespace StackExchange.Redis.Configuration
         public virtual long MaxReplySize => DefaultMaxReplySize;
 
         /// <summary>
+        /// The default <see cref="ConfigurationOptions.MaxLeasedConnections"/>: how many dedicated connections may be leased
+        /// to each server at once.
+        /// </summary>
+        [Experimental(Experiments.LeasedConnections, UrlFormat = Experiments.UrlFormat)]
+        public virtual int MaxLeasedConnections => 5;
+
+        /// <summary>
         /// A Boolean value that specifies whether, under RESP3, pub/sub should share the interactive connection rather than
         /// using a dedicated subscription connection; see <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>.
         /// </summary>

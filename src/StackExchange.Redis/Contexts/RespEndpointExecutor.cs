@@ -426,6 +426,87 @@ namespace StackExchange.Redis
         /// </remarks>
         internal bool HeartbeatDriven { get; init; }
 
+        /// <summary>
+        /// One dedicated connection, leased (<see cref="RespConnectionLease"/>): adopted once, never re-dialled, never
+        /// pinged, and invisible to the multiplexer's connection events.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>Everything else is the shared executor's, deliberately.</b> The command-map and admin gates, the
+        /// <c>SELECT</c> that goes in front of a command for another database, profiling, fire-and-forget and the
+        /// heartbeat's timeout sweep are all the same rules on a leased connection, and a second executor written for
+        /// one socket would be a second copy of each, free to drift.
+        /// </para>
+        /// <para>
+        /// <b>What changes is the lifecycle.</b> A lease promises one socket to one server, so a lost connection is
+        /// not replaced behind the caller: the next command fails fast, and the caller takes a new lease. A leased
+        /// connection closing is not the server going away either - it is usually a lease being given up - so it
+        /// raises no <c>ConnectionFailed</c>, triggers no reconfigure, and is not logged as a connection issue.
+        /// </para>
+        /// </remarks>
+        internal bool Leased { get; init; }
+
+        /// <summary>The <see cref="RespConnectionLease"/> a leased executor belongs to.</summary>
+        /// <remarks>
+        /// Held here, by the executor, so that any context handed out by the lease keeps the lease reachable: the
+        /// heartbeat reclaims a lease that has been collected, and a caller who drops the lease but keeps sending
+        /// through one of its contexts must not have the connection closed underneath them.
+        /// </remarks>
+        internal object? LeaseOwner { get; set; }
+
+        /// <summary>The endpoint this executor connects to.</summary>
+        internal EndPoint? EndPoint => _endpoint;
+
+        /// <summary>Install the connection a lease was dialled (or pooled) with; see <see cref="Leased"/>.</summary>
+        /// <param name="connection">The leased connection, already handshaken.</param>
+        internal void AdoptLeased(RespConnection connection)
+        {
+            if (!Leased) throw new InvalidOperationException("Only a leased executor adopts a connection.");
+            lock (_sync)
+            {
+                if (_disposed) throw new ObjectDisposedException(nameof(RespEndpointExecutor));
+                if (_connection is not null) throw new InvalidOperationException("A leased executor adopts one connection.");
+                var self = new WeakReference<RespEndpointExecutor>(this);
+                connection.Closed = closed =>
+                {
+                    if (self.TryGetTarget(out var executor)) executor.OnConnectionClosed(closed);
+                };
+                _connection = connection;
+                Interlocked.Increment(ref _connects);
+                Interlocked.Increment(ref _socketCount);
+            }
+        }
+
+        /// <summary>
+        /// End a lease without closing its connection, which goes back to the pool: anything sent through this executor
+        /// afterwards fails as disposed.
+        /// </summary>
+        /// <returns>The connection, or null if it was already lost or the executor disposed.</returns>
+        internal RespConnection? DetachLeased()
+        {
+            RespConnection? connection;
+            lock (_sync)
+            {
+                if (_disposed) return null;
+                _disposed = true;
+                connection = _connection;
+                _connection = null;
+            }
+
+            if (connection is null) return null;
+            connection.Closed = null;
+            return connection;
+        }
+
+        /// <summary>The leased connection, while there is one; see <see cref="Leased"/>.</summary>
+        internal RespConnection? LeasedConnection
+        {
+            get
+            {
+                lock (_sync) return _connection;
+            }
+        }
+
         /// <inheritdoc/>
         internal override bool EnforcesTimeouts => HeartbeatDriven;
 
@@ -1479,7 +1560,7 @@ namespace StackExchange.Redis
         /// </remarks>
         private void ActuateLoading(RedisServerException loading)
         {
-            if (_endpoint is { } reportAt && Server is { } server && !server.Multiplexer.IsDisposed)
+            if (!Leased && _endpoint is { } reportAt && Server is { } server && !server.Multiplexer.IsDisposed)
             {
                 server.Multiplexer.OnConnectionFailed(
                     reportAt,
@@ -1736,7 +1817,7 @@ namespace StackExchange.Redis
             // ...in the connect log too, not only as an event. A connection going away is the single most
             // useful line in a support log, and the core was closing sockets without writing one.
             // under the v3 ids, so a filter written against the v3 bridge still sees this
-            if (Server?.Multiplexer.Logger is { } logger)
+            if (!Leased && Server?.Multiplexer.Logger is { } logger)
             {
                 if (wasRequested)
                 {
@@ -1769,7 +1850,7 @@ namespace StackExchange.Redis
             // made with `wasRequested`. A retirement, a maintenance recycle or a dispose is not a failure,
             // and announcing one is actively misleading: MaintenanceNotificationTests watches a graceful
             // recycle and asserts that no failure is reported for it.
-            if (!wasRequested && _endpoint is { } reportAt && Server is { } server && !server.Multiplexer.IsDisposed)
+            if (!wasRequested && !Leased && _endpoint is { } reportAt && Server is { } server && !server.Multiplexer.IsDisposed)
             {
                 server.Multiplexer.OnConnectionFailed(
                     reportAt,
@@ -1927,7 +2008,7 @@ namespace StackExchange.Redis
         /// </remarks>
         private void KeepAlive()
         {
-            if (Server is not { } server) return;
+            if (Leased || Server is not { } server) return; // a leased connection idles in the pool, which checks it
 
             // Interactive only, as the v3 bridge gated it: the check exists to notice a dropped stream on the
             // connection carrying caller traffic, and the subscription connection keeps the idle schedule -
@@ -2568,7 +2649,7 @@ namespace StackExchange.Redis
         /// </param>
         private void EnsureConnecting(bool force)
         {
-            if (_connecting is not null) return;
+            if (_connecting is not null || Leased) return; // a lease is one socket: lost is lost, see Leased
             if (!force && !DueForConnectRetry())
             {
                 // THE BACKOFF SAYING "not yet" USED TO MEAN "not ever". Nothing else came back: the core
@@ -2600,7 +2681,7 @@ namespace StackExchange.Redis
         /// </remarks>
         private void ArmConnectRetry()
         {
-            if (_disposed || Interlocked.Exchange(ref _connectRetryArmed, 1) != 0) return;
+            if (_disposed || Leased || Interlocked.Exchange(ref _connectRetryArmed, 1) != 0) return;
             _ = RetryWhenDueAsync();
         }
 

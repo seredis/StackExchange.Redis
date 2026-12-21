@@ -85,10 +85,14 @@ the unblock - is the connection closed rather than pooled. An item that a racing
 lost to the caller who cancelled, which is the contract cancellation already has ("one already written still runs on
 the server, and its reply is discarded").
 
-**Timeouts are per command.** A leased connection is not swept by the multiplexer's heartbeat, and a raw connection
-executor waits for ever, so each command gets a deadline: its own timeout plus `AsyncTimeout`. A blocking command with
-no timeout (`0`, block for ever) has no client deadline; the caller's token is the only way out, which is what they
-asked for. A command that hits its deadline closes the connection, because the server may still be holding it.
+**Timeouts are per lease, and stretch while something blocks.** The multiplexer's heartbeat sweeps leases as it sweeps
+the shared connections, with one difference: the deadline is the lease's `CommandTimeout` (default `AsyncTimeout`)
+*plus* the block time of every blocking command in flight on it. It is the lease's rather than the command's because
+commands on one socket queue behind each other: a `GET` sent behind a 30-second `BLPOP` waits for it, and must not
+time out for doing so. A blocking command with no timeout (`0`, block for ever) lifts the deadline while it runs; the
+caller's token is the only way out, which is what they asked for. A command that hits its deadline fails, and its
+slot stays to absorb the late reply; disposing the lease then releases it (`CLIENT UNBLOCK`) and drains it, or closes
+the connection if that cannot be done promptly.
 
 **A pool, which every call uses.** Dialling plus handshake is several round trips, and a worker looping on
 `BlockingLeftPopAsync` must not pay that per message. So: an idle pool per endpoint, filled on demand (no pre-dial);
@@ -122,26 +126,28 @@ leased* is capped, by a configuration option:
   whose message names the setting and the state, for example: *"Timed out after 5000ms waiting to lease a connection to
   127.0.0.1:6379: 5 of 5 leased connections are in use (ConfigurationOptions.MaxLeasedConnections, config `maxLeased=5`).
   Each in-flight Blocking\* call and each undisposed RespConnectionLease holds one; dispose leases when done, or raise the
-  limit. Waiting: 3; leaked (finalized without dispose): 0."* The same counts appear, per endpoint, in `GetCounters()`
+  limit. Waiting: 3; leaked (collected without being disposed): 0."* The same counts appear, per endpoint, in `GetCounters()`
   and in the multiplexer's status text.
 - **A lease taken inside a lease costs nothing**: a `Blocking*` call on a lease's own context runs on that lease's
   connection and does not take a second slot.
 
 **A lease that is never disposed still gives its slot back.** A leaked lease would otherwise pin a slot for ever, and
-with a cap of 5, five leaks stop every blocking call in the process. So the lease state has a finalizer:
+with a cap of 5, five leaks stop every blocking call in the process. So the heartbeat reclaims leases nobody disposed -
+without a finalizer:
 
-- it **releases the slot** and counts a leak (`GetCounters()`, the acquire failure message, and a warning through the
-  configured logger - in DEBUG builds with the stack that took the lease);
+- the pool's registry holds each lease **weakly**, and its connection strongly. A heartbeat pass that finds the lease
+  collected **releases the slot** and counts a leak (the acquire failure message, and a warning through the configured
+  logger - in DEBUG builds with the stack that took the lease);
 - it **never returns the connection to the pool**: its state is unknown (a command may be mid-flight, a `SELECT` or
-  `CLIENT` state may be left over). The registry holds the *connection*, not the lease, so the lease can be collected;
-  the finalizer only marks the registry entry abandoned, and the next heartbeat pass closes it. Nothing on the socket
-  happens on the finalizer thread.
-- **It sits on the object every handle reaches**, the lease executor, not on the outer `RespConnectionLease` wrapper:
-  contexts handed out by the lease keep the executor alive, so a caller who drops the lease but keeps using a context
-  from it is not finalized from under, and the slot is released only when nothing can still send on the connection.
-- `Dispose` is idempotent and suppresses the finalizer; anything sent after it throws `ObjectDisposedException`.
-  Disposing with a command still in flight does not wait: the connection is not clean, so it is closed (unblocked
-  first, as for cancellation), and the slot is released.
+  `CLIENT` state may be left over), so it is closed. Nothing on the socket happens on the finalizer thread, because
+  there is no finalizer.
+- **The lease stays reachable from every handle**: the leased executor holds it, and every context the lease hands
+  out holds the executor, so a caller who drops the lease but keeps using a context from it is not reclaimed from
+  under, and the slot is released only when nothing can still send on the connection. (The flip side: a command that
+  never completes keeps its executor, and so its lease, reachable; the heartbeat's deadline is what ends that.)
+- `Dispose` is idempotent. Disposing with a command still in flight releases it with `CLIENT UNBLOCK` and waits,
+  bounded by `AsyncTimeout`, for its reply to drain; the connection is pooled if that worked and closed if not.
+  `DisposeAsync` waits for this; `Dispose` does it in the background.
 
 **Other edges of the count.** Multiplexer dispose faults waiting acquirers (`ObjectDisposedException`) as well as leases
 in use. Closing a leased connection for any reason - a timeout, failover, a handoff - releases its slot when the lease is
@@ -202,6 +208,21 @@ works on them - including the `Blocking*` methods, whose "lease a connection" re
 
 Everything else - handshake, pool, cap, cancellation, timeouts, failover and dispose - is shared with the blocking
 methods: they are the same lease, held for one command.
+
+## As built
+
+The first cut differs from the sketch below in three places, all simplifications:
+
+- **No new executor.** A lease is a `RespEndpointExecutor` in a leased mode (`Leased = true`): it adopts one connection
+  and never redials it, sends no keep-alive, and raises no `ConnectionFailed`, reconfigure or loading events. Its
+  database views, `SELECT` pairing, command-map and admin gates and profiling are the endpoint executor's own.
+- **No executor capability.** Leasing goes through the public `LeaseConnectionAsync`, which routes with the context's
+  executor (`ResolveFor`, then `IdentifyEndpointAsync`) and refuses executors that accumulate (batches, transactions).
+- **Lease-level deadlines and a weak-reference leak sweep**, both on the heartbeat, as described above.
+
+Not in the first cut: following a `MOVED`/`ASK` once (it surfaces as the error), the per-endpoint counts in
+`GetCounters()` and the status text, and lease passes in `RecycleConnections`, re-auth and the Active-Active and
+maintenance handoffs (a lease on a server that goes away fails its next command, and the caller takes a new one).
 
 ## Implementation sketch
 

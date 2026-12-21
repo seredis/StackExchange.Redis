@@ -417,6 +417,13 @@ public static class CommandFlagsExtensions
                 case RedisCommand.BLPOP:
                 case RedisCommand.BRPOP:
                 case RedisCommand.BRPOPLPUSH:
+                case RedisCommand.BLMOVE:
+                case RedisCommand.BLMPOP:
+                case RedisCommand.BZPOPMIN:
+                case RedisCommand.BZPOPMAX:
+                case RedisCommand.BZMPOP:
+                case RedisCommand.WAIT: // counts the writes of the connection it is sent on: a new connection has none
+                case RedisCommand.WAITAOF:
                     return CommandFlags.CommandRetryNever;
 
                 // ==========================================================================

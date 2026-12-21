@@ -66,6 +66,17 @@
         //          completes when written, both stay structs, and conditions keep the shipped Condition type.
         //          Renumbered from SER014 while it was live.
 
+        /// <summary>
+        /// Leased connections: <c>RespConnectionLease</c>, <c>LeaseConnectionAsync</c>, the <c>Blocking*</c> command-group
+        /// methods built on them, and <c>ConfigurationOptions.MaxLeasedConnections</c>.
+        /// </summary>
+        /// <remarks>
+        /// A dedicated connection, taken from a per-endpoint pool for as long as the caller holds it, for the commands
+        /// that cannot share the multiplexed connection: those that block the connection (<c>BLPOP</c> and friends,
+        /// <c>XREAD ... BLOCK</c>) and those that count what was written on it (<c>WAIT</c>, <c>WAITAOF</c>).
+        /// </remarks>
+        public const string LeasedConnections = "SER104";
+
         // ReSharper restore InconsistentNaming
 
         // this one is not a real experiment; it exists to help me

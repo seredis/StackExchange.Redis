@@ -173,6 +173,8 @@ internal static class CommandFlagsInternal
             case RedisCommand.SWAPDB:
             case RedisCommand.SYNC:
             case RedisCommand.TIME:
+            case RedisCommand.WAIT:
+            case RedisCommand.WAITAOF:
             case RedisCommand.UNSUBSCRIBE:
             case RedisCommand.SENTINEL:
                 return false;

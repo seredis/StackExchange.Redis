@@ -43,9 +43,14 @@ internal enum RedisCommand
     BITPOS,
     BITRANGEINTARRAY,
     BLESS,
+    BLMOVE,
+    BLMPOP,
     BLPOP,
     BRPOP,
     BRPOPLPUSH,
+    BZMPOP,
+    BZPOPMAX,
+    BZPOPMIN,
 
     CLIENT,
     CLUSTER,
@@ -268,6 +273,8 @@ internal enum RedisCommand
     VSETATTR,
     VSIM,
 
+    WAIT,
+    WAITAOF,
     WATCH,
 
     XACK,
@@ -364,9 +371,14 @@ internal static class RedisCommandExtensions
             case RedisCommand.ARSET:
             case RedisCommand.BITFIELD:
             case RedisCommand.BITOP:
+            case RedisCommand.BLMOVE:
+            case RedisCommand.BLMPOP:
             case RedisCommand.BLPOP:
             case RedisCommand.BRPOP:
             case RedisCommand.BRPOPLPUSH:
+            case RedisCommand.BZMPOP:
+            case RedisCommand.BZPOPMAX:
+            case RedisCommand.BZPOPMIN:
             case RedisCommand.DECR:
             case RedisCommand.DECRBY:
             case RedisCommand.DEL:
@@ -451,6 +463,8 @@ internal static class RedisCommandExtensions
             case RedisCommand.VADD:
             case RedisCommand.VREM:
             case RedisCommand.VSETATTR:
+            case RedisCommand.WAIT: // counts the replicas that acknowledged a primary's writes
+            case RedisCommand.WAITAOF:
             case RedisCommand.XAUTOCLAIM:
             case RedisCommand.XCFGSET:
             case RedisCommand.ZADD:

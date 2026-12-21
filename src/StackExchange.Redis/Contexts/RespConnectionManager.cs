@@ -34,7 +34,7 @@ namespace StackExchange.Redis
     /// that suite knows far more about what this library must do than any test written alongside the core.
     /// </para>
     /// </remarks>
-    internal sealed class RespConnectionManager : IAsyncDisposable
+    internal sealed partial class RespConnectionManager : IAsyncDisposable
     {
         private readonly ConnectionMultiplexer _multiplexer;
         private readonly RespTopology _topology;
@@ -3091,6 +3091,7 @@ namespace StackExchange.Redis
             var timeout = _multiplexer.AsyncTimeoutMilliseconds;
             foreach (var pair in _endpoints) pair.Value.OnHeartbeat(timeout);
             foreach (var pair in _subscriptions) pair.Value.OnHeartbeat(timeout);
+            OnLeaseHeartbeat();
 
             // The periodic role re-read the shipped bridge made on its heartbeat (CheckInfoReplication, paced by
             // ConfigCheckSeconds with the exponential ramp a suspected failover forces). A node demoted in place
@@ -3155,6 +3156,7 @@ namespace StackExchange.Redis
             // the life of the process. With a multiplexer per test, that is the server's client limit.
             foreach (var executor in _endpoints.Values) await DisposeQuietlyAsync(executor).ConfigureAwait(false);
             foreach (var executor in _subscriptions.Values) await DisposeQuietlyAsync(executor).ConfigureAwait(false);
+            DisposeLeases();
 
             _subscriptions.Clear();
 

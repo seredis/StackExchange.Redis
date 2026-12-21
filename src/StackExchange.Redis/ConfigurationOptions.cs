@@ -194,6 +194,7 @@ namespace StackExchange.Redis
                 HighIntegrity = "highIntegrity",
                 SharedSubscriptionConnection = "sharedSubscriptionConnection",
                 MaxReplySize = "maxReplySize",
+                MaxLeasedConnections = "maxLeased",
                 TcpKeepAlive = "tcpKeepAlive";
 
             private static readonly Dictionary<string, string> normalizedOptions = new[]
@@ -240,6 +241,7 @@ namespace StackExchange.Redis
                 HighIntegrity,
                 SharedSubscriptionConnection,
                 MaxReplySize,
+                MaxLeasedConnections,
                 TcpKeepAlive,
             }.ToDictionary(x => x, StringComparer.OrdinalIgnoreCase);
 
@@ -304,6 +306,7 @@ namespace StackExchange.Redis
             SharedSubscriptionConnectionHasValue = 1UL << 42,
             SharedSubscriptionConnectionValue = 1UL << 43,
             MaxReplySizeHasValue = 1UL << 44,
+            MaxLeasedConnectionsHasValue = 1UL << 45,
         }
 
         private OptionFlags optionFlags;
@@ -319,6 +322,7 @@ namespace StackExchange.Redis
         private int keepAlive, asyncTimeout, syncTimeout, connectTimeout, responseTimeout, connectRetry, configCheckSeconds, defaultDatabase;
         private int topologyRefreshSeconds;
         private long maxReplySize;
+        private int maxLeasedConnections;
 
         private Proxy proxy;
 
@@ -735,6 +739,37 @@ namespace StackExchange.Redis
         {
             get => HasValue(OptionFlags.MaxReplySizeHasValue) ? maxReplySize : Defaults.MaxReplySize;
             set => SetWithValue(OptionFlags.MaxReplySizeHasValue, ref maxReplySize, value);
+        }
+
+        /// <summary>
+        /// How many dedicated connections may be leased to each server at once: by <c>LeaseConnectionAsync</c>, and by the
+        /// blocking commands (<c>BlockingLeftPopAsync</c> and the rest), each of which holds one for as long as it waits.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>Per server.</b> Each endpoint has its own count, so a burst of blocking calls against one cluster shard cannot
+        /// take the connections that callers of another shard need; the process-wide total is this times the number of
+        /// servers leased against. Connections that are pooled but idle do not count.
+        /// </para>
+        /// <para>
+        /// A lease that cannot be had within its timeout fails with a <see cref="RedisTimeoutException"/> naming this
+        /// setting. Zero turns leasing off: every lease, and every blocking command, fails at once. Configuration string:
+        /// <c>maxLeased=</c>. The default (<see cref="DefaultOptionsProvider.MaxLeasedConnections"/>) is 5.
+        /// </para>
+        /// </remarks>
+        [Experimental(Experiments.LeasedConnections, UrlFormat = Experiments.UrlFormat)]
+        public int MaxLeasedConnections
+        {
+            get
+            {
+                return HasValue(OptionFlags.MaxLeasedConnectionsHasValue) ? maxLeasedConnections : Defaults.MaxLeasedConnections;
+            }
+
+            set
+            {
+                if (value < 0) throw new ArgumentOutOfRangeException(nameof(value), "MaxLeasedConnections cannot be negative.");
+                SetWithValue(OptionFlags.MaxLeasedConnectionsHasValue, ref maxLeasedConnections, value);
+            }
         }
 
         /// <summary>
@@ -1244,6 +1279,7 @@ namespace StackExchange.Redis
             configCheckSeconds = configCheckSeconds,
             topologyRefreshSeconds = topologyRefreshSeconds,
             maxReplySize = maxReplySize,
+            maxLeasedConnections = maxLeasedConnections,
             responseTimeout = responseTimeout,
             defaultDatabase = defaultDatabase,
             reconnectRetryPolicy = reconnectRetryPolicy,
@@ -1359,6 +1395,7 @@ namespace StackExchange.Redis
             Append(sb, OptionKeys.HighIntegrity, OptionFlags.HighIntegrityHasValue, OptionFlags.HighIntegrityValue);
             Append(sb, OptionKeys.SharedSubscriptionConnection, OptionFlags.SharedSubscriptionConnectionHasValue, OptionFlags.SharedSubscriptionConnectionValue);
             if (HasValue(OptionFlags.MaxReplySizeHasValue)) Append(sb, OptionKeys.MaxReplySize, Format.ToString(maxReplySize));
+            if (HasValue(OptionFlags.MaxLeasedConnectionsHasValue)) Append(sb, OptionKeys.MaxLeasedConnections, Format.ToString(maxLeasedConnections));
             if (HasValue(OptionFlags.ProtocolHasValue)) Append(sb, OptionKeys.Protocol, FormatProtocol(_protocol));
             // only when the caller set it *and* it can be named: an inferred provider must not be baked into
             // the string, or re-parsing would pin a choice that was only ever a guess from the endpoints
@@ -1462,6 +1499,7 @@ namespace StackExchange.Redis
             ClientName = ServiceName = user = password = tieBreaker = sslHost = configChannel = null;
             keepAlive = syncTimeout = asyncTimeout = connectTimeout = responseTimeout = connectRetry = configCheckSeconds = defaultDatabase = 0;
             maxReplySize = 0;
+            maxLeasedConnections = 0;
             sslProtocols = default;
             defaultVersion = null;
             heartbeatInterval = default;
@@ -1578,6 +1616,9 @@ namespace StackExchange.Redis
                             break;
                         case OptionKeys.MaxReplySize:
                             MaxReplySize = OptionKeys.ParseInt64(key, value);
+                            break;
+                        case OptionKeys.MaxLeasedConnections:
+                            MaxLeasedConnections = OptionKeys.ParseInt32(key, value, minValue: 0);
                             break;
                         case OptionKeys.ConfigCheckSeconds:
                             ConfigCheckSeconds = OptionKeys.ParseInt32(key, value);

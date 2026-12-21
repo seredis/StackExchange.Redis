@@ -1,0 +1,396 @@
+﻿using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using RESPite.Operations;
+
+namespace StackExchange.Redis
+{
+    /// <content>Leased connections: a pool per endpoint, its cap, and the dial that fills it.</content>
+    /// <remarks>See <c>design/leased-connections.md</c> for the shape, and <see cref="RespConnectionLease"/> for the caller's side.</remarks>
+    internal sealed partial class RespConnectionManager
+    {
+        private readonly ConcurrentDictionary<EndPoint, LeasePool> _leasePools = new();
+
+        /// <summary>The lease pool for an endpoint, created on first use.</summary>
+        internal LeasePool LeasePoolFor(EndPoint endpoint)
+            => _leasePools.TryGetValue(endpoint, out var existing) ? existing : AddLeasePool(endpoint);
+
+        private LeasePool AddLeasePool(EndPoint endpoint)
+        {
+            // not GetOrAdd's factory: that may run twice, and down-level has no state overload either way
+            var created = new LeasePool(this, endpoint);
+            var winner = _leasePools.GetOrAdd(endpoint, created);
+            if (!ReferenceEquals(winner, created)) created.Dispose();
+            return winner;
+        }
+
+        /// <summary>The lease pool for an endpoint, if anything has leased against it.</summary>
+        internal LeasePool? LeasePoolIfCreated(EndPoint endpoint)
+            => _leasePools.TryGetValue(endpoint, out var existing) ? existing : null;
+
+        private void OnLeaseHeartbeat()
+        {
+            foreach (var pair in _leasePools) pair.Value.OnHeartbeat();
+        }
+
+        private void DisposeLeases()
+        {
+            foreach (var pair in _leasePools) pair.Value.Dispose();
+            _leasePools.Clear();
+        }
+
+        /// <summary>A connection for a lease: the shared transport and handshake, and none of the publishing.</summary>
+        /// <remarks>
+        /// <para>
+        /// <b>What it shares with <see cref="ConnectAsync(int, EndPoint, CancellationToken)"/></b> is everything that decides
+        /// how a socket reaches a server and proves who it is: the transport factory (tunnel, proxy, TLS), the configured
+        /// credentials, client name and library identity, and the protocol negotiation.
+        /// </para>
+        /// <para>
+        /// <b>What it leaves out</b> is everything a shared connection does for the rest of the client: it does not
+        /// publish what it learns to the topology or the modelled server, subscribes to nothing, enables no client-side
+        /// caching or maintenance notifications, and follows no redirect - a lease is one socket to one server, so a
+        /// <c>MOVED</c> is the caller's to see. Pushes are not dispatched: none is asked for.
+        /// </para>
+        /// </remarks>
+        private async Task<RespClientConnection> DialLeaseAsync(EndPoint endpoint, CancellationToken cancellationToken)
+        {
+            var config = _multiplexer.RawConfig;
+            if (!_multiplexer.AllowConnect)
+            {
+                throw new RedisConnectionException(
+                    ConnectionFailureType.InternalFailure, CommandFlags.None, "Aborting (AllowConnect: False)", null, CommandStatus.WaitingToBeSent);
+            }
+
+            using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            if (config.ConnectTimeout > 0) connectTimeout.CancelAfter(config.ConnectTimeout);
+
+            RespClientConnection? connection = null;
+            try
+            {
+                var connected = await RespTransportFactory.ConnectAsync(
+                    endpoint,
+                    config,
+                    ConnectionType.Interactive,
+                    null, // a lease's refused AUTH is the lease's to report, not the multiplexer's to remember
+                    _multiplexer.Logger,
+                    connectTimeout.Token,
+                    null,
+                    ModelledServer(endpoint)?.HandoffTarget).ConfigureAwait(false);
+
+                connection = new RespClientConnection(
+                    connected.Transport,
+                    static (in RespRedirect redirect, RespPayloadOperation operation) => false, // see remarks: never followed
+                    config.IncludeDetailInExceptions,
+                    config.ResponseBufferPool,
+                    null,
+                    config.MaxReplySize)
+                {
+                    CombineWrites = ConnectionMultiplexer.CombineWrites,
+                };
+
+                var context = new RespDatabaseContext(
+                    new RespContext(config.CommandMap, database: 0)
+                        .WithExecutor(new RespConnectionExecutor(connection, 0)));
+                var credentials = !string.IsNullOrWhiteSpace(config.User) || !string.IsNullOrWhiteSpace(config.Password);
+                var result = await RespHandshake.PerformAsync(
+                    context,
+                    config.User,
+                    credentials ? config.Password : null,
+                    ServerEndPoint.SanitizeClientName(_multiplexer.ClientName),
+                    _defaultDatabase,
+                    config.Protocol is null or RedisProtocol.Resp3,
+                    config.TryHello(out _),
+                    topology: null,
+                    endpoint,
+                    clientCache: null,
+                    _multiplexer.GetFullLibraryName(),
+                    _multiplexer.GetFullLibraryVersion(),
+                    onAuthSuspect: null,
+                    connectTimeout.Token,
+                    server: null,
+                    connectionType: ConnectionType.Interactive).ConfigureAwait(false);
+
+                connection.CurrentDatabase = _defaultDatabase;
+                connection.ConnectionId = result.ConnectionId;
+                connection.RemoteAddress = connected.RemoteAddress;
+                connection.OnPush = static _ => RespOutOfBandResult.NotRecognized;
+                return connection;
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                if (connection is not null) await connection.DisposeAsync().ConfigureAwait(false);
+                throw new RedisConnectionException(
+                    ConnectionFailureType.UnableToConnect,
+                    CommandFlags.None,
+                    $"The connection attempt to {Format.ToString(endpoint)} for a lease did not complete within {config.ConnectTimeout}ms.",
+                    null,
+                    CommandStatus.WaitingToBeSent);
+            }
+            catch
+            {
+                if (connection is not null) await connection.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>The executor a lease sends through: the endpoint executor, in its leased mode.</summary>
+        private RespEndpointExecutor CreateLeasedExecutor(EndPoint endpoint, int database, Func<int> timeoutMilliseconds) => new(
+            static _ => throw new InvalidOperationException("A leased connection is never re-dialled."),
+            database,
+            endpoint,
+            queueWhileDisconnected: false,
+            () => _observed.TryGetValue(endpoint, out var features) ? features : null,
+            StartProfile,
+            _select,
+            _multiplexer.RawConfig.ConnectTimeout,
+            noConnection: (command, commandAndKey) => new RedisConnectionException(
+                ConnectionFailureType.SocketClosed,
+                CommandFlags.None,
+                $"The leased connection to {Format.ToString(endpoint)} is closed, or its lease was disposed; take another lease. ({command})",
+                null,
+                CommandStatus.WaitingToBeSent),
+            server: () => ModelledServer(endpoint))
+        {
+            Leased = true,
+            ConfiguredRequestBufferPool = _multiplexer.RawConfig.RequestBufferPool,
+            HeartbeatDriven = true,
+            SyncTimeoutMilliseconds = timeoutMilliseconds,
+        };
+
+        /// <summary>
+        /// The leased connections to one endpoint: those in use (counted against the cap), those pooled for reuse, and
+        /// the callers waiting for one.
+        /// </summary>
+        internal sealed class LeasePool
+        {
+            /// <summary>How long a pooled connection may sit unused before it is closed.</summary>
+            internal const int IdleTimeoutMilliseconds = 60_000;
+
+            private readonly RespConnectionManager _owner;
+            private readonly EndPoint _endpoint;
+            private readonly int _max;
+            private readonly SemaphoreSlim _slots; // async waiters are served first come, first served
+            private readonly CancellationTokenSource _closing = new();
+            private readonly ConcurrentStack<IdleConnection> _idle = new();
+            private readonly ConcurrentDictionary<long, Entry> _inUse = new();
+            private long _nextId, _leaked;
+            private int _waiting;
+
+            internal LeasePool(RespConnectionManager owner, EndPoint endpoint)
+            {
+                _owner = owner;
+                _endpoint = endpoint;
+                _max = owner._multiplexer.RawConfig.MaxLeasedConnections;
+                _slots = new SemaphoreSlim(_max, Math.Max(_max, 1));
+            }
+
+            internal EndPoint EndPoint => _endpoint;
+
+            internal int Max => _max;
+
+            /// <summary>Leases held now, including those whose connection is still being dialled.</summary>
+            internal int InUse => _max - _slots.CurrentCount;
+
+            internal int Waiting => Volatile.Read(ref _waiting);
+
+            internal int Idle => _idle.Count;
+
+            internal long Leaked => Volatile.Read(ref _leaked);
+
+            internal ConnectionMultiplexer Multiplexer => _owner._multiplexer;
+
+            /// <summary>Take a lease: a slot, then a pooled connection or a new one.</summary>
+            /// <param name="template">The context the lease's <see cref="RespConnectionLease.Database"/> is built from.</param>
+            /// <param name="timeout">How long to wait for a slot; null for the configured <c>AsyncTimeout</c>.</param>
+            /// <param name="cancellationToken">Cancels the wait, and the dial.</param>
+            internal async Task<RespConnectionLease> AcquireAsync(RespContext template, TimeSpan? timeout, CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_closing.IsCancellationRequested) throw Disposed();
+
+                var limit = timeout ?? TimeSpan.FromMilliseconds(_owner._multiplexer.AsyncTimeoutMilliseconds);
+                if (_max == 0) throw Exhausted(TimeSpan.Zero);
+
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+                bool acquired;
+                Interlocked.Increment(ref _waiting);
+                try
+                {
+                    acquired = await _slots.WaitAsync(limit, linked.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw Disposed(); // the pool closed under the waiter: the multiplexer is going away
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _waiting);
+                }
+
+                if (!acquired) throw Exhausted(limit);
+
+                RespConnection? connection = null;
+                try
+                {
+                    connection = TakeIdle() ?? await _owner.DialLeaseAsync(_endpoint, linked.Token).ConfigureAwait(false);
+                    if (_closing.IsCancellationRequested) throw Disposed();
+
+                    var timeouts = new RespConnectionLease.Timeouts(_owner._multiplexer.AsyncTimeoutMilliseconds);
+                    var executor = _owner.CreateLeasedExecutor(_endpoint, ((RespClientConnection)connection).CurrentDatabase, timeouts.EffectiveMilliseconds);
+                    executor.AdoptLeased(connection);
+                    var id = Interlocked.Increment(ref _nextId);
+                    var lease = new RespConnectionLease(this, id, executor, template, timeouts);
+                    _inUse[id] = new Entry(lease, connection);
+                    return lease;
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && _closing.IsCancellationRequested)
+                {
+                    if (connection is not null) await connection.DisposeAsync().ConfigureAwait(false);
+                    _slots.Release();
+                    throw Disposed();
+                }
+                catch
+                {
+                    if (connection is not null) await connection.DisposeAsync().ConfigureAwait(false);
+                    _slots.Release();
+                    throw;
+                }
+            }
+
+            /// <summary>Give a lease's slot back, and its connection to the pool if it is clean.</summary>
+            internal void Release(long id, RespEndpointExecutor executor, bool clean)
+            {
+                if (!_inUse.TryRemove(id, out _)) return; // already reclaimed: a dispose, or the leak sweep
+
+                var connection = executor.DetachLeased();
+                if (clean
+                    && connection is { IsClosed: false, PendingCount: 0 }
+                    && !_closing.IsCancellationRequested
+                    && _idle.Count < _max)
+                {
+                    _idle.Push(new IdleConnection(connection, Environment.TickCount));
+                }
+                else if (connection is not null)
+                {
+                    _ = connection.DisposeAsync();
+                }
+
+                _slots.Release();
+            }
+
+            private RespConnection? TakeIdle()
+            {
+                while (_idle.TryPop(out var idle))
+                {
+                    if (!idle.Connection.IsClosed && idle.Connection.PendingCount == 0) return idle.Connection;
+                    _ = idle.Connection.DisposeAsync();
+                }
+
+                return null;
+            }
+
+            /// <summary>The heartbeat's pass: timeouts on leases in use, leaks, and idle connections past their time.</summary>
+            internal void OnHeartbeat()
+            {
+                foreach (var pair in _inUse)
+                {
+                    var entry = pair.Value;
+                    if (entry.Lease.TryGetTarget(out var lease))
+                    {
+                        lease.OnHeartbeat();
+                        continue;
+                    }
+
+                    // collected without being disposed: nothing can send on the connection any more, so it is safe to
+                    // close - but not to pool, since what it was left doing is unknown
+                    if (!_inUse.TryRemove(pair.Key, out _)) continue;
+                    Interlocked.Increment(ref _leaked);
+                    _ = entry.Connection.DisposeAsync();
+                    _slots.Release();
+                    _owner._multiplexer.Logger?.LogWarningLeaseLeaked(
+                        Format.ToString(_endpoint),
+                        entry.AcquiredAt is { } stack ? " It was taken at:" + Environment.NewLine + stack : "");
+                }
+
+                if (_idle.IsEmpty) return;
+                var now = Environment.TickCount;
+                List<IdleConnection>? keep = null;
+                while (_idle.TryPop(out var idle))
+                {
+                    if (idle.Connection.IsClosed || unchecked(now - idle.SinceTicks) > IdleTimeoutMilliseconds)
+                    {
+                        _ = idle.Connection.DisposeAsync();
+                    }
+                    else
+                    {
+                        (keep ??= new()).Add(idle);
+                    }
+                }
+
+                if (keep is null) return;
+                for (var i = keep.Count - 1; i >= 0; i--) _idle.Push(keep[i]);
+            }
+
+            /// <summary>The multiplexer is going away: close everything, in use or not, and fail whoever is waiting.</summary>
+            internal void Dispose()
+            {
+                try
+                {
+                    _closing.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+
+                foreach (var pair in _inUse)
+                {
+                    if (_inUse.TryRemove(pair.Key, out var entry)) _ = entry.Connection.DisposeAsync();
+                }
+
+                while (_idle.TryPop(out var idle)) _ = idle.Connection.DisposeAsync();
+            }
+
+            /// <summary>What a caller who cannot get a lease is told: exactly which setting to look at, and why.</summary>
+            private RedisTimeoutException Exhausted(TimeSpan waited)
+            {
+                var message = _max == 0
+                    ? $"Leasing connections to {Format.ToString(_endpoint)} is turned off: ConfigurationOptions.MaxLeasedConnections (configuration `maxLeased`) is 0."
+                    : $"Timed out after {(long)waited.TotalMilliseconds}ms waiting to lease a connection to {Format.ToString(_endpoint)}: "
+                        + $"{InUse} of {_max} leased connections are in use (ConfigurationOptions.MaxLeasedConnections, configuration `maxLeased={_max}`). "
+                        + "Each in-flight Blocking* call and each undisposed RespConnectionLease holds one; dispose leases when done, or raise the limit. "
+                        + $"Waiting: {Waiting}; leaked (collected without being disposed): {Leaked}.";
+                return new RedisTimeoutException(CommandFlags.None, message, CommandStatus.WaitingToBeSent);
+            }
+
+            private ObjectDisposedException Disposed()
+                => new(nameof(ConnectionMultiplexer), $"The multiplexer was disposed while leasing a connection to {Format.ToString(_endpoint)}.");
+
+            /// <summary>One lease in use: weakly, so that a lease nobody disposed can still be collected and reclaimed.</summary>
+            private sealed class Entry(RespConnectionLease lease, RespConnection connection)
+            {
+                public WeakReference<RespConnectionLease> Lease { get; } = new(lease);
+
+                // the connection, strongly: the leak sweep has to be able to close it once the lease is gone
+                public RespConnection Connection { get; } = connection;
+
+#if DEBUG
+                public string? AcquiredAt { get; } = Environment.StackTrace;
+#else
+                public string? AcquiredAt => null;
+#endif
+            }
+
+            private readonly struct IdleConnection(RespConnection connection, int sinceTicks)
+            {
+                public RespConnection Connection { get; } = connection;
+
+                public int SinceTicks { get; } = sinceTicks;
+            }
+        }
+    }
+}

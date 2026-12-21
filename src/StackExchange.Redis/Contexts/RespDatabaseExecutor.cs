@@ -44,6 +44,9 @@ namespace StackExchange.Redis
         /// <inheritdoc/>
         public override int Database { get; }
 
+        /// <summary>The endpoint executor this is a database view over.</summary>
+        internal RespEndpointExecutor Inner => _inner;
+
         /// <inheritdoc/>
         public override bool CanCancel => _inner.CanCancel;
 

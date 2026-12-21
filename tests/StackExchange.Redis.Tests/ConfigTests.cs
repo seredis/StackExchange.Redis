@@ -93,6 +93,7 @@ public class ConfigTests(ITestOutputHelper output, SharedConnectionFixture fixtu
                 "keepAlive",
                 "LibraryName",
                 "loggerFactory",
+                "maxLeasedConnections",
                 "maxReplySize",
                 "optionFlags",
 #if DEBUG

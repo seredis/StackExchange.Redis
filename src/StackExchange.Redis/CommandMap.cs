@@ -109,6 +109,7 @@ namespace StackExchange.Redis
             RedisCommand.BITOP, RedisCommand.MSETEX, RedisCommand.MSETNX,
 
             RedisCommand.BLPOP, RedisCommand.BRPOP, RedisCommand.BRPOPLPUSH, // yeah, me neither!
+            RedisCommand.BLMOVE, RedisCommand.BLMPOP, RedisCommand.BZPOPMIN, RedisCommand.BZPOPMAX, RedisCommand.BZMPOP,
 
             RedisCommand.PSUBSCRIBE, RedisCommand.PUBLISH, RedisCommand.PUNSUBSCRIBE, RedisCommand.SUBSCRIBE, RedisCommand.UNSUBSCRIBE, RedisCommand.SPUBLISH, RedisCommand.SSUBSCRIBE, RedisCommand.SUNSUBSCRIBE,
 
