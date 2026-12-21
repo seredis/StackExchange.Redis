@@ -158,7 +158,7 @@ public static partial class Keys
         => keys.Context.SendAsync<bool>(
             $"{RedisCommand.PERSIST}{key}", flags, cancellationToken: cancellationToken);
 
-    /// <summary>PTTL: how long the key has left, or null if it has no deadline.</summary>
+    /// <summary>PTTL: whether the key exists, and if so whether it has a deadline and how long is left.</summary>
     /// <param name="keys">The key command group.</param>
     /// <param name="key">The key to ask about.</param>
     /// <param name="flags">Command flags.</param>
@@ -168,12 +168,12 @@ public static partial class Keys
     /// already wrong by the time it is stored, and no correction is coming because the server announces
     /// expiry to nobody. Contrast <see cref="ExpireTimeAsync"/>, which names an instant and does not drift.
     /// <para>
-    /// "No such key" and "no deadline" both read as null - the caller asked how long is left, and the
-    /// answer is "no deadline" either way. <see cref="Keys.ExistsAsync(RedisKeys, RedisKey, CommandFlags, CancellationToken)"/>
-    /// distinguishes them.
+    /// "No such key" and "no deadline" are told apart (<see cref="KeyTimeToLive.Exists"/>), so one command
+    /// answers what used to need an <c>EXISTS</c> as well. The shipped <c>IDatabase.KeyTimeToLive</c> reads
+    /// both as null.
     /// </para>
     /// </remarks>
-    public static ValueTask<TimeSpan?> TimeToLiveAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<KeyTimeToLive> TimeToLiveAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         // PTTL can be DISABLED in the command map - a deployment that only permits second precision, which
         // the test suite exercises directly - and the shipped surface falls back to TTL rather than
@@ -184,23 +184,19 @@ public static partial class Keys
         // different conversion, which is why this cannot be handled by command renaming alone.
         if (!keys.Context.CommandMap.IsAvailable(RedisCommand.PTTL))
         {
-            return FromSeconds(keys.Context.SendAsync<long>(
-                $"{RedisCommand.TTL}{key}", flags.NeverCached(), cancellationToken: cancellationToken));
+            return keys.Context.SendAsync(
+                $"{RedisCommand.TTL}{key}", flags.NeverCached(), TimeToLiveHandler.Seconds, cancellationToken);
         }
 
-        return keys.Context.SendAsync<TimeSpan?>(
-            $"{RedisCommand.PTTL}{key}", flags.NeverCached(), cancellationToken: cancellationToken);
-
-        // negative is not a duration: -1 is "no deadline" and -2 is "no such key", and both read as null
-        // here for the reason given in the remarks
-        static async ValueTask<TimeSpan?> FromSeconds(ValueTask<long> pending)
-        {
-            var seconds = await pending.ConfigureAwait(false);
-            return seconds < 0 ? null : TimeSpan.FromSeconds(seconds);
-        }
+        return keys.Context.SendAsync(
+            $"{RedisCommand.PTTL}{key}", flags.NeverCached(), TimeToLiveHandler.Milliseconds, cancellationToken);
     }
 
-    /// <summary>PEXPIRETIME: when the key expires, or null if it has no deadline.</summary>
+    /// <summary>The shipped spelling: how long is left, or null for both "no such key" and "no deadline".</summary>
+    internal static async ValueTask<TimeSpan?> TimeToLiveNullable(this RedisKeys keys, RedisKey key, CommandFlags flags)
+        => (await keys.TimeToLiveAsync(key, flags).ConfigureAwait(false)).TimeToLive;
+
+    /// <summary>PEXPIRETIME: whether the key exists, and if so whether it has a deadline and when that is.</summary>
     /// <param name="keys">The key command group.</param>
     /// <param name="key">The key to ask about.</param>
     /// <param name="flags">Command flags.</param>
@@ -208,11 +204,35 @@ public static partial class Keys
     /// <remarks>
     /// Cacheable where <see cref="TimeToLiveAsync"/> is not: an instant does not drift, so this only becomes
     /// wrong once the key actually expires - the same exposure every cached read of a volatile key
-    /// already has, and what <see cref="CachePolicy.TimeToLive"/> exists to bound.
+    /// already has, and what <see cref="CachePolicy.TimeToLive"/> exists to bound. "No such key" and "no
+    /// deadline" are told apart, as for <see cref="TimeToLiveAsync"/>.
     /// </remarks>
-    public static ValueTask<DateTime?> ExpireTimeAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
-        => keys.Context.SendAsync<DateTime?>(
-            $"{RedisCommand.PEXPIRETIME}{key}", flags, cancellationToken: cancellationToken);
+    public static ValueTask<KeyExpireTime> ExpireTimeAsync(this RedisKeys keys, RedisKey key, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+        => keys.Context.SendAsync(
+            $"{RedisCommand.PEXPIRETIME}{key}", flags, ExpireTimeHandler.Instance, cancellationToken);
+
+    /// <summary>The shipped spelling: when the key expires, or null for both "no such key" and "no deadline".</summary>
+    internal static async ValueTask<DateTime?> ExpireTimeNullable(this RedisKeys keys, RedisKey key, CommandFlags flags)
+        => (await keys.ExpireTimeAsync(key, flags).ConfigureAwait(false)).ExpireTime;
+
+    /// <summary><c>PTTL</c> or <c>TTL</c>: an integer, <c>-2</c> for no key, <c>-1</c> for no deadline.</summary>
+    internal sealed class TimeToLiveHandler(long ticksPerUnit) : IRespHandler<KeyTimeToLive>
+    {
+        internal static readonly IRespHandler<KeyTimeToLive> Milliseconds = new TimeToLiveHandler(TimeSpan.TicksPerMillisecond);
+        internal static readonly IRespHandler<KeyTimeToLive> Seconds = new TimeToLiveHandler(TimeSpan.TicksPerSecond);
+
+        KeyTimeToLive IRespHandler<KeyTimeToLive>.Parse(ref RespReader reader)
+            => KeyTimeToLive.FromReply(reader.ReadInt64(), ticksPerUnit);
+    }
+
+    /// <summary><c>PEXPIRETIME</c>: Unix milliseconds, <c>-2</c> for no key, <c>-1</c> for no deadline.</summary>
+    internal sealed class ExpireTimeHandler : IRespHandler<KeyExpireTime>
+    {
+        internal static readonly IRespHandler<KeyExpireTime> Instance = new ExpireTimeHandler();
+
+        KeyExpireTime IRespHandler<KeyExpireTime>.Parse(ref RespReader reader)
+            => KeyExpireTime.FromReply(reader.ReadInt64());
+    }
 
     /// <summary>RENAME, or RENAMENX when the destination must not exist.</summary>
     /// <param name="keys">The key command group.</param>
@@ -533,7 +553,7 @@ public static partial class Keys
         return keys.Context.SendAsync($"{RedisCommand.RESTORE}{key}{ttl}{value}", flags, cancellationToken);
     }
 
-    /// <summary>MIGRATE; move a key to another server.</summary>
+    /// <summary>MIGRATE: move a key to another server.</summary>
     /// <param name="keys">The key command group.</param>
     /// <param name="key">The key to move.</param>
     /// <param name="host">The destination host.</param>
@@ -541,8 +561,11 @@ public static partial class Keys
     /// <param name="toDatabase">The destination database index.</param>
     /// <param name="timeout">How long the destination may take before the move is abandoned.</param>
     /// <param name="options">Whether to keep the source copy, and whether to overwrite the destination.</param>
+    /// <param name="user">The user to authenticate as on the destination (<c>AUTH2</c>); needs <paramref name="password"/>.</param>
+    /// <param name="password">The password for the destination (<c>AUTH</c>, or <c>AUTH2</c> with <paramref name="user"/>).</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <returns><see langword="true"/> if the key was moved (or copied); <see langword="false"/> if it did not exist (<c>NOKEY</c>).</returns>
     /// <remarks>
     /// <para>
     /// <b>Host and port, not an <c>EndPoint</c>.</b> The shipped signature takes one and immediately picks
@@ -555,8 +578,14 @@ public static partial class Keys
     /// usual command-then-key shape: <c>MIGRATE</c> is atypical. It is still written as a key, so routing,
     /// prefixing and invalidation all see it.
     /// </para>
+    /// <para>
+    /// <b>The credentials are the destination's</b>, sent by this server to that one; they are never used
+    /// by this connection. A missing key is a normal answer, not an error: <c>NOKEY</c> reads as
+    /// <see langword="false"/>. A failure at the destination (a wrong password, or <c>BUSYKEY</c> without
+    /// <see cref="MigrateOptions.Replace"/>) is an error.
+    /// </para>
     /// </remarks>
-    public static ValueTask MigrateAsync(
+    public static ValueTask<bool> MigrateAsync(
         this RedisKeys keys,
         RedisKey key,
         string host,
@@ -564,15 +593,165 @@ public static partial class Keys
         int toDatabase = 0,
         TimeSpan timeout = default,
         MigrateOptions options = MigrateOptions.None,
+        string? user = null,
+        string? password = null,
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
     {
+        var frame = MigrateCommand(keys.Context, key, default, many: false, host, port, toDatabase, timeout, options, user, password);
+        return keys.Context.SendAsync(ref frame, flags, MigrateHandler.Instance, cancellationToken);
+    }
+
+    /// <summary>MIGRATE ... KEYS: move several keys to another server in one command.</summary>
+    /// <param name="keys">The key command group.</param>
+    /// <param name="targets">The keys to move. In a cluster they must share a hash slot, as for any multi-key command.</param>
+    /// <param name="host">The destination host.</param>
+    /// <param name="port">The destination port.</param>
+    /// <param name="toDatabase">The destination database index.</param>
+    /// <param name="timeout">How long the destination may take before the move is abandoned.</param>
+    /// <param name="options">Whether to keep the source copies, and whether to overwrite the destination.</param>
+    /// <param name="user">The user to authenticate as on the destination (<c>AUTH2</c>); needs <paramref name="password"/>.</param>
+    /// <param name="password">The password for the destination (<c>AUTH</c>, or <c>AUTH2</c> with <paramref name="user"/>).</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <returns>
+    /// <see langword="true"/> if <b>at least one</b> of the keys existed and was moved (or copied);
+    /// <see langword="false"/> if none existed (<c>NOKEY</c>), or <paramref name="targets"/> is empty.
+    /// </returns>
+    /// <remarks>
+    /// <para>
+    /// <b>Why not a count:</b> the server does not report one. It answers <c>OK</c> when some keys were
+    /// missing and the rest moved, exactly as it does when all of them moved, so which keys moved is not
+    /// knowable from the reply; <see cref="ExistsAsync(RedisKeys, ReadOnlySpan{RedisKey}, CommandFlags, CancellationToken)"/>
+    /// beforehand only narrows it, because another client can change the keys in between.
+    /// </para>
+    /// <para>
+    /// <b>An error does not mean nothing moved.</b> The keys travel in order, and a failure part-way (most
+    /// often <c>BUSYKEY</c>, because a destination key exists and <see cref="MigrateOptions.Replace"/> was
+    /// not given) leaves the keys before it already on the destination.
+    /// </para>
+    /// </remarks>
+    public static ValueTask<bool> MigrateAsync(
+        this RedisKeys keys,
+        ReadOnlySpan<RedisKey> targets,
+        string host,
+        int port,
+        int toDatabase = 0,
+        TimeSpan timeout = default,
+        MigrateOptions options = MigrateOptions.None,
+        string? user = null,
+        string? password = null,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        if (targets.IsEmpty)
+        {
+            // validated as if sent, so an empty batch cannot hide a bad argument
+            ValidateMigrate(host, user, password);
+            return new ValueTask<bool>(false);
+        }
+
+        var frame = MigrateCommand(keys.Context, default, targets, many: true, host, port, toDatabase, timeout, options, user, password);
+        return keys.Context.SendAsync(ref frame, flags, MigrateHandler.Instance, cancellationToken);
+    }
+
+    private static void ValidateMigrate(string host, string? user, string? password)
+    {
         if (host is null) throw new ArgumentNullException(nameof(host));
-        var timeoutMs = (long)timeout.TotalMilliseconds;
-        return keys.Context.SendAsync(
-            $"{RedisCommand.MIGRATE}{host}{port}{key}{toDatabase}{timeoutMs}{RespLiterals.Copy.When((options & MigrateOptions.Copy) != 0)}{RespLiterals.Replace.When((options & MigrateOptions.Replace) != 0)}",
-            flags,
-            cancellationToken);
+        if (user is not null && password is null)
+        {
+            throw new ArgumentException("A user for the destination needs a password; MIGRATE has no AUTH2 form without one.", nameof(user));
+        }
+    }
+
+    /// <summary>
+    /// <c>MIGRATE host port key|"" db timeout [COPY] [REPLACE] [AUTH password | AUTH2 user password] [KEYS key ...]</c>.
+    /// The returned frame owns a pooled buffer and must be sent.
+    /// </summary>
+    private static RespRequestFrame MigrateCommand(
+        RespContext context,
+        RedisKey key,
+        ReadOnlySpan<RedisKey> targets,
+        bool many,
+        string host,
+        int port,
+        int toDatabase,
+        TimeSpan timeout,
+        MigrateOptions options,
+        string? user,
+        string? password)
+    {
+        ValidateMigrate(host, user, password);
+        bool copy = (options & MigrateOptions.Copy) != 0, replace = (options & MigrateOptions.Replace) != 0;
+        int argCount = 5 + (copy ? 1 : 0) + (replace ? 1 : 0)
+            + (password is null ? 0 : user is null ? 2 : 3)
+            + (many ? 1 + targets.Length : 0);
+
+        var cmd = context.Compose(RedisCommand.MIGRATE, argCount);
+        try
+        {
+            cmd.AppendFormatted(host);
+            cmd.AppendFormatted(port);
+            if (many)
+            {
+                // the key slot is an empty string when KEYS follows; it is a placeholder, not a key, so it is
+                // written as a value and never prefixed
+                cmd.AppendFormatted(RedisValue.EmptyString);
+            }
+            else
+            {
+                cmd.AppendFormatted(key);
+            }
+
+            cmd.AppendFormatted(toDatabase);
+            cmd.AppendFormatted((long)timeout.TotalMilliseconds);
+            if (copy) cmd.AppendFormatted(RespLiterals.Copy);
+            if (replace) cmd.AppendFormatted(RespLiterals.Replace);
+            if (password is not null)
+            {
+                if (user is null)
+                {
+                    cmd.AppendFormatted(RespLiterals.Auth);
+                }
+                else
+                {
+                    cmd.AppendFormatted(RespLiterals.Auth2);
+                    cmd.AppendFormatted(user);
+                }
+
+                cmd.AppendFormatted(password);
+            }
+
+            if (many)
+            {
+                cmd.AppendFormatted(RespLiterals.KeysToken);
+                cmd.AppendFormatted(targets);
+            }
+        }
+        catch
+        {
+            cmd.Dispose();
+            throw;
+        }
+
+        return cmd.Complete();
+    }
+
+    /// <summary><c>OK</c> is true and <c>NOKEY</c> is false; nothing else is a <c>MIGRATE</c> reply.</summary>
+    internal sealed class MigrateHandler : IRespHandler<bool>
+    {
+        internal static readonly IRespHandler<bool> Instance = new MigrateHandler();
+
+        bool IRespHandler<bool>.Parse(ref RespReader reader)
+        {
+            if (reader.Prefix is RespPrefix.SimpleString or RespPrefix.BulkString && !reader.IsNull)
+            {
+                if (reader.Is("OK"u8)) return true;
+                if (reader.Is("NOKEY"u8)) return false;
+            }
+
+            throw new RespException("Unexpected MIGRATE reply.");
+        }
     }
 
     /// <summary>DEBUG OBJECT; the server's internal description of a key.</summary>

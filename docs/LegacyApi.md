@@ -153,7 +153,7 @@ Generated from the v4 `IDatabase` implementation by `eng/docs/api-map.py`; each 
 | `HashRandomFieldsWithValues` | `db.Hashes.RandomFieldsWithValuesAsync` |
 | `HashScan` | `db.Hashes.ScanAsync` |
 | `HashScanNoValues` | `db.Hashes.ScanNoValuesAsync` |
-| `HashSet` | `db.Hashes.SetAsync` |
+| `HashSet` | `db.Hashes.SetAsync` - with several fields it sends `HSET` (not the deprecated `HMSET`) and returns how many fields were new |
 | `HashStringLength` | `db.Hashes.StringLengthAsync` |
 | `HashValues` | `db.Hashes.ValuesAsync` |
 
@@ -218,7 +218,7 @@ Generated from the v4 `IDatabase` implementation by `eng/docs/api-map.py`; each 
 | `SortedSetRangeByScore` | `db.SortedSets.RangeAsync` with `SortedSetRange.ByScore(...)` |
 | `SortedSetRangeByScoreWithScores` | `db.SortedSets.RangeWithScoresAsync` with `SortedSetRange.ByScore(...)` |
 | `SortedSetRangeByValue` | `db.SortedSets.RangeAsync` with `SortedSetRange.ByValue(...)` |
-| `SortedSetRank` | `db.SortedSets.RankAsync` |
+| `SortedSetRank` | `db.SortedSets.RankAsync`; `db.SortedSets.RankWithScoreAsync` returns the score as well, in one command (Redis 7.2 or later) |
 | `SortedSetRemove` | `db.SortedSets.RemoveAsync` |
 | `SortedSetRemoveRangeByRank` | `db.SortedSets.RemoveRangeAsync` with `SortedSetRange.ByRank(...)` |
 | `SortedSetRemoveRangeByScore` | `db.SortedSets.RemoveRangeAsync` with `SortedSetRange.ByScore(...)` |
@@ -236,17 +236,17 @@ Generated from the v4 `IDatabase` implementation by `eng/docs/api-map.py`; each 
 | `KeyDump` | `db.Keys.DumpAsync` |
 | `KeyEncoding` | `db.Keys.EncodingAsync` |
 | `KeyExists` | `db.Keys.ExistsAsync` |
-| `KeyExpireTime` | `db.Keys.ExpireTimeAsync` |
+| `KeyExpireTime` | `db.Keys.ExpireTimeAsync` - returns a `KeyExpireTime`, with the same `Exists`/`HasExpiry` distinction |
 | `KeyFrequency` | `db.Keys.FrequencyAsync` |
 | `KeyIdleTime` | `db.Keys.IdleTimeAsync` |
-| `KeyMigrate` | `db.Keys.MigrateAsync` |
+| `KeyMigrate` | `db.Keys.MigrateAsync` - returns `false` when no key existed (`NOKEY`); optional `user`/`password` for the destination (`AUTH`/`AUTH2`), and an overload that moves several keys (`KEYS`) |
 | `KeyMove` | `db.Keys.MoveAsync` |
 | `KeyPersist` | `db.Keys.PersistAsync` |
 | `KeyRandom` | `db.Keys.RandomAsync` |
 | `KeyRefCount` | `db.Keys.RefCountAsync` |
 | `KeyRename` | `db.Keys.RenameAsync` |
 | `KeyRestore` | `db.Keys.RestoreAsync` - takes an `Expiration`, so an absolute deadline (`ABSTTL`) works too |
-| `KeyTimeToLive` | `db.Keys.TimeToLiveAsync` |
+| `KeyTimeToLive` | `db.Keys.TimeToLiveAsync` - returns a `KeyTimeToLive`, which tells "no such key" (`Exists`) from "no expiry" (`HasExpiry`); the shipped method reads both as null |
 | `KeyTouch` | `db.Keys.TouchAsync` |
 | `KeyType` | `db.Keys.TypeAsync` |
 | `Sort` | `db.Keys.SortAsync` |

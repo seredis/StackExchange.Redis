@@ -515,4 +515,37 @@ public class KeyTests(ITestOutputHelper output, SharedConnectionFixture fixture)
         yield return new(x, abcString, false);
         yield return new(x, abcString, false);
     }
+
+    [Fact]
+    public async Task TimeToLiveTellsMissingFromPersistent()
+    {
+        // PEXPIRETIME is 7.0; PTTL has distinguished -2 from -1 since 2.8
+        await using var conn = Create(require: RedisFeatures.v7_0_0_rc1);
+        var keys = conn.GetDatabaseContext().Keys;
+        RedisKey key = Me();
+        await keys.DeleteAsync(key);
+
+        var missing = await keys.TimeToLiveAsync(key);
+        Assert.False(missing.Exists);
+        Assert.False((await keys.ExpireTimeAsync(key)).Exists);
+
+        await conn.GetDatabase().StringSetAsync(key, "v");
+        var persistent = await keys.TimeToLiveAsync(key);
+        Assert.True(persistent.Exists);
+        Assert.False(persistent.HasExpiry);
+        var persistentWhen = await keys.ExpireTimeAsync(key);
+        Assert.True(persistentWhen.Exists);
+        Assert.False(persistentWhen.HasExpiry);
+
+        await keys.ExpireAsync(key, TimeSpan.FromMinutes(5));
+        var expiring = await keys.TimeToLiveAsync(key);
+        Assert.True(expiring.HasExpiry);
+        Assert.InRange(expiring.TimeToLive!.Value, TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(5));
+        Assert.True((await keys.ExpireTimeAsync(key)).ExpireTime > DateTime.UtcNow);
+
+        // the shipped surface still reads both absences as null
+        Assert.NotNull(await conn.GetDatabase().KeyTimeToLiveAsync(key));
+        await keys.DeleteAsync(key);
+        Assert.Null(await conn.GetDatabase().KeyTimeToLiveAsync(key));
+    }
 }

@@ -277,6 +277,34 @@ public static partial class SortedSets
             $"{command}{key}{member}", flags, cancellationToken: cancellationToken);
     }
 
+    /// <summary>ZRANK/ZREVRANK ... WITHSCORE: the member's rank and its score in one command; <see langword="null"/> when the member is not there.</summary>
+    /// <param name="sortedSets">The sorted-set command group.</param>
+    /// <param name="key">The key to read.</param>
+    /// <param name="member">The member to locate.</param>
+    /// <param name="order">Which end to count from.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <remarks>Needs Redis 7.2 or later; an older server rejects <c>WITHSCORE</c>.</remarks>
+    public static ValueTask<SortedSetRank?> RankWithScoreAsync(this RedisSortedSets sortedSets, RedisKey key, RedisValue member, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    {
+        var command = order == Order.Descending ? RedisCommand.ZREVRANK : RedisCommand.ZRANK;
+        return sortedSets.Context.SendAsync(
+            $"{command}{key}{member}{RespLiterals.WithScore}", flags, RankWithScoreHandler.Instance, cancellationToken);
+    }
+
+    /// <summary>The <c>[rank, score]</c> pair, or null (any RESP null) when the member is missing.</summary>
+    internal sealed class RankWithScoreHandler : IRespHandler<SortedSetRank?>
+    {
+        internal static readonly IRespHandler<SortedSetRank?> Instance = new RankWithScoreHandler();
+
+        SortedSetRank? IRespHandler<SortedSetRank?>.Parse(ref RespReader reader)
+        {
+            if (reader.IsNull) return null;
+            if (SortedSetRank.TryParse(ref reader, out var parsed)) return parsed;
+            throw new RespException("Unexpected ZRANK ... WITHSCORE reply.");
+        }
+    }
+
     /// <summary>ZRANDMEMBER.</summary>
     /// <param name="sortedSets">The sorted-set command group.</param>
     /// <param name="key">The key to read.</param>

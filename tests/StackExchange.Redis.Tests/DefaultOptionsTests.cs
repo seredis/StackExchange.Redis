@@ -508,6 +508,43 @@ public class DefaultOptionsTests(ITestOutputHelper output) : TestBase(output)
         Assert.Equal(1, provider.Calls);
     }
 
+    public class TestAfterConnectInterfaceOptionsProvider : TestAfterConnectOptionsProvider
+    {
+        public int InterfaceCalls;
+        public IConnectionMultiplexer? Seen;
+
+        public override Task AfterConnectAsync(IConnectionMultiplexer muxer, Action<string> log)
+        {
+            Interlocked.Increment(ref InterfaceCalls);
+            Seen = muxer;
+            return base.AfterConnectAsync(muxer, log); // forwards to the ConnectionMultiplexer overload
+        }
+    }
+
+    [Fact]
+    public async Task AfterConnectAsyncInterfaceHandler()
+    {
+        var options = ConfigurationOptions.Parse(GetConfiguration());
+        var provider = new TestAfterConnectInterfaceOptionsProvider();
+        options.Defaults = provider;
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(options, Writer);
+
+        Assert.True(conn.IsConnected);
+        Assert.Equal(1, provider.InterfaceCalls);
+        Assert.Same(conn, provider.Seen);
+        Assert.Equal(1, provider.Calls);
+    }
+
+    [Fact]
+    public async Task AfterConnectAsyncInterfaceDefaultIgnoresOtherMultiplexers()
+    {
+        // what a unit test of a provider does: hand it something that is not a ConnectionMultiplexer
+        var provider = new TestAfterConnectOptionsProvider();
+        await provider.AfterConnectAsync(NSubstitute.Substitute.For<IConnectionMultiplexer>(), _ => { });
+        Assert.Equal(0, provider.Calls);
+    }
+
     public class TestClientNameOptionsProvider : DefaultOptionsProvider
     {
         protected override string GetDefaultClientName() => "Hey there";

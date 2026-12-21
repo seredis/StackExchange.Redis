@@ -64,19 +64,19 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public TimeSpan? KeyTimeToLive(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => Wait(Blocking.Keys.TimeToLiveAsync(key, flags));
+            => Wait(Blocking.Keys.TimeToLiveNullable(key, flags));
 
         /// <inheritdoc/>
         public Task<TimeSpan?> KeyTimeToLiveAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.TimeToLiveAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.TimeToLiveNullable(key, flags).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public DateTime? KeyExpireTime(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => Wait(Blocking.Keys.ExpireTimeAsync(key, flags));
+            => Wait(Blocking.Keys.ExpireTimeNullable(key, flags));
 
         /// <inheritdoc/>
         public Task<DateTime?> KeyExpireTimeAsync(RedisKey key, CommandFlags flags = CommandFlags.None)
-            => _inner.Keys.ExpireTimeAsync(key, flags).AsTask(AsyncState, flags);
+            => _inner.Keys.ExpireTimeNullable(key, flags).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool KeyTouch(RedisKey key, CommandFlags flags = CommandFlags.None)
@@ -317,7 +317,7 @@ namespace StackExchange.Redis
         /// Both halves are the shipped behaviour: a non-positive timeout means "use the connection's", and
         /// an endpoint that is not host-and-port is rejected here rather than sent.
         /// </remarks>
-        private ValueTask Migrate(RespDatabaseContext context, RedisKey key, System.Net.EndPoint toServer, int toDatabase, int timeoutMilliseconds, MigrateOptions options, CommandFlags flags)
+        private ValueTask<bool> Migrate(RespDatabaseContext context, RedisKey key, System.Net.EndPoint toServer, int toDatabase, int timeoutMilliseconds, MigrateOptions options, CommandFlags flags)
         {
             if (toServer is null) throw new ArgumentNullException(nameof(toServer));
             if (!Format.TryGetHostPort(toServer, out string? host, out int? port))
@@ -326,7 +326,7 @@ namespace StackExchange.Redis
             }
 
             if (timeoutMilliseconds <= 0) timeoutMilliseconds = multiplexer.TimeoutMilliseconds;
-            return context.Keys.MigrateAsync(key, host!, port!.Value, toDatabase, TimeSpan.FromMilliseconds(timeoutMilliseconds), options, flags);
+            return context.Keys.MigrateAsync(key, host!, port!.Value, toDatabase, TimeSpan.FromMilliseconds(timeoutMilliseconds), options, flags: flags);
         }
 
         /// <inheritdoc/>

@@ -129,11 +129,11 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public void HashSet(RedisKey key, HashEntry[] hashFields, CommandFlags flags = CommandFlags.None)
-            => Wait(Blocking.Hashes.SetAsync(key, Required(hashFields, nameof(hashFields)), flags));
+            => Wait(Blocking.Hashes.SetManyCore(key, Required(hashFields, nameof(hashFields)), flags));
 
         /// <inheritdoc/>
         public Task HashSetAsync(RedisKey key, HashEntry[] hashFields, CommandFlags flags = CommandFlags.None)
-            => _inner.Hashes.SetAsync(key, Required(hashFields, nameof(hashFields)), flags).AsTask(AsyncState, flags);
+            => _inner.Hashes.SetManyCore(key, Required(hashFields, nameof(hashFields)), flags).AsTask(AsyncState, flags);
 
         /// <inheritdoc/>
         public bool HashDelete(RedisKey key, RedisValue hashField, CommandFlags flags = CommandFlags.None)

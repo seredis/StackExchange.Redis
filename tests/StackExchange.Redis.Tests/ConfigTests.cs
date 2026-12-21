@@ -91,6 +91,7 @@ public class ConfigTests(ITestOutputHelper output, SharedConnectionFixture fixtu
                 "EndPoints",
                 "heartbeatInterval",
                 "keepAlive",
+                "KeyPrefix",
                 "LibraryName",
                 "loggerFactory",
                 "maxLeasedConnections",

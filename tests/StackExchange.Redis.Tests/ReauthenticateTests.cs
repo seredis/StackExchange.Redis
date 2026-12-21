@@ -675,11 +675,14 @@ public class ReauthenticateTests(ITestOutputHelper log)
             {
             }
 
-            server.RejectAllAuth = false;
             await Poll.UntilAsync(() => false, timeoutMilliseconds: 200, pollMilliseconds: 50); // let the lease's AUTH reply land
 
+            // still rejecting: the lease's AUTH can reach the server after any fixed wait under load, and if
+            // the rejection had been lifted by then it would succeed, stamp the lease, and pool it. Whether or
+            // not the (rejected) reply has landed by the dispose, the lease was never stamped, so it closes.
             await lease.DisposeAsync();
             Assert.Equal(0, Pool(conn).Idle); // not stamped with the new generation: closed, so the next lease dials fresh
+            server.RejectAllAuth = false;
         }
     }
 

@@ -302,22 +302,39 @@ public static partial class Hashes
         return hashes.Context.SendAsync<bool>($"{command}{key}{field}{value}", flags, cancellationToken: cancellationToken);
     }
 
-    /// <summary>HMSET: set several fields in one command.</summary>
+    /// <summary>HSET with several fields; the reply is how many of them were new.</summary>
     /// <param name="hashes">The hash command group.</param>
     /// <param name="key">The key to write.</param>
     /// <param name="entries">The fields to write.</param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
-    /// Result-less, as on the old surface: <c>HMSET</c> replies <c>+OK</c> and nothing else, so there
-    /// is nothing to return - but the reply is still read, because a server error is the only thing
-    /// such a call can report.
+    /// <c>HSET</c> rather than <c>HMSET</c>: since Redis 4.0 <c>HSET</c> takes any number of pairs and
+    /// <c>HMSET</c> is deprecated. The difference callers can see is the reply, a count of new fields
+    /// where <c>HMSET</c> only said <c>+OK</c>. A server older than 4.0 rejects a second pair; the
+    /// <c>IDatabase.HashSet</c> adapter, which has no count to return, still sends <c>HMSET</c> to such a server.
     /// </remarks>
-    public static ValueTask SetAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<HashEntry> entries, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask<long> SetAsync(this RedisHashes hashes, RedisKey key, ReadOnlySpan<HashEntry> entries, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => entries.IsEmpty
-            ? default
-            : hashes.Context.SendAsync(
-                $"{RedisCommand.HMSET}{key}{entries}", flags, cancellationToken: cancellationToken);
+            ? new ValueTask<long>(0L)
+            : hashes.Context.SendAsync<long>(
+                $"{RedisCommand.HSET}{key}{entries}", flags, cancellationToken: cancellationToken);
+
+    /// <summary>
+    /// The <c>IDatabase.HashSet(key, entries)</c> spelling: result-less, so it can still use <c>HMSET</c>
+    /// on a server known to predate variadic <c>HSET</c> (4.0), and on one whose command map removes
+    /// <c>HSET</c>. Anything else gets <c>HSET</c>; an unprobed server is assumed current.
+    /// </summary>
+    internal static ValueTask SetManyCore(this RedisHashes hashes, RedisKey key, ReadOnlySpan<HashEntry> entries, CommandFlags flags)
+    {
+        if (entries.IsEmpty) return default;
+        var context = hashes.Context;
+        bool useHmset = !context.CommandMap.IsAvailable(RedisCommand.HSET)
+            || (context.TryGetFeatures(RedisCommand.HSET, in key, flags, out var features) && !features.Version.IsAtLeast(RedisFeatures.v4_0_0));
+        return useHmset
+            ? context.SendAsync($"{RedisCommand.HMSET}{key}{entries}", flags)
+            : context.SendAsync($"{RedisCommand.HSET}{key}{entries}", flags);
+    }
 
     /// <summary>HDEL.</summary>
     /// <param name="hashes">The hash command group.</param>

@@ -81,13 +81,37 @@ public class RespSurfaceHashesTests
     [Fact]
     public async Task AFieldSetIsOneHole()
     {
-        var (ctx, exec) = Target("+OK\r\n");
+        var (ctx, exec) = Target(":2\r\n");
 
         HashEntry[] entries = [new("f1", "v1"), new("f2", "v2")];
-        await ctx.Hashes.SetAsync("k", entries);
+        Assert.Equal(2, await ctx.Hashes.SetAsync("k", entries));
 
-        // HashEntry writes its own two arguments, name then value, so a whole field set is one hole
-        Assert.Equal("*6|$5|HMSET|$1|k|$2|f1|$2|v1|$2|f2|$2|v2|", Assert.Single(exec.Sent));
+        // HashEntry writes its own two arguments, name then value, so a whole field set is one hole; and
+        // it is HSET, which has taken many pairs since 4.0, not the deprecated HMSET (#2194)
+        Assert.Equal("*6|$4|HSET|$1|k|$2|f1|$2|v1|$2|f2|$2|v2|", Assert.Single(exec.Sent));
+    }
+
+    [Theory]
+    [InlineData(null, "HSET")] // not probed: assume a current server
+    [InlineData("4.0.0", "HSET")]
+    [InlineData("3.2.12", "HMSET")] // HSET took one pair before 4.0
+    public async Task TheResultlessFieldSetFallsBackToHmsetOnOldServers(string? version, string expected)
+    {
+        var executor = new FakeExecutor("+OK\r\n");
+        if (version is not null) executor.Features = new RedisFeatures(Version.Parse(version));
+        var ctx = new RespDatabaseContext(new RespContext().WithExecutor(executor));
+
+        await ctx.Hashes.SetManyCore("k", [new("f1", "v1"), new("f2", "v2")], CommandFlags.None);
+
+        Assert.Equal($"*6|${expected.Length}|{expected}|$1|k|$2|f1|$2|v1|$2|f2|$2|v2|", Assert.Single(executor.Sent));
+    }
+
+    [Fact]
+    public async Task AnEmptyFieldSetSendsNothing()
+    {
+        var (ctx, exec) = Target();
+        Assert.Equal(0, await ctx.Hashes.SetAsync("k", ReadOnlySpan<HashEntry>.Empty));
+        Assert.Empty(exec.Sent);
     }
 
     [Fact]

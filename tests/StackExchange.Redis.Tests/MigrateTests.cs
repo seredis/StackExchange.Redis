@@ -43,6 +43,49 @@ public class MigrateTests(ITestOutputHelper output) : TestBase(output)
         Assert.Equal("foo", s);
     }
 
+    [Fact]
+    public async Task ManyKeysWithAuth()
+    {
+        // the primary moves keys to the password-protected server (#2463, #2775); both are in the test topology
+        var toConfig = new ConfigurationOptions { EndPoints = { { TestConfig.Current.SecureServer, TestConfig.Current.SecurePort } }, Password = TestConfig.Current.SecurePassword };
+        await using var fromConn = Create();
+        await using var toConn = await ConnectionMultiplexer.ConnectAsync(toConfig, Writer);
+
+        var from = fromConn.GetDatabaseContext();
+        var to = toConn.GetDatabaseContext();
+        RedisKey present = Me() + ":present", missing = Me() + ":missing", copied = Me() + ":copied";
+        RedisKey[] all = [present, missing, copied];
+        await from.Keys.DeleteAsync(all);
+        await to.Keys.DeleteAsync(all);
+        await from.Strings.SetAsync(present, "a");
+        await from.Strings.SetAsync(copied, "b");
+
+        var host = TestConfig.Current.SecureServer;
+        var port = TestConfig.Current.SecurePort;
+        var timeout = TimeSpan.FromSeconds(5);
+
+        // a partial set still reads as true: at least one key moved, and the reply carries no count
+        Assert.True(await from.Keys.MigrateAsync([present, missing], host, port, timeout: timeout, password: TestConfig.Current.SecurePassword));
+        Assert.False(await from.Keys.ExistsAsync(present));
+        Assert.Equal("a", await to.Strings.GetAsync(present));
+
+        // COPY leaves the source alone
+        Assert.True(await from.Keys.MigrateAsync(copied, host, port, timeout: timeout, options: MigrateOptions.Copy, password: TestConfig.Current.SecurePassword));
+        Assert.Equal("b", await from.Strings.GetAsync(copied));
+        Assert.Equal("b", await to.Strings.GetAsync(copied));
+
+        // nothing to move is NOKEY: false, not an error
+        Assert.False(await from.Keys.MigrateAsync([missing], host, port, timeout: timeout, password: TestConfig.Current.SecurePassword));
+        Assert.False(await from.Keys.MigrateAsync(missing, host, port, timeout: timeout, password: TestConfig.Current.SecurePassword));
+
+        // and a destination key without REPLACE is the destination's error, reported here
+        var ex = await Assert.ThrowsAsync<RedisServerException>(async () => await from.Keys.MigrateAsync(copied, host, port, timeout: timeout, password: TestConfig.Current.SecurePassword));
+        Assert.Contains("BUSYKEY", ex.Message);
+
+        await from.Keys.DeleteAsync(all);
+        await to.Keys.DeleteAsync(all);
+    }
+
     private static async Task<bool> IsWindows(ConnectionMultiplexer conn)
     {
         var server = conn.GetServer(conn.GetEndPoints().First());

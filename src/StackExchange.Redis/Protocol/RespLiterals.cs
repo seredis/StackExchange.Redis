@@ -45,9 +45,17 @@ namespace StackExchange.Redis
         [Resp]
         internal static partial RespFragment Id { get; }
 
-        /// <summary>The <c>AUTH</c> argument of <c>HELLO</c>, which is not the <c>AUTH</c> command.</summary>
+        /// <summary>The <c>AUTH</c> argument of <c>HELLO</c> and <c>MIGRATE</c>, which is not the <c>AUTH</c> command.</summary>
         [Resp]
         internal static partial RespFragment Auth { get; }
+
+        /// <summary>The <c>AUTH2</c> argument of <c>MIGRATE</c>; a user and a password follow it.</summary>
+        [Resp]
+        internal static partial RespFragment Auth2 { get; }
+
+        /// <summary>The <c>KEYS</c> argument of <c>MIGRATE</c>; the keys to move follow it. Not the <c>KEYS</c> command.</summary>
+        [Resp("KEYS")]
+        internal static partial RespFragment KeysToken { get; }
 
         /// <summary>The <c>MAINT_NOTIFICATIONS</c> sub-command of <c>CLIENT</c>.</summary>
         [Resp]
@@ -230,6 +238,10 @@ namespace StackExchange.Redis
         /// <summary>The <c>WITHSCORES</c> operand of the sorted-set reads.</summary>
         [Resp]
         internal static partial RespFragment WithScores { get; }
+
+        /// <summary>The <c>WITHSCORE</c> operand of <c>ZRANK</c>/<c>ZREVRANK</c>; singular, unlike the range commands' <c>WITHSCORES</c>.</summary>
+        [Resp]
+        internal static partial RespFragment WithScore { get; }
 
         /// <summary>The <c>CH</c> operand of <c>ZADD</c>: count changed members, not just new ones.</summary>
         [Resp]

@@ -202,7 +202,7 @@ namespace StackExchange.Redis
         /// </remarks>
         internal RespDatabaseContext GetDatabase(int database = 0)
         {
-            return new(new RespContext(
+            var context = new RespContext(
                     _multiplexer.CommandMap,
                     database: database,
                     serverType: _multiplexer.ServerSelectionStrategy.ServerType)
@@ -223,7 +223,13 @@ namespace StackExchange.Redis
                 .WithCache(_multiplexer.ClientCache)
                 .AppendChannelPrefix(_multiplexer.RawConfig.ChannelPrefix)
                 .WithServices(_features)
-                .WithExecutor(database == _router.Database ? _router : Rebind(database)));
+                .WithExecutor(database == _router.Database ? _router : Rebind(database));
+
+            // ConfigurationOptions.KeyPrefix: every database context starts prefixed, as if WithKeyPrefix had
+            // been called on it - but keys only; the channel prefix is its own option
+            var keyPrefix = _multiplexer.RawConfig.KeyPrefix;
+            if (!keyPrefix.IsNull && !keyPrefix.IsEmpty) context = context.AppendKeyPrefix(keyPrefix);
+            return new(context);
         }
 
         /// <summary>A router whose endpoints are the ones connected to <paramref name="database"/>.</summary>

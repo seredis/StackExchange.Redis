@@ -516,7 +516,26 @@ namespace StackExchange.Redis.Configuration
         /// </summary>
         /// <param name="multiplexer">The multiplexer that just connected.</param>
         /// <param name="log">The logger for the connection, to emit to the connection output log.</param>
+        /// <remarks>
+        /// Called by the default implementation of <see cref="AfterConnectAsync(IConnectionMultiplexer, Action{string})"/>,
+        /// which is what the connection calls. New providers should prefer to override that one, which can be
+        /// unit tested with any <see cref="IConnectionMultiplexer"/>.
+        /// </remarks>
         public virtual Task AfterConnectAsync(ConnectionMultiplexer multiplexer, Action<string> log) => Task.CompletedTask;
+
+        /// <summary>
+        /// The action to perform, if any, immediately after an initial connection completes.
+        /// </summary>
+        /// <param name="multiplexer">The multiplexer that just connected.</param>
+        /// <param name="log">The logger for the connection, to emit to the connection output log.</param>
+        /// <remarks>
+        /// This is the overload the connection calls. The default forwards to
+        /// <see cref="AfterConnectAsync(ConnectionMultiplexer, Action{string})"/> when <paramref name="multiplexer"/>
+        /// is a <see cref="ConnectionMultiplexer"/>, so existing overrides of that one keep working; an override
+        /// of this one replaces both, and can call <c>base</c> to keep them.
+        /// </remarks>
+        public virtual Task AfterConnectAsync(IConnectionMultiplexer multiplexer, Action<string> log)
+            => multiplexer is ConnectionMultiplexer concrete ? AfterConnectAsync(concrete, log) : Task.CompletedTask;
 
         /// <summary>
         /// Gets the default SSL "enabled or not" based on a set of endpoints.

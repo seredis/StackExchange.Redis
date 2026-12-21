@@ -386,7 +386,7 @@ namespace StackExchange.Redis
             Exception? expiryFault = null;
             try
             {
-                expiry = await pendingExpiry.ConfigureAwait(false);
+                expiry = (await pendingExpiry.ConfigureAwait(false)).TimeToLive;
             }
             catch (Exception ex)
             {

@@ -1530,4 +1530,19 @@ public class SortedSetTests(ITestOutputHelper output, SharedConnectionFixture fi
         Assert.True(pending.IsCompleted); // sync; never reaches the server
         Assert.Equal(0, await pending.ForAwait());
     }
+
+    [Fact]
+    public async Task RankWithScore()
+    {
+        await using var conn = Create(require: RedisFeatures.v7_2_0_rc1);
+        var ctx = conn.GetDatabaseContext();
+        RedisKey key = Me();
+        await ctx.Keys.DeleteAsync(key);
+        await conn.GetDatabase().SortedSetAddAsync(key, [new("a", 1.5), new("b", 2.25), new("c", 3)]);
+
+        Assert.Equal(new SortedSetRank(1, 2.25), await ctx.SortedSets.RankWithScoreAsync(key, "b"));
+        Assert.Equal(new SortedSetRank(0, 3), await ctx.SortedSets.RankWithScoreAsync(key, "c", Order.Descending));
+        Assert.Null(await ctx.SortedSets.RankWithScoreAsync(key, "missing"));
+        Assert.Null(await ctx.SortedSets.RankWithScoreAsync(Me() + ":none", "a"));
+    }
 }

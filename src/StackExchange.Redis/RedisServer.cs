@@ -426,13 +426,13 @@ namespace StackExchange.Redis
                     (position, token) =>
                     {
                         token.ThrowIfCancellationRequested();
-                        var frame = KeysScanFrame(context, position, pattern, count);
-                        return context.SendAsync(ref frame, flags.WithScanCursorCategory(position), KeyScanHandler, RespScan.ForSend(context, token));
+                        var frame = Keyspace.ScanFrame(context, position, pattern, count, null);
+                        return context.SendAsync(ref frame, flags.WithScanCursorCategory(position), Keyspace.KeyScanHandler, RespScan.ForSend(context, token));
                     },
                     position =>
                     {
-                        var frame = KeysScanFrame(context, position, pattern, count);
-                        return context.Send(ref frame, flags.WithScanCursorCategory(position), KeyScanHandler, default);
+                        var frame = Keyspace.ScanFrame(context, position, pattern, count, null);
+                        return context.Send(ref frame, flags.WithScanCursorCategory(position), Keyspace.KeyScanHandler, default);
                     },
                     cursor,
                     pageSize,
@@ -465,16 +465,6 @@ namespace StackExchange.Redis
             }
         }
 
-        /// <summary><c>SCAN cursor [MATCH pattern] [COUNT n]</c>, omitting <c>MATCH</c> for "everything".</summary>
-        private static RespRequestFrame KeysScanFrame(RespContext context, long cursor, RedisValue pattern, int? count)
-        {
-            var match = CursorUtils.IsNil(pattern) ? RedisValue.Null : pattern;
-            return context.Render(
-                $"{RedisCommand.SCAN}{cursor}{RespLiterals.Match.When(match.HasValue)}{new OptionalValue(match)}{RespLiterals.Count.When(count)}{count}");
-        }
-
-        private static readonly RespScanPageHandler<RedisKey> KeyScanHandler = new(static (ref RespReader r) => r.ReadRedisKey());
-
         IEnumerable<RedisKey> IServer.BlessedKeys(BlessFlags bless, int database, int pageSize, long cursor, int pageOffset, CommandFlags flags)
             => BlessedKeysAsync(bless, database, pageSize, cursor, pageOffset, flags);
 
@@ -505,12 +495,12 @@ namespace StackExchange.Redis
                 {
                     token.ThrowIfCancellationRequested();
                     var frame = BlessScanFrame(context, position, bless, pageSize);
-                    return context.SendAsync(ref frame, flags.WithScanCursorCategory(position), KeyScanHandler, RespScan.ForSend(context, token));
+                    return context.SendAsync(ref frame, flags.WithScanCursorCategory(position), Keyspace.KeyScanHandler, RespScan.ForSend(context, token));
                 },
                 position =>
                 {
                     var frame = BlessScanFrame(context, position, bless, pageSize);
-                    return context.Send(ref frame, flags.WithScanCursorCategory(position), KeyScanHandler, default);
+                    return context.Send(ref frame, flags.WithScanCursorCategory(position), Keyspace.KeyScanHandler, default);
                 },
                 cursor,
                 pageSize,

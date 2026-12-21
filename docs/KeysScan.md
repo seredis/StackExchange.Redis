@@ -53,7 +53,24 @@ server.FlushDatabase();
 
 Note that unlike the `IDatabase` API (where the target database has already been selected in the `GetDatabase()` call), these methods take an optional parameter for the database, or it defaults to `0`.
 
-From 4.0 the server-scoped keyspace commands also have a command group, `server.Keyspace`, in the same async-only style as the database groups - so the wipe above can be written `await server.Keyspace.FlushAsync(0)` (there, the database is required rather than defaulted). Key enumeration is not on the group: `server.Keys(...)`, below, remains the way to list keys.
+From 4.0 the server-scoped keyspace commands also have a command group, `server.Keyspace`, in the same async-only style as the database groups - so the wipe above can be written `await server.Keyspace.FlushAsync(0)` (there, the database is required rather than defaulted). The group can list keys too, as `server.Keyspace.ScanAsync(0, pattern: "*foo*")`, or a page at a time:
+
+```csharp
+// one page at a time, resumable: keep the cursor, and come back to the same server with it later
+long cursor = 0;
+do
+{
+    using var page = await server.Keyspace.ScanPageAsync(0, cursor, pattern: "user:*", pageSize: 1000);
+    foreach (var key in page.Items.Span)
+    {
+        Process(key);
+    }
+    cursor = page.Cursor; // zero when the scan is complete; an empty page does not mean that
+}
+while (cursor != 0);
+```
+
+Both take an optional `type` (`TYPE`, Redis 6.0 or later), such as `"hash"`, to list only keys of that type.
 
 The `Keys(...)` method deserves special mention: it is unusual in that it does not have an `*Async` counterpart. The reason for this is that behind the scenes, the system will determine the most appropriate method to use (`KEYS` vs `SCAN`, based on the server version), and if possible will use the `SCAN` approach to hand you back an `IEnumerable<RedisKey>` that does all the paging internally - so you never need to see the implementation details of the cursor operations. If `SCAN` is not available, it will use `KEYS`, which can cause blockages at the server. Either way, both `SCAN` and `KEYS` will need to sweep the entire keyspace, so should be avoided on production servers - or at least, targeted at replicas.
 

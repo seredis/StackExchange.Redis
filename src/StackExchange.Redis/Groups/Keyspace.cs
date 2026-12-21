@@ -1,7 +1,10 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using RESPite;
+using RESPite.Messages;
+using StackExchange.Redis.Protocol;
 
 namespace StackExchange.Redis;
 
@@ -153,4 +156,102 @@ public static partial class Keyspace
     /// </remarks>
     public static ValueTask SwapAsync(this RedisKeyspace keyspace, int first, int second, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
         => keyspace.Context.SendAsync($"{RedisCommand.SWAPDB}{first}{second}", flags, cancellationToken: cancellationToken);
+
+    /// <summary>SCAN: one page of a database's keys, with the cursor to resume from.</summary>
+    /// <param name="keyspace">The keyspace command group.</param>
+    /// <param name="database">The database to scan; required, for the reason <see cref="CountAsync"/> gives.</param>
+    /// <param name="cursor">Where to resume; zero starts a new scan.</param>
+    /// <param name="pattern">Only return keys matching this glob; all of them when omitted.</param>
+    /// <param name="pageSize">The <c>COUNT</c> hint; the server's default when omitted.</param>
+    /// <param name="type">
+    /// Only return keys of this type (<c>TYPE</c>, Redis 6.0 or later): the name the <c>TYPE</c> command
+    /// reports, such as <c>string</c>, <c>hash</c> or <c>zset</c>, or a module's type name. All types when omitted.
+    /// </param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+    /// <returns>A page that must be disposed; see <see cref="RespScanPage{T}"/>.</returns>
+    /// <remarks>
+    /// <inheritdoc cref="RespScanPage{T}" path="/remarks/para[1]"/>
+    /// <para>
+    /// The <see cref="RespScanPage{T}.Cursor"/> of the reply is what to pass back here, and <b>only a zero
+    /// cursor ends the scan</b> - an empty page does not (with <paramref name="pattern"/> or
+    /// <paramref name="type"/> especially, a page is often empty mid-scan). The cursor is the server's
+    /// and means nothing to any other server, so a resumed scan must go to the same one.
+    /// </para>
+    /// </remarks>
+    public static ValueTask<RespScanPage<RedisKey>> ScanPageAsync(
+        this RedisKeyspace keyspace,
+        int database,
+        long cursor = 0,
+        RedisValue pattern = default,
+        int? pageSize = null,
+        string? type = null,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        if (database < 0) throw new ArgumentOutOfRangeException(nameof(database), "A database is required; a server context has none of its own.");
+        if (pageSize <= 0) throw new ArgumentOutOfRangeException(nameof(pageSize));
+        var context = keyspace.Context.WithDatabase(database);
+        var frame = ScanFrame(context, cursor, pattern, pageSize, type);
+        return context.SendAsync(ref frame, flags.WithScanCursorCategory(cursor), KeyScanHandler, cancellationToken);
+    }
+
+    /// <summary>SCAN as a sequence of a database's keys, driving the cursor for you.</summary>
+    /// <param name="keyspace">The keyspace command group.</param>
+    /// <param name="database">The database to scan; required, for the reason <see cref="CountAsync"/> gives.</param>
+    /// <param name="pattern">Only return keys matching this glob; all of them when omitted.</param>
+    /// <param name="pageSize">The <c>COUNT</c> hint; the server's default when omitted.</param>
+    /// <param name="type">Only return keys of this type; see <see cref="ScanPageAsync"/>.</param>
+    /// <param name="cursor">Where to resume; zero starts a new scan.</param>
+    /// <param name="pageOffset">How far into the first page to start, for resuming mid-page.</param>
+    /// <param name="flags">Command flags.</param>
+    /// <param name="cancellationToken">Cancels the scan <b>between pages</b>.</param>
+    /// <remarks>
+    /// Built on <see cref="ScanPageAsync"/>. The sequence is also an <see cref="IScanningCursor"/>, so an
+    /// interrupted scan can report where it had got to (<see cref="IScanningCursor.Cursor"/> and
+    /// <see cref="IScanningCursor.PageOffset"/>) and a later one resume from there. To work a page at a
+    /// time, use <see cref="ScanPageAsync"/> directly.
+    /// </remarks>
+    public static IAsyncEnumerable<RedisKey> ScanAsync(
+        this RedisKeyspace keyspace,
+        int database,
+        RedisValue pattern = default,
+        int? pageSize = null,
+        string? type = null,
+        long cursor = 0,
+        int pageOffset = 0,
+        CommandFlags flags = CommandFlags.None,
+        CancellationToken cancellationToken = default)
+    {
+        if (database < 0) throw new ArgumentOutOfRangeException(nameof(database), "A database is required; a server context has none of its own.");
+        if (pageSize <= 0) throw new ArgumentOutOfRangeException(nameof(pageSize));
+        var context = keyspace.Context.WithDatabase(database);
+        return new RespScanEnumerable<RedisKey>(
+            (position, token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                var frame = ScanFrame(context, position, pattern, pageSize, type);
+                return context.SendAsync(ref frame, flags.WithScanCursorCategory(position), KeyScanHandler, RespScan.ForSend(context, token));
+            },
+            position =>
+            {
+                var frame = ScanFrame(context, position, pattern, pageSize, type);
+                return context.Send(ref frame, flags.WithScanCursorCategory(position), KeyScanHandler, default);
+            },
+            cursor,
+            pageSize ?? RespScan.DefaultPageSize,
+            pageOffset,
+            cancellationToken);
+    }
+
+    /// <summary><c>SCAN cursor [MATCH pattern] [COUNT n] [TYPE type]</c>, omitting <c>MATCH</c> for "everything".</summary>
+    /// <remarks>Shared with <c>IServer.Keys</c>, which is the same scan with the shipped spelling.</remarks>
+    internal static RespRequestFrame ScanFrame(RespContext context, long cursor, RedisValue pattern, int? count, string? type)
+    {
+        var match = RedisBase.CursorUtils.IsNil(pattern) ? RedisValue.Null : pattern;
+        return context.Render(
+            $"{RedisCommand.SCAN}{cursor}{RespLiterals.Match.When(match.HasValue)}{new OptionalValue(match)}{RespLiterals.Count.When(count)}{count}{RespLiterals.Type.When(type is not null)}{new OptionalValue(type.AsRedisValue())}");
+    }
+
+    internal static readonly RespScanPageHandler<RedisKey> KeyScanHandler = new(static (ref RespReader r) => r.ReadRedisKey());
 }

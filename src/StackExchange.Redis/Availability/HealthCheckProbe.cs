@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
 using RESPite;
@@ -52,7 +52,11 @@ public abstract class KeyWriteHealthCheckProbe : HealthCheckProbe
         RedisKey key = server.InventKey("health-check/");
         if (key.IsNull) return InconclusiveTask;
         Debug.Assert(server.Multiplexer.GetServer(key).EndPoint == server.EndPoint, "Key was not routed to the correct endpoint");
-        return CheckHealthAsync(context, server.Multiplexer.GetDatabase(), key);
+        // the key was invented to route to THIS server, so it must go out as invented: a configured
+        // ConfigurationOptions.KeyPrefix would otherwise prefix it, and a prefixed key can hash elsewhere
+        var database = server.Multiplexer.GetDatabase();
+        database = new RedisDatabase(new RespDatabaseContext(database.Context.Raw.WithoutKeyPrefix()), server.Multiplexer, null);
+        return CheckHealthAsync(context, database, key);
     }
 
     /// <summary>

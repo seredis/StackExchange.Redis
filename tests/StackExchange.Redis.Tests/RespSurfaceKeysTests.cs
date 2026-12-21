@@ -217,29 +217,55 @@ public class RespSurfaceKeysTests
         Assert.Equal(expected, await ctx.Keys.TypeAsync("k"));
     }
 
-    /// <summary>"No such key" and "no expiry" both read as null; EXISTS is what tells them apart.</summary>
+    /// <summary>"No such key" (-2) and "no expiry" (-1) are told apart, for both the duration and the instant (#2234).</summary>
     [Theory]
-    [InlineData(":-2\r\n")]
-    [InlineData(":-1\r\n")]
-    public async Task AbsentDeadlinesReadAsNull(string reply)
+    [InlineData(":-2\r\n", false)]
+    [InlineData(":-1\r\n", true)]
+    public async Task AbsentDeadlinesSayWhetherTheKeyExists(string reply, bool exists)
     {
         var (ctx, _) = Target(reply);
-        Assert.Null(await ctx.Keys.TimeToLiveAsync("k"));
+        var ttl = await ctx.Keys.TimeToLiveAsync("k");
+        Assert.Equal(exists, ttl.Exists);
+        Assert.False(ttl.HasExpiry);
+        Assert.Null(ttl.TimeToLive);
 
         var (ctx2, _) = Target(reply);
-        Assert.Null(await ctx2.Keys.ExpireTimeAsync("k"));
+        var when = await ctx2.Keys.ExpireTimeAsync("k");
+        Assert.Equal(exists, when.Exists);
+        Assert.False(when.HasExpiry);
+        Assert.Null(when.ExpireTime);
     }
 
     [Fact]
     public async Task DeadlinesComeBackAsTimeAndInstant()
     {
         var (ctx, _) = Target(":60000\r\n");
-        Assert.Equal(TimeSpan.FromSeconds(60), await ctx.Keys.TimeToLiveAsync("k"));
+        var ttl = await ctx.Keys.TimeToLiveAsync("k");
+        Assert.True(ttl.Exists);
+        Assert.True(ttl.HasExpiry);
+        Assert.Equal(TimeSpan.FromSeconds(60), ttl.TimeToLive);
 
         var (ctx2, _) = Target(":1700000000000\r\n");
-        Assert.Equal(
-            DateTimeOffset.FromUnixTimeMilliseconds(1700000000000).UtcDateTime,
-            await ctx2.Keys.ExpireTimeAsync("k"));
+        var when = await ctx2.Keys.ExpireTimeAsync("k");
+        Assert.True(when.Exists);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1700000000000).UtcDateTime, when.ExpireTime);
+    }
+
+    [Theory]
+    [InlineData(":-2\r\n", false, null)]
+    [InlineData(":-1\r\n", true, null)]
+    [InlineData(":90\r\n", true, 90)]
+    public async Task SecondsFallbackKeepsTheDistinction(string reply, bool exists, int? seconds)
+    {
+        // PTTL disabled in the command map: TTL, in seconds, with the same three answers
+        var executor = new FakeExecutor(reply);
+        var map = CommandMap.Create(new HashSet<string> { "PTTL" }, available: false);
+        var ctx = new RespDatabaseContext(new RespContext(map).WithExecutor(executor));
+
+        var ttl = await ctx.Keys.TimeToLiveAsync("k");
+        Assert.Equal(exists, ttl.Exists);
+        Assert.Equal(seconds is null ? null : TimeSpan.FromSeconds(seconds.Value), ttl.TimeToLive);
+        Assert.Equal("*2|$3|TTL|$1|k|", Assert.Single(executor.Sent));
     }
 
     /// <summary>
