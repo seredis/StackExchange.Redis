@@ -52,4 +52,22 @@ public class BlockingPops(ITestOutputHelper log) : ResultProcessorUnitTest(log)
     [InlineData("*2\r\n$1\r\nk\r\n$1\r\nm\r\n")]
     [InlineData("*3\r\n$1\r\nk\r\n$1\r\nm\r\n$3\r\nabc\r\n")] // not a score
     public void SortedSetPop_Invalid(string resp) => ExecuteUnexpected(resp, SortedSets.BlockingPopHandler.Instance);
+
+    [Theory]
+    [InlineData("*2\r\n:1\r\n:2\r\n", 1, 2)]
+    [InlineData("*2\r\n:0\r\n:0\r\n", 0, 0)]
+    public void WaitAof_Valid(string resp, long local, long replicas)
+    {
+        var result = Execute(resp, WaitAofHandler.Instance);
+        Assert.Equal(local, result.Local);
+        Assert.Equal(replicas, result.Replicas);
+    }
+
+    [Theory]
+    [InlineData("*1\r\n:1\r\n")]
+    [InlineData("*3\r\n:1\r\n:2\r\n:3\r\n")]
+    [InlineData(":1\r\n")]
+    [InlineData("*-1\r\n")]
+    [InlineData("*2\r\n$1\r\nx\r\n:2\r\n")]
+    public void WaitAof_Invalid(string resp) => ExecuteUnexpected(resp, WaitAofHandler.Instance);
 }

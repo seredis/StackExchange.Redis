@@ -4,6 +4,7 @@ using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using RESPite;
+using RESPite.Messages;
 using RESPite.Operations;
 using StackExchange.Redis.Protocol;
 
@@ -111,15 +112,9 @@ namespace StackExchange.Redis
         /// <param name="numReplicas">How many replicas must have written them to their append-only file.</param>
         /// <param name="timeout">How long the server waits; <see cref="TimeSpan.Zero"/> waits for ever.</param>
         /// <param name="cancellationToken">Cancels the wait.</param>
-        public async ValueTask<WaitAofResult> WaitAofAsync(int numLocal, int numReplicas, TimeSpan timeout, CancellationToken cancellationToken = default)
-        {
-            var counts = await Server.Raw.SendAsync<long[]>(
-                $"{RedisCommand.WAITAOF}{numLocal}{numReplicas}{timeout:msblock}", cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            return counts is { Length: 2 }
-                ? new WaitAofResult(counts[0], counts[1])
-                : throw new RedisServerException(RedisErrorKind.Unknown, CommandFlags.None, "WAITAOF replied with something other than two counts.");
-        }
+        public ValueTask<WaitAofResult> WaitAofAsync(int numLocal, int numReplicas, TimeSpan timeout, CancellationToken cancellationToken = default)
+            => Server.Raw.SendAsync(
+                $"{RedisCommand.WAITAOF}{numLocal}{numReplicas}{timeout:msblock}", handler: WaitAofHandler.Instance, cancellationToken: cancellationToken);
 
         /// <summary>Give the lease back: its connection to the pool when it is clean, closed when it is not.</summary>
         /// <remarks>
@@ -211,6 +206,28 @@ namespace StackExchange.Redis
         }
 
         private const int QuiescePollMilliseconds = 5;
+    }
+
+    /// <summary>Reads <c>WAITAOF</c>'s two counts straight off the reply: no array, and no state machine around the send.</summary>
+    internal sealed class WaitAofHandler : IRespHandler<WaitAofResult>
+    {
+        public static WaitAofHandler Instance { get; } = new();
+
+        private WaitAofHandler()
+        {
+        }
+
+        public WaitAofResult Parse(ref RespReader reader)
+        {
+            if (reader.IsAggregate && reader.AggregateLength() == 2
+                && reader.TryMoveNext() && reader.TryReadInt64(out var local)
+                && reader.TryMoveNext() && reader.TryReadInt64(out var replicas))
+            {
+                return new WaitAofResult(local, replicas);
+            }
+
+            throw new RespException("Unexpected reply to WAITAOF: expected two counts.");
+        }
     }
 
     /// <summary>What <c>WAITAOF</c> reports: how many append-only files the writes reached.</summary>
