@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using StackExchange.Redis.Protocol;
 using Xunit;
 
 namespace StackExchange.Redis.Tests;
@@ -20,6 +21,23 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
 
     private static RespConnectionManager.LeasePool Pool(ConnectionMultiplexer muxer)
         => muxer.Connections.LeasePoolIfCreated(muxer.GetEndPoints().Single()) ?? throw new InvalidOperationException("No lease pool");
+
+    [Fact]
+    public async Task TheExtendingDocsExampleWorks()
+    {
+        await using var conn = Create(require: RedisFeatures.v6_2_0);
+        var db = conn.GetDatabaseContext().AppendKeyPrefix(Me() + ":");
+        RedisKey src = "{q}src", dst = "{q}dst";
+        await db.Keys.DeleteAsync([src, dst]);
+        var group = new LeaseDocGroup((RespContext)db);
+
+        Assert.True((await group.BlockingTakeAsync(src, dst, TimeSpan.FromMilliseconds(200))).IsNull); // 0.2, not 0 (for ever)
+
+        var pending = group.BlockingTakeAsync(src, dst, TimeSpan.FromSeconds(10));
+        await db.Lists.RightPushAsync(src, "x");
+        Assert.Equal("x", (string?)await pending);
+        Assert.Equal("x", (string?)await db.Lists.LeftPopAsync(dst)); // the prefix applied to both keys
+    }
 
     [Fact]
     public async Task BlockingLeftPopWaitsForAPushWithoutJammingTheSharedConnection()
@@ -386,4 +404,26 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         using var empty = await db.Streams.BlockingReadAsync(key, StreamPosition.NewMessages, TimeSpan.FromMilliseconds(100));
         Assert.Empty(empty.ToArray());
     }
+}
+
+/// <summary>The extension-author shape from docs/Extending.md ("Blocking commands"), kept compiling and working here.</summary>
+public readonly struct LeaseDocGroup(RespContext context)
+{
+    public RespContext Context { get; } = context;
+
+    public async ValueTask<RedisValue> BlockingTakeAsync(RedisKey source, RedisKey destination, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        await using var lease = await new RespDatabaseContext(Context).LeaseConnectionAsync(source, cancellationToken: cancellationToken);
+        return await ((RespContext)lease.Database).SendAsync<RedisValue>(
+            $"{LeaseDocCommands.BlMove}{source}{destination}{LeaseDocCommands.RightLeft}{timeout:sblock}", cancellationToken: cancellationToken);
+    }
+}
+
+internal static partial class LeaseDocCommands
+{
+    [Resp("BLMOVE")]
+    internal static partial RespCommand BlMove { get; }
+
+    [Resp("RIGHT", "LEFT")]
+    internal static partial RespFragment RightLeft { get; }
 }

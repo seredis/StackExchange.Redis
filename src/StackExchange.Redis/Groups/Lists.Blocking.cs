@@ -87,9 +87,9 @@ public static partial class Lists
             RedisCommand.BLMOVE,
             timeout,
             flags,
-            new MoveState(sourceKey, destinationKey, sourceSide, destinationSide, BlockingCommands.Seconds(timeout)),
+            new MoveState(sourceKey, destinationKey, sourceSide, destinationSide, timeout),
             static (db, state, flags, cancellationToken) => db.Raw.SendAsync<RedisValue>(
-                $"{RedisCommand.BLMOVE}{state.Source}{state.Destination}{AsFragment(state.SourceSide)}{AsFragment(state.DestinationSide)}{state.Timeout}",
+                $"{RedisCommand.BLMOVE}{state.Source}{state.Destination}{AsFragment(state.SourceSide)}{AsFragment(state.DestinationSide)}{state.Timeout:sblock}",
                 flags,
                 cancellationToken: cancellationToken),
             cancellationToken);
@@ -105,9 +105,9 @@ public static partial class Lists
             command,
             timeout,
             flags,
-            new PopState(command, keys.ToArray(), 0, left, BlockingCommands.Seconds(timeout)),
+            new PopState(command, keys.ToArray(), 0, left, timeout),
             static (db, state, flags, cancellationToken) => db.Raw.SendAsync(
-                $"{state.Command}{(ReadOnlySpan<RedisKey>)state.Keys}{state.Timeout}",
+                $"{state.Command}{(ReadOnlySpan<RedisKey>)state.Keys}{state.Timeout:sblock}",
                 flags,
                 BlockingPopHandler.Instance,
                 cancellationToken),
@@ -123,15 +123,15 @@ public static partial class Lists
             RedisCommand.BLMPOP,
             timeout,
             flags,
-            new PopState(RedisCommand.BLMPOP, keys.ToArray(), count, left, BlockingCommands.Seconds(timeout)),
+            new PopState(RedisCommand.BLMPOP, keys.ToArray(), count, left, timeout),
             static (db, state, flags, cancellationToken) => db.Raw.SendAsync<ListPopResult>(
-                $"{RedisCommand.BLMPOP}{state.Timeout}{state.Keys.Length}{(ReadOnlySpan<RedisKey>)state.Keys}{(state.Left ? RespLiterals.Left : RespLiterals.Right)}{RespLiterals.Count}{state.Count}",
+                $"{RedisCommand.BLMPOP}{state.Timeout:sblock}{state.Keys.Length}{(ReadOnlySpan<RedisKey>)state.Keys}{(state.Left ? RespLiterals.Left : RespLiterals.Right)}{RespLiterals.Count}{state.Count}",
                 flags,
                 cancellationToken: cancellationToken),
             cancellationToken).Unprefix(lists.Context);
     }
 
-    private sealed class PopState(RedisCommand command, RedisKey[] keys, long count, bool left, RedisValue timeout)
+    private sealed class PopState(RedisCommand command, RedisKey[] keys, long count, bool left, TimeSpan timeout)
     {
         public RedisCommand Command { get; } = command;
 
@@ -141,10 +141,10 @@ public static partial class Lists
 
         public bool Left { get; } = left;
 
-        public RedisValue Timeout { get; } = timeout;
+        public TimeSpan Timeout { get; } = timeout;
     }
 
-    private sealed class MoveState(RedisKey source, RedisKey destination, ListSide sourceSide, ListSide destinationSide, RedisValue timeout)
+    private sealed class MoveState(RedisKey source, RedisKey destination, ListSide sourceSide, ListSide destinationSide, TimeSpan timeout)
     {
         public RedisKey Source { get; } = source;
 
@@ -154,7 +154,7 @@ public static partial class Lists
 
         public ListSide DestinationSide { get; } = destinationSide;
 
-        public RedisValue Timeout { get; } = timeout;
+        public TimeSpan Timeout { get; } = timeout;
     }
 
     /// <summary><c>BLPOP</c>/<c>BRPOP</c>: the key that answered and its one element, or a null for a timeout.</summary>

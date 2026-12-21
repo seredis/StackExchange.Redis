@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
+using StackExchange.Redis.Protocol;
 
 namespace StackExchange.Redis;
 
@@ -12,25 +13,6 @@ namespace StackExchange.Redis;
 /// </remarks>
 internal static class BlockingCommands
 {
-    /// <summary>A server-side block time in seconds, as <c>BLPOP</c> and its relatives take it; 0 blocks for ever.</summary>
-    /// <remarks>
-    /// Whole seconds are written as an integer, which every server accepts; a fraction as a decimal, which needs 6.0 or
-    /// later - only a caller who asked for one pays that.
-    /// </remarks>
-    internal static RedisValue Seconds(TimeSpan timeout)
-    {
-        var ms = Milliseconds(timeout);
-        return ms % 1000 == 0 ? (RedisValue)(ms / 1000) : (RedisValue)(ms / 1000.0);
-    }
-
-    /// <summary>A server-side block time in milliseconds, as <c>XREAD BLOCK</c> takes it; 0 blocks for ever.</summary>
-    internal static long Milliseconds(TimeSpan timeout)
-    {
-        if (timeout == Timeout.InfiniteTimeSpan || timeout == TimeSpan.Zero) return 0;
-        if (timeout < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout), "A block time is positive, or TimeSpan.Zero / Timeout.InfiniteTimeSpan to block for ever.");
-        return (long)Math.Ceiling(timeout.TotalMilliseconds);
-    }
-
     /// <summary>Send one blocking command on a lease taken for it.</summary>
     /// <typeparam name="TState">What the command is rendered from.</typeparam>
     /// <typeparam name="T">The reply.</typeparam>
@@ -58,7 +40,7 @@ internal static class BlockingCommands
             throw new ArgumentException("A blocking command cannot be fire-and-forget: it holds a connection until it replies.", nameof(flags));
         }
 
-        _ = Milliseconds(timeout); // validated before anything is leased
+        _ = RespRequestBuilder.BlockMilliseconds(timeout); // validated before anything is leased, by the rule sblock/msblock render with
         var pending = SendCoreAsync(context, routeKey, command, flags, state, send, cancellationToken);
 
         // through ctx.Blocking(): the caller asked to hold their thread, and the lease is taken asynchronously

@@ -97,7 +97,7 @@ namespace StackExchange.Redis
         public async ValueTask<long> WaitAsync(int numReplicas, TimeSpan timeout, CancellationToken cancellationToken = default)
         {
             return await Server.Raw.SendAsync<long>(
-                $"{RedisCommand.WAIT}{numReplicas}{Milliseconds(timeout)}", cancellationToken: cancellationToken).ConfigureAwait(false);
+                $"{RedisCommand.WAIT}{numReplicas}{timeout:msblock}", cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -111,7 +111,7 @@ namespace StackExchange.Redis
         public async ValueTask<WaitAofResult> WaitAofAsync(int numLocal, int numReplicas, TimeSpan timeout, CancellationToken cancellationToken = default)
         {
             var counts = await Server.Raw.SendAsync<long[]>(
-                $"{RedisCommand.WAITAOF}{numLocal}{numReplicas}{Milliseconds(timeout)}", cancellationToken: cancellationToken).ConfigureAwait(false);
+                $"{RedisCommand.WAITAOF}{numLocal}{numReplicas}{timeout:msblock}", cancellationToken: cancellationToken).ConfigureAwait(false);
 
             return counts is { Length: 2 }
                 ? new WaitAofResult(counts[0], counts[1])
@@ -163,8 +163,6 @@ namespace StackExchange.Redis
             if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(RespConnectionLease));
             return context.WithExecutor(_executor.WithDatabase(context.Database));
         }
-
-        private static long Milliseconds(TimeSpan timeout) => timeout <= TimeSpan.Zero ? 0 : (long)Math.Ceiling(timeout.TotalMilliseconds);
 
         private async ValueTask ReleaseAsync(RespConnectionManager.LeasePool pool)
         {

@@ -34,9 +34,9 @@ public static partial class SortedSets
             command,
             timeout,
             flags,
-            new BlockingPopState(command, keys.ToArray(), 0, order, BlockingCommands.Seconds(timeout)),
+            new BlockingPopState(command, keys.ToArray(), 0, order, timeout),
             static (db, state, flags, cancellationToken) => db.Raw.SendAsync(
-                $"{state.Command}{(ReadOnlySpan<RedisKey>)state.Keys}{state.Timeout}",
+                $"{state.Command}{(ReadOnlySpan<RedisKey>)state.Keys}{state.Timeout:sblock}",
                 flags,
                 BlockingPopHandler.Instance,
                 cancellationToken),
@@ -66,15 +66,15 @@ public static partial class SortedSets
             RedisCommand.BZMPOP,
             timeout,
             flags,
-            new BlockingPopState(RedisCommand.BZMPOP, keys.ToArray(), count, order, BlockingCommands.Seconds(timeout)),
+            new BlockingPopState(RedisCommand.BZMPOP, keys.ToArray(), count, order, timeout),
             static (db, state, flags, cancellationToken) => db.Raw.SendAsync<SortedSetPopResult>(
-                $"{RedisCommand.BZMPOP}{state.Timeout}{state.Keys.Length}{(ReadOnlySpan<RedisKey>)state.Keys}{(state.Order == Order.Descending ? RespLiterals.Max : RespLiterals.Min)}{RespLiterals.Count}{state.Count}",
+                $"{RedisCommand.BZMPOP}{state.Timeout:sblock}{state.Keys.Length}{(ReadOnlySpan<RedisKey>)state.Keys}{(state.Order == Order.Descending ? RespLiterals.Max : RespLiterals.Min)}{RespLiterals.Count}{state.Count}",
                 flags,
                 cancellationToken: cancellationToken),
             cancellationToken).Unprefix(sortedSets.Context);
     }
 
-    private sealed class BlockingPopState(RedisCommand command, RedisKey[] keys, long count, Order order, RedisValue timeout)
+    private sealed class BlockingPopState(RedisCommand command, RedisKey[] keys, long count, Order order, TimeSpan timeout)
     {
         public RedisCommand Command { get; } = command;
 
@@ -84,7 +84,7 @@ public static partial class SortedSets
 
         public Order Order { get; } = order;
 
-        public RedisValue Timeout { get; } = timeout;
+        public TimeSpan Timeout { get; } = timeout;
     }
 
     /// <summary><c>BZPOPMIN</c>/<c>BZPOPMAX</c>: the key that answered, its one member and that member's score, or a null for a timeout.</summary>

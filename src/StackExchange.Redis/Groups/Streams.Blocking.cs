@@ -40,7 +40,7 @@ public static partial class Streams
             RedisCommand.XREAD,
             timeout,
             flags,
-            new BlockingReadState(key, position, null, default, default, count, false, null, BlockingCommands.Milliseconds(timeout)),
+            new BlockingReadState(key, position, null, default, default, count, false, null, timeout),
             static (db, state, flags, cancellationToken) =>
             {
                 var cmd = ReadCommand(db.Raw, state.Key, state.Position, state.Count, state.Block);
@@ -87,7 +87,7 @@ public static partial class Streams
             RedisCommand.XREADGROUP,
             timeout,
             flags,
-            new BlockingReadState(key, position ?? default, position, group, consumer, count, noAck, claimMinIdleTime, BlockingCommands.Milliseconds(timeout)),
+            new BlockingReadState(key, position ?? default, position, group, consumer, count, noAck, claimMinIdleTime, timeout),
             static (db, state, flags, cancellationToken) =>
             {
                 var cmd = ReadGroupCommand(db.Raw, state.Key, state.Group, state.Consumer, state.GroupPosition, state.Count, state.NoAck, state.ClaimMinIdleTime, state.Block);
@@ -128,7 +128,7 @@ public static partial class Streams
             RedisCommand.XREAD,
             timeout,
             flags,
-            new BlockingMultiReadState(positions.ToArray(), default, default, countPerStream, false, null, maxCount, maxSize, BlockingCommands.Milliseconds(timeout)),
+            new BlockingMultiReadState(positions.ToArray(), default, default, countPerStream, false, null, maxCount, maxSize, timeout),
             static (db, state, flags, cancellationToken) =>
             {
                 var cmd = MultiReadCommand(db.Raw, state.Positions, state.CountPerStream, state.MaxCount, state.MaxSize, state.Block);
@@ -177,7 +177,7 @@ public static partial class Streams
             RedisCommand.XREADGROUP,
             timeout,
             flags,
-            new BlockingMultiReadState(positions.ToArray(), group, consumer, countPerStream, noAck, claimMinIdleTime, maxCount, maxSize, BlockingCommands.Milliseconds(timeout)),
+            new BlockingMultiReadState(positions.ToArray(), group, consumer, countPerStream, noAck, claimMinIdleTime, maxCount, maxSize, timeout),
             static (db, state, flags, cancellationToken) =>
             {
                 var cmd = MultiReadGroupCommand(db.Raw, state.Positions, state.Group, state.Consumer, state.CountPerStream, state.NoAck, state.ClaimMinIdleTime, state.MaxCount, state.MaxSize, state.Block);
@@ -187,7 +187,7 @@ public static partial class Streams
     }
 
     private sealed class BlockingReadState(
-        RedisKey key, RedisValue position, RedisValue? groupPosition, RedisValue group, RedisValue consumer, int? count, bool noAck, TimeSpan? claimMinIdleTime, long block)
+        RedisKey key, RedisValue position, RedisValue? groupPosition, RedisValue group, RedisValue consumer, int? count, bool noAck, TimeSpan? claimMinIdleTime, TimeSpan block)
     {
         public RedisKey Key { get; } = key;
 
@@ -205,11 +205,11 @@ public static partial class Streams
 
         public TimeSpan? ClaimMinIdleTime { get; } = claimMinIdleTime;
 
-        public long Block { get; } = block;
+        public TimeSpan Block { get; } = block;
     }
 
     private sealed class BlockingMultiReadState(
-        StreamPosition[] positions, RedisValue group, RedisValue consumer, int? countPerStream, bool noAck, TimeSpan? claimMinIdleTime, int? maxCount, int? maxSize, long block)
+        StreamPosition[] positions, RedisValue group, RedisValue consumer, int? countPerStream, bool noAck, TimeSpan? claimMinIdleTime, int? maxCount, int? maxSize, TimeSpan block)
     {
         public StreamPosition[] Positions { get; } = positions; // copied: the caller's span does not survive the wait for a lease
 
@@ -227,6 +227,6 @@ public static partial class Streams
 
         public int? MaxSize { get; } = maxSize;
 
-        public long Block { get; } = block;
+        public TimeSpan Block { get; } = block;
     }
 }

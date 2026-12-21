@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using RESPite;
 
 namespace StackExchange.Redis.Protocol
@@ -877,7 +878,10 @@ namespace StackExchange.Redis.Protocol
 
         /// <summary>Append a duration in the unit the command asks for: <c>$"{idle:ms}"</c>.</summary>
         /// <param name="value">The duration.</param>
-        /// <param name="format">The unit: <c>ms</c> for milliseconds, <c>s</c> for seconds.</param>
+        /// <param name="format">
+        /// The unit: <c>ms</c> for milliseconds, <c>s</c> for seconds (both truncating), or <c>msblock</c> / <c>sblock</c> for
+        /// a blocking command's block time (see remarks).
+        /// </param>
         /// <remarks>
         /// <para>
         /// <b>There is deliberately no unit-less overload.</b> <see cref="TimeSpan"/> does not implement
@@ -893,10 +897,55 @@ namespace StackExchange.Redis.Protocol
         /// answered "value is not an integer". Going through a unit-bearing hole is what stops that
         /// happening again somewhere else.
         /// </para>
+        /// <para>
+        /// <b>Block times have units of their own</b>, because truncating one is not harmless: <c>BLPOP</c>,
+        /// <c>XREAD BLOCK</c>, <c>WAIT</c> and the rest read 0 as "for ever", so <c>{TimeSpan.FromMilliseconds(500):s}</c>
+        /// would turn a half-second wait into an infinite one, and the server cannot tell. <c>sblock</c> writes seconds -
+        /// whole seconds as an integer, which every server accepts, and anything else as a decimal, which the blocking
+        /// commands accept from 6.0 - and <c>msblock</c> writes milliseconds rounded up, so a positive duration is never 0.
+        /// For both, <see cref="TimeSpan.Zero"/> and <see cref="Timeout.InfiniteTimeSpan"/> write 0 ("block for ever"),
+        /// and any other negative duration throws.
+        /// </para>
         /// </remarks>
-        /// <exception cref="ArgumentOutOfRangeException">If <paramref name="format"/> is not a known unit.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// If <paramref name="format"/> is not a known unit, or a block time is negative (other than <see cref="Timeout.InfiniteTimeSpan"/>).
+        /// </exception>
         public void AppendFormatted(TimeSpan value, string? format)
-            => AppendFormatted((RedisValue)ToUnits(value, format));
+        {
+            switch (format)
+            {
+                case "sblock":
+                    AppendFormatted(BlockSeconds(value));
+                    break;
+                case "msblock":
+                    AppendFormatted((RedisValue)BlockMilliseconds(value));
+                    break;
+                default:
+                    AppendFormatted((RedisValue)ToUnits(value, format));
+                    break;
+            }
+        }
+
+        /// <summary>A block time in milliseconds, as <c>msblock</c> writes it: rounded up; 0 for ever.</summary>
+        /// <exception cref="ArgumentOutOfRangeException">A negative duration other than <see cref="Timeout.InfiniteTimeSpan"/>.</exception>
+        internal static long BlockMilliseconds(TimeSpan value)
+        {
+            if (value == Timeout.InfiniteTimeSpan || value == TimeSpan.Zero) return 0;
+            if (value < TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "A block time is positive, or TimeSpan.Zero / Timeout.InfiniteTimeSpan to block for ever.");
+            }
+
+            return (long)Math.Ceiling(value.TotalMilliseconds);
+        }
+
+        /// <summary>A block time in seconds, as <c>sblock</c> writes it: an integer when whole, else a decimal; 0 for ever.</summary>
+        /// <exception cref="ArgumentOutOfRangeException">A negative duration other than <see cref="Timeout.InfiniteTimeSpan"/>.</exception>
+        internal static RedisValue BlockSeconds(TimeSpan value)
+        {
+            var ms = BlockMilliseconds(value);
+            return ms % 1000 == 0 ? (RedisValue)(ms / 1000) : (RedisValue)(ms / 1000.0);
+        }
 
         /// <summary>
         /// Append an optional duration: the value when it has one, and <b>nothing at all</b> when it does
@@ -928,7 +977,7 @@ namespace StackExchange.Redis.Protocol
             _ => throw new ArgumentOutOfRangeException(
                 nameof(format),
                 format,
-                "Unknown duration unit; use 'ms' for milliseconds or 's' for seconds."),
+                "Unknown duration unit; use 'ms' for milliseconds or 's' for seconds ('msblock' / 'sblock' for a block time)."),
         };
 
         /// <summary>Append a double-precision number as an argument.</summary>

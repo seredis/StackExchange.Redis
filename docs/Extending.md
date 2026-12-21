@@ -179,6 +179,19 @@ The hole's **type** decides. `RedisKey` binds to the key overload; `RedisValue`,
 
 Getting this wrong is invisible on a single non-clustered server with no key prefix, and wrong everywhere else. If your library has one test, make it this one: run a command through a prefixed context and check the server saw the prefix.
 
+### Durations take a unit
+
+A `TimeSpan` hole must say what unit the server wants, as a format specifier; `$"{ttl}"` does not compile, deliberately, because Redis takes seconds in some places and milliseconds in others (sometimes on the same command), and the wrong one is a silent factor of a thousand.
+
+| Specifier | Writes | For |
+|---|---|---|
+| `{ttl:s}` | whole seconds, truncated | `EX`, `EXPIRE` and other integer-second arguments |
+| `{ttl:ms}` | whole milliseconds, truncated | `PX`, `PEXPIRE`, `CLAIM` and other integer-millisecond arguments |
+| `{timeout:sblock}` | seconds: an integer when whole, otherwise a decimal (`0.5`); never rounded down to 0 | the block time of `BLPOP`, `BZPOPMIN`, `BLMOVE` and friends |
+| `{timeout:msblock}` | milliseconds, rounded up; never 0 for a positive duration | `XREAD ... BLOCK`, `WAIT`, `WAITAOF` |
+
+The block-time units exist because truncation is not harmless there: blocking commands read 0 as "wait for ever", so `{TimeSpan.FromMilliseconds(500):s}` would turn a half-second wait into an infinite one, and nothing would notice. With `sblock`/`msblock`, `TimeSpan.Zero` and `Timeout.InfiniteTimeSpan` both write 0 ("for ever"), and any other negative duration throws. A `TimeSpan?` hole writes nothing at all when it is null, which pairs with an optional token: `$"{Claim.When(idle)}{idle:ms}"`. An unknown specifier throws.
+
 ### Reading the reply
 
 If the result type is one the client already knows, name it and you are done. That covers `RedisValue`, `long`, `bool`, `double`, `string` and `RespResult`, arrays and `ReadOnlyLease<T>`s of the common element types (`long`, `double`, `RedisValue` and others), and `RedisResult`:
@@ -292,6 +305,33 @@ var cursor = await new ContosoCommands(pinned).OpenCursorAsync(...);
 ```
 
 The server is chosen exactly as a send would choose it: by the key's slot (after any key prefix), and by the flags for primary or replica (`PreferReplica`, `DemandReplica`, ...). Pass `RedisKey.Null` when the conversation has no key. The pinned context keeps everything else - the database, the key prefix, `Blocking()` - so the synchronous and `Task` forms above work through it unchanged. A pinned send does not follow a `MOVED` or retry elsewhere: if the node goes away, so does the conversation, which is what a server-side cursor needs. A batch or transaction is returned as it is, because it routes when it is executed, not per command.
+
+### Blocking commands
+
+A command that waits on the server (a blocking pop, a stream read with `BLOCK`, a module's own blocking command) must not be sent on the shared connection, which would stall every other caller behind it. Take a dedicated connection for the call instead, and send on that; this is exactly how the built-in `Blocking*` methods are written:
+
+```csharp
+[Resp("BLMOVE")]
+private static partial RespCommand BlMove { get; }
+
+[Resp("RIGHT", "LEFT")]
+private static partial RespFragment RightLeft { get; }
+
+public static async ValueTask<RedisValue> BlockingTakeAsync(this ContosoCommands contoso,
+    RedisKey source, RedisKey destination, TimeSpan timeout, CancellationToken cancellationToken = default)
+{
+    await using var lease = await new RespDatabaseContext(contoso.Context).LeaseConnectionAsync(source, cancellationToken: cancellationToken);
+    return await ((RespContext)lease.Database).SendAsync<RedisValue>(
+        $"{BlMove}{source}{destination}{RightLeft}{timeout:sblock}", cancellationToken: cancellationToken);
+}
+```
+
+- The lease is routed by the key exactly as the command would be, keeps the context's database and key prefix, and comes from a small pool per server, capped by `ConfigurationOptions.MaxLeasedConnections`.
+- Commands on a lease are not timed out by the client: the block time is the server's, and the token is the way out. Cancelling releases the server side with `CLIENT UNBLOCK` when the lease is disposed, so the connection can be reused.
+- Called from a context that is already on a lease, `LeaseConnectionAsync` hands back that same connection without taking another slot, so your method composes with a caller's own lease.
+- A batch or transaction refuses to lease (it has no connection until it executes); so should your blocking command.
+
+This is experimental ([SER104](exp/SER104)).
 
 ### Announcing your library
 

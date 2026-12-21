@@ -95,4 +95,50 @@ public class InterpolatedDurationTests
         using var b = Ctx.Render(ref with);
         Assert.Equal("*4|$3|SET|$1|k|$2|EX|$1|3|", Text(b));
     }
+
+    /// <summary>Block times: 0 means "for ever" to the server, so a positive duration must never write 0.</summary>
+    [Theory]
+    [InlineData(5000, "5", "5000")]           // whole seconds: an integer, which every server accepts
+    [InlineData(1500, "1.5", "1500")]         // a fraction of a second: a decimal, never truncated to 1
+    [InlineData(500, "0.5", "500")]           // with :s this would be 0 - block for ever
+    [InlineData(1, "0.001", "1")]
+    [InlineData(0.25, "0.001", "1")]          // sub-millisecond rounds UP, never down to 0
+    [InlineData(0, "0", "0")]                 // TimeSpan.Zero: for ever, as the server reads it
+    [InlineData(-1, "0", "0")]                // Timeout.InfiniteTimeSpan: for ever
+    public void BlockTimesNeverRoundToForEver(double milliseconds, string seconds, string millis)
+    {
+        var t = milliseconds == -1 ? System.Threading.Timeout.InfiniteTimeSpan : TimeSpan.FromTicks((long)(milliseconds * TimeSpan.TicksPerMillisecond));
+
+        var s = Ctx.Compose($"{RedisCommand.BLPOP}{(RedisKey)"k"}{t:sblock}");
+        using (var frame = Ctx.Render(ref s))
+        {
+            Assert.EndsWith($"|${seconds.Length}|{seconds}|", Text(frame));
+        }
+
+        var ms = Ctx.Compose($"{RedisCommand.WAIT}{0}{t:msblock}");
+        using (var frame = Ctx.Render(ref ms))
+        {
+            Assert.EndsWith($"|${millis.Length}|{millis}|", Text(frame));
+        }
+    }
+
+    [Theory]
+    [InlineData("sblock")]
+    [InlineData("msblock")]
+    public void ANegativeBlockTimeThrows(string unit)
+    {
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() =>
+        {
+            var handler = new RespRequestBuilder(0, 1, Ctx, RedisCommand.BLPOP);
+            try
+            {
+                handler.AppendFormatted(TimeSpan.FromSeconds(-2), unit);
+            }
+            finally
+            {
+                handler.Dispose();
+            }
+        });
+        Assert.Equal("value", ex.ParamName);
+    }
 }

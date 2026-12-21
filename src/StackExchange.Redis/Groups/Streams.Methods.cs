@@ -738,12 +738,12 @@ public static partial class Streams
     /// <param name="key">The stream.</param>
     /// <param name="position">Read after this id.</param>
     /// <param name="count">How many entries at most.</param>
-    /// <param name="block">The <c>BLOCK</c> time in milliseconds, for a blocking read; null for none.</param>
-    private static RespRequestFrame ReadCommand(RespContext context, RedisKey key, RedisValue position, int? count, long? block = null)
+    /// <param name="block">The <c>BLOCK</c> time, for a blocking read; null for none.</param>
+    private static RespRequestFrame ReadCommand(RespContext context, RedisKey key, RedisValue position, int? count, TimeSpan? block = null)
     {
         DemandPositiveCount(count);
         var after = ResolveReadPosition(position, blocking: block.HasValue);
-        return context.Render($"{RedisCommand.XREAD}{RespLiterals.Count.When(count)}{count}{RespLiterals.Block.When(block)}{block}{RespLiterals.StreamsKeyword}{key}{after}");
+        return context.Render($"{RedisCommand.XREAD}{RespLiterals.Count.When(count)}{count}{RespLiterals.Block.When(block)}{block:msblock}{RespLiterals.StreamsKeyword}{key}{after}");
     }
 
     /// <summary>An <c>XREAD</c> position: <c>$</c> means "entries added while this call blocks", so only a blocking read may use it.</summary>
@@ -840,13 +840,13 @@ public static partial class Streams
         int? count,
         bool noAck,
         TimeSpan? claimMinIdleTime,
-        long? block = null)
+        TimeSpan? block = null)
     {
         DemandPositiveCount(count);
         var after = StreamPosition.Resolve(position ?? StreamPosition.NewMessages, RedisCommand.XREADGROUP);
 
         return context.Render(
-            $"{RedisCommand.XREADGROUP}{RespLiterals.Group}{group}{consumer}{RespLiterals.Count.When(count)}{count}{RespLiterals.Block.When(block)}{block}{RespLiterals.NoAck.When(noAck)}{RespLiterals.Claim.When(claimMinIdleTime)}{claimMinIdleTime:ms}{RespLiterals.StreamsKeyword}{key}{after}");
+            $"{RedisCommand.XREADGROUP}{RespLiterals.Group}{group}{consumer}{RespLiterals.Count.When(count)}{count}{RespLiterals.Block.When(block)}{block:msblock}{RespLiterals.NoAck.When(noAck)}{RespLiterals.Claim.When(claimMinIdleTime)}{claimMinIdleTime:ms}{RespLiterals.StreamsKeyword}{key}{after}");
     }
 
     /// <summary>XREAD across several streams; each stream's entries after its own position.</summary>
@@ -908,7 +908,7 @@ public static partial class Streams
         int? countPerStream,
         int? maxCount,
         int? maxSize,
-        long? block = null)
+        TimeSpan? block = null)
     {
         DemandStreams(positions);
         DemandPositiveCount(countPerStream);
@@ -1003,7 +1003,7 @@ public static partial class Streams
         TimeSpan? claimMinIdleTime,
         int? maxCount,
         int? maxSize,
-        long? block = null)
+        TimeSpan? block = null)
     {
         DemandStreams(positions);
         DemandPositiveCount(countPerStream);
@@ -1104,11 +1104,11 @@ public static partial class Streams
     }
 
     /// <summary><c>BLOCK ms</c>, for a blocking read; nothing otherwise.</summary>
-    private static void AppendBlock(scoped ref RespRequestBuilder cmd, long? block)
+    private static void AppendBlock(scoped ref RespRequestBuilder cmd, TimeSpan? block)
     {
         if (!block.HasValue) return;
         cmd.AppendFormatted(RespLiterals.Block);
-        cmd.AppendFormatted(block.GetValueOrDefault());
+        cmd.AppendFormatted(block.GetValueOrDefault(), "msblock");
     }
 
     private static void DemandStreams(scoped ReadOnlySpan<StreamPosition> positions)

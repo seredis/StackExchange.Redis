@@ -40,7 +40,7 @@ command on it, and returns the connection:
 ```csharp
 // roughly, in Groups/Lists.Methods.cs; an extension library writes exactly the same thing
 await using var lease = await context.LeaseConnectionAsync(key, flags, cancellationToken);
-return await lease.Database.SendAsync($"{RedisCommand.BLPOP}{keys}{timeout}", handler, cancellationToken);
+return await lease.Database.SendAsync($"{RedisCommand.BLPOP}{keys}{timeout:sblock}", handler, cancellationToken);
 ```
 
 - **The commands**: `BlockingLeftPopAsync` / `BlockingRightPopAsync` (`BLPOP`/`BRPOP`), `BlockingMoveAsync` (`BLMOVE`;
