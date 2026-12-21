@@ -94,7 +94,21 @@ public class LibraryIdentityTests(ITestOutputHelper output) : TestBase(output)
         await ReportsAsync(conn, "SE.Redis/Lib", $"{Version}/1.0");
 
         var before = (await OursAsync(conn)).Select(c => c.Id).ToHashSet();
-        foreach (var id in before) await server.ClientKillAsync(id, skipMe: false);
+        // the connection these kills travel on goes LAST: killed earlier, the next kill is written to a socket the
+        // server is closing, and fails; and its own kill may lose the race between the reply and the close
+        var mine = (long)await server.ExecuteAsync("CLIENT", "ID");
+        foreach (var id in before)
+        {
+            if (id != mine) await server.ClientKillAsync(id, skipMe: false);
+        }
+
+        try
+        {
+            await server.ClientKillAsync(mine, skipMe: false);
+        }
+        catch (RedisConnectionException)
+        {
+        }
         await UntilAsync(async () =>
         {
             try
