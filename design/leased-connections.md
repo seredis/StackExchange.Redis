@@ -85,14 +85,12 @@ the unblock - is the connection closed rather than pooled. An item that a racing
 lost to the caller who cancelled, which is the contract cancellation already has ("one already written still runs on
 the server, and its reply is discarded").
 
-**Timeouts are per lease, and stretch while something blocks.** The multiplexer's heartbeat sweeps leases as it sweeps
-the shared connections, with one difference: the deadline is the lease's `CommandTimeout` (default `AsyncTimeout`)
-*plus* the block time of every blocking command in flight on it. It is the lease's rather than the command's because
-commands on one socket queue behind each other: a `GET` sent behind a 30-second `BLPOP` waits for it, and must not
-time out for doing so. A blocking command with no timeout (`0`, block for ever) lifts the deadline while it runs; the
-caller's token is the only way out, which is what they asked for. A command that hits its deadline fails, and its
-slot stays to absorb the late reply; disposing the lease then releases it (`CLIENT UNBLOCK`) and drains it, or closes
-the connection if that cannot be done promptly.
+**Only acquisition has a timeout; commands on a lease have none.** The client imposes no deadline on a command it sends
+on a lease: a blocking command's wait is the server's block time, which the caller chose, and a client timer on top of
+it would only be a second, artificial guess at the same thing (and commands on one socket queue behind each other, so
+any per-command timer would also fire on a `GET` that is merely waiting behind a `BLPOP`). The caller's cancellation
+token is the way out, as it is for anything they choose to wait on. What *is* bounded is taking the lease: waiting for
+a free slot, and the dial.
 
 **A pool, which every call uses.** Dialling plus handshake is several round trips, and a worker looping on
 `BlockingLeftPopAsync` must not pay that per message. So: an idle pool per endpoint, filled on demand (no pre-dial);
@@ -143,8 +141,8 @@ without a finalizer:
   there is no finalizer.
 - **The lease stays reachable from every handle**: the leased executor holds it, and every context the lease hands
   out holds the executor, so a caller who drops the lease but keeps using a context from it is not reclaimed from
-  under, and the slot is released only when nothing can still send on the connection. (The flip side: a command that
-  never completes keeps its executor, and so its lease, reachable; the heartbeat's deadline is what ends that.)
+  under, and the slot is released only when nothing can still send on the connection. (The flip side: a command still
+  in flight keeps its executor, and so its lease, reachable - correctly, since the connection is still in use.)
 - `Dispose` is idempotent. Disposing with a command still in flight releases it with `CLIENT UNBLOCK` and waits,
   bounded by `AsyncTimeout`, for its reply to drain; the connection is pooled if that worked and closed if not.
   `DisposeAsync` waits for this; `Dispose` does it in the background.
@@ -218,7 +216,7 @@ The first cut differs from the sketch below in three places, all simplifications
   database views, `SELECT` pairing, command-map and admin gates and profiling are the endpoint executor's own.
 - **No executor capability.** Leasing goes through the public `LeaseConnectionAsync`, which routes with the context's
   executor (`ResolveFor`, then `IdentifyEndpointAsync`) and refuses executors that accumulate (batches, transactions).
-- **Lease-level deadlines and a weak-reference leak sweep**, both on the heartbeat, as described above.
+- **No command deadlines, and a weak-reference leak sweep** on the heartbeat, as described above.
 
 Not in the first cut: following a `MOVED`/`ASK` once (it surfaces as the error), the per-endpoint counts in
 `GetCounters()` and the status text, and lease passes in `RecycleConnections`, re-auth and the Active-Active and

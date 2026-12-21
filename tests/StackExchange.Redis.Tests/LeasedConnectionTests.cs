@@ -67,6 +67,28 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
     }
 
     [Fact]
+    public async Task CommandsOnALeaseAreNotTimedOutByTheClient()
+    {
+        // AsyncTimeout is far shorter than the block: only acquisition is bounded by it, never the command
+        await using var muxer = CreateLeasing(asyncTimeout: 300);
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        var watch = Stopwatch.StartNew();
+        var result = await db.Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(2));
+        Assert.True(result.IsNull);
+        Assert.True(watch.ElapsedMilliseconds >= 1500, $"returned after {watch.ElapsedMilliseconds}ms");
+
+        // and the same through a lease the caller holds, behind a block on the same socket
+        await using var lease = await db.LeaseConnectionAsync(key);
+        var blocked = lease.Database.Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(1)).AsTask();
+        var queued = lease.Database.Strings.GetAsync(key).AsTask(); // waits behind the BLPOP, past AsyncTimeout
+        Assert.True((await blocked).IsNull);
+        Assert.True((await queued).IsNull);
+    }
+
+    [Fact]
     public async Task CancellingABlockedCommandUnblocksAndPoolsTheConnection()
     {
         await using var muxer = CreateLeasing();

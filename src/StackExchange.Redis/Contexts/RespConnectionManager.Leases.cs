@@ -139,7 +139,11 @@ namespace StackExchange.Redis
         }
 
         /// <summary>The executor a lease sends through: the endpoint executor, in its leased mode.</summary>
-        private RespEndpointExecutor CreateLeasedExecutor(EndPoint endpoint, int database, Func<int> timeoutMilliseconds) => new(
+        /// <remarks>
+        /// Not heartbeat-driven, and with no synchronous timeout: nothing on a lease is timed out by the client (see
+        /// <see cref="RespConnectionLease"/>), and saying so keeps a synchronous caller from timing it out instead.
+        /// </remarks>
+        private RespEndpointExecutor CreateLeasedExecutor(EndPoint endpoint, int database) => new(
             static _ => throw new InvalidOperationException("A leased connection is never re-dialled."),
             database,
             endpoint,
@@ -158,8 +162,6 @@ namespace StackExchange.Redis
         {
             Leased = true,
             ConfiguredRequestBufferPool = _multiplexer.RawConfig.RequestBufferPool,
-            HeartbeatDriven = true,
-            SyncTimeoutMilliseconds = timeoutMilliseconds,
         };
 
         /// <summary>
@@ -240,11 +242,10 @@ namespace StackExchange.Redis
                     connection = TakeIdle() ?? await _owner.DialLeaseAsync(_endpoint, linked.Token).ConfigureAwait(false);
                     if (_closing.IsCancellationRequested) throw Disposed();
 
-                    var timeouts = new RespConnectionLease.Timeouts(_owner._multiplexer.AsyncTimeoutMilliseconds);
-                    var executor = _owner.CreateLeasedExecutor(_endpoint, ((RespClientConnection)connection).CurrentDatabase, timeouts.EffectiveMilliseconds);
+                    var executor = _owner.CreateLeasedExecutor(_endpoint, ((RespClientConnection)connection).CurrentDatabase);
                     executor.AdoptLeased(connection);
                     var id = Interlocked.Increment(ref _nextId);
-                    var lease = new RespConnectionLease(this, id, executor, template, timeouts);
+                    var lease = new RespConnectionLease(this, id, executor, template);
                     _inUse[id] = new Entry(lease, connection);
                     return lease;
                 }
@@ -294,17 +295,13 @@ namespace StackExchange.Redis
                 return null;
             }
 
-            /// <summary>The heartbeat's pass: timeouts on leases in use, leaks, and idle connections past their time.</summary>
+            /// <summary>The heartbeat's pass: leaks, and idle connections past their time. Commands on a lease are not timed out.</summary>
             internal void OnHeartbeat()
             {
                 foreach (var pair in _inUse)
                 {
                     var entry = pair.Value;
-                    if (entry.Lease.TryGetTarget(out var lease))
-                    {
-                        lease.OnHeartbeat();
-                        continue;
-                    }
+                    if (entry.Lease.TryGetTarget(out _)) continue;
 
                     // collected without being disposed: nothing can send on the connection any more, so it is safe to
                     // close - but not to pool, since what it was left doing is unknown

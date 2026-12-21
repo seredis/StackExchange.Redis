@@ -877,8 +877,6 @@ virtual StackExchange.Redis.Configuration.DefaultOptionsProvider.AdditionalLibra
 [SER104]StackExchange.Redis.ConfigurationOptions.MaxLeasedConnections.get -> int
 [SER104]StackExchange.Redis.ConfigurationOptions.MaxLeasedConnections.set -> void
 [SER104]StackExchange.Redis.RespConnectionLease
-[SER104]StackExchange.Redis.RespConnectionLease.CommandTimeout.get -> System.TimeSpan
-[SER104]StackExchange.Redis.RespConnectionLease.CommandTimeout.set -> void
 [SER104]StackExchange.Redis.RespConnectionLease.Database.get -> StackExchange.Redis.RespDatabaseContext
 [SER104]StackExchange.Redis.RespConnectionLease.Dispose() -> void
 [SER104]StackExchange.Redis.RespConnectionLease.DisposeAsync() -> System.Threading.Tasks.ValueTask

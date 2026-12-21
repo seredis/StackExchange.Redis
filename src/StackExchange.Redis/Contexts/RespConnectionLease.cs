@@ -30,6 +30,10 @@ namespace StackExchange.Redis
     /// blocking command holds the line for everything sent after it, as it would on any single connection.
     /// </para>
     /// <para>
+    /// <b>No command timeout.</b> Commands on a lease are not timed out by the client: a blocking command waits as long as
+    /// the server holds it, and the caller's cancellation token is the way out. (Only taking the lease has a timeout.)
+    /// </para>
+    /// <para>
     /// <b>Dispose it.</b> A lease that is collected without being disposed is reclaimed by the heartbeat - its connection
     /// closed, never pooled, and counted as leaked - but until then it holds one of the server's slots.
     /// </para>
@@ -41,17 +45,15 @@ namespace StackExchange.Redis
         private readonly long _id;
         private readonly RespEndpointExecutor _executor;
         private readonly RespContext _template;
-        private readonly Timeouts _timeouts;
         private int _disposed;
 
         internal RespConnectionLease(
-            RespConnectionManager.LeasePool pool, long id, RespEndpointExecutor executor, RespContext template, Timeouts timeouts)
+            RespConnectionManager.LeasePool pool, long id, RespEndpointExecutor executor, RespContext template)
         {
             _pool = pool;
             _id = id;
             _executor = executor;
             _template = template.WithoutCache();
-            _timeouts = timeouts;
             EndPoint = pool.EndPoint;
 
             // the executor holds the lease, so that every context handed out keeps it alive: the leak sweep must not
@@ -64,7 +66,6 @@ namespace StackExchange.Redis
             _pool = null;
             _executor = owner._executor;
             _template = template.WithoutCache();
-            _timeouts = owner._timeouts;
             EndPoint = owner.EndPoint;
         }
 
@@ -82,21 +83,6 @@ namespace StackExchange.Redis
         public RespServerContext Server => new(Build(_template.WithoutKeyPrefix().WithDatabase(-1)));
 
         /// <summary>
-        /// How long any one command on this lease may take before it fails as timed out: the configured <c>AsyncTimeout</c>
-        /// unless set; <see cref="Timeout.InfiniteTimeSpan"/> for no limit.
-        /// </summary>
-        /// <remarks>
-        /// A blocking command adds its own block time on top - so a <c>BLPOP</c> told to wait 30 seconds is given 30
-        /// seconds plus this - and commands sent behind it on the same lease are given the same, since they wait for it.
-        /// Set this for a blocking command of your own that the library does not know how long to wait for.
-        /// </remarks>
-        public TimeSpan CommandTimeout
-        {
-            get => _timeouts.CommandTimeout;
-            set => _timeouts.CommandTimeout = value;
-        }
-
-        /// <summary>
         /// <c>WAIT</c>: wait until the writes made on this connection have been acknowledged by at least
         /// <paramref name="numReplicas"/> replicas, or <paramref name="timeout"/> passes.
         /// </summary>
@@ -110,11 +96,8 @@ namespace StackExchange.Redis
         /// </remarks>
         public async ValueTask<long> WaitAsync(int numReplicas, TimeSpan timeout, CancellationToken cancellationToken = default)
         {
-            using (_timeouts.Block(timeout))
-            {
-                return await Server.Raw.SendAsync<long>(
-                    $"{RedisCommand.WAIT}{numReplicas}{Milliseconds(timeout)}", cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+            return await Server.Raw.SendAsync<long>(
+                $"{RedisCommand.WAIT}{numReplicas}{Milliseconds(timeout)}", cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -127,12 +110,8 @@ namespace StackExchange.Redis
         /// <param name="cancellationToken">Cancels the wait.</param>
         public async ValueTask<WaitAofResult> WaitAofAsync(int numLocal, int numReplicas, TimeSpan timeout, CancellationToken cancellationToken = default)
         {
-            long[] counts;
-            using (_timeouts.Block(timeout))
-            {
-                counts = await Server.Raw.SendAsync<long[]>(
-                    $"{RedisCommand.WAITAOF}{numLocal}{numReplicas}{Milliseconds(timeout)}", cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
+            var counts = await Server.Raw.SendAsync<long[]>(
+                $"{RedisCommand.WAITAOF}{numLocal}{numReplicas}{Milliseconds(timeout)}", cancellationToken: cancellationToken).ConfigureAwait(false);
 
             return counts is { Length: 2 }
                 ? new WaitAofResult(counts[0], counts[1])
@@ -178,11 +157,7 @@ namespace StackExchange.Redis
             _ => null,
         };
 
-        /// <summary>Extend this lease's command deadline for the duration of a blocking command.</summary>
-        internal IDisposable Block(TimeSpan? blockFor) => _timeouts.Block(blockFor);
-
-        internal void OnHeartbeat() => _executor.OnHeartbeat(_timeouts.EffectiveMilliseconds());
-
+        /// <summary>A context on this lease's connection; refused once the lease is disposed.</summary>
         private RespContext Build(RespContext context)
         {
             if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(RespConnectionLease));
@@ -235,84 +210,6 @@ namespace StackExchange.Redis
         }
 
         private const int QuiescePollMilliseconds = 5;
-
-        /// <summary>A lease's command deadline: its own timeout, plus whatever blocking commands are in flight on it.</summary>
-        internal sealed class Timeouts(int defaultMilliseconds)
-        {
-            private int _commandMilliseconds = defaultMilliseconds; // 0: no limit
-            private long _blockMilliseconds;
-            private int _blockingForever;
-
-            public TimeSpan CommandTimeout
-            {
-                get
-                {
-                    var ms = Volatile.Read(ref _commandMilliseconds);
-                    return ms <= 0 ? Timeout.InfiniteTimeSpan : TimeSpan.FromMilliseconds(ms);
-                }
-
-                set
-                {
-                    if (value == Timeout.InfiniteTimeSpan)
-                    {
-                        Volatile.Write(ref _commandMilliseconds, 0);
-                        return;
-                    }
-
-                    if (value <= TimeSpan.Zero || value.TotalMilliseconds > int.MaxValue)
-                    {
-                        throw new ArgumentOutOfRangeException(nameof(value), "A command timeout is positive, or Timeout.InfiniteTimeSpan.");
-                    }
-
-                    Volatile.Write(ref _commandMilliseconds, (int)Math.Ceiling(value.TotalMilliseconds));
-                }
-            }
-
-            /// <summary>The deadline the heartbeat applies now, in milliseconds; 0 for none.</summary>
-            public int EffectiveMilliseconds()
-            {
-                var command = Volatile.Read(ref _commandMilliseconds);
-                if (command <= 0 || Volatile.Read(ref _blockingForever) != 0) return 0;
-
-                // summed, not the largest: commands on one socket queue behind each other, so the last of two blocking
-                // commands can wait for both
-                var total = command + Interlocked.Read(ref _blockMilliseconds);
-                return total >= int.MaxValue ? 0 : (int)total;
-            }
-
-            /// <summary>Extend the deadline while a blocking command is in flight.</summary>
-            /// <param name="blockFor">How long the command blocks on the server; null or zero for ever.</param>
-            public IDisposable Block(TimeSpan? blockFor)
-            {
-                if (blockFor is not { } span || span <= TimeSpan.Zero)
-                {
-                    Interlocked.Increment(ref _blockingForever);
-                    return new Scope(this, forever: true, 0);
-                }
-
-                var ms = (long)Math.Ceiling(span.TotalMilliseconds);
-                Interlocked.Add(ref _blockMilliseconds, ms);
-                return new Scope(this, forever: false, ms);
-            }
-
-            private sealed class Scope(Timeouts owner, bool forever, long milliseconds) : IDisposable
-            {
-                private int _done;
-
-                public void Dispose()
-                {
-                    if (Interlocked.Exchange(ref _done, 1) != 0) return;
-                    if (forever)
-                    {
-                        Interlocked.Decrement(ref owner._blockingForever);
-                    }
-                    else
-                    {
-                        Interlocked.Add(ref owner._blockMilliseconds, -milliseconds);
-                    }
-                }
-            }
-        }
     }
 
     /// <summary>What <c>WAITAOF</c> reports: how many append-only files the writes reached.</summary>

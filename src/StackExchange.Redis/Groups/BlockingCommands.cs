@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 namespace StackExchange.Redis;
 
-/// <summary>What every <c>Blocking*</c> group method does around its one command: lease, extend the deadline, send, return.</summary>
+/// <summary>What every <c>Blocking*</c> group method does around its one command: lease, send, return.</summary>
 /// <remarks>
 /// Nothing here is private to the library: it is the public lease (<see cref="RespConnectionLeasing"/>), used exactly as an
 /// extension library would use it for its own blocking commands. It is shared only so that the rules - no fire-and-forget,
@@ -58,8 +58,8 @@ internal static class BlockingCommands
             throw new ArgumentException("A blocking command cannot be fire-and-forget: it holds a connection until it replies.", nameof(flags));
         }
 
-        var blockFor = TimeSpan.FromMilliseconds(Milliseconds(timeout)); // validates, and normalises "for ever" to zero
-        var pending = SendCoreAsync(context, routeKey, command, blockFor, flags, state, send, cancellationToken);
+        _ = Milliseconds(timeout); // validated before anything is leased
+        var pending = SendCoreAsync(context, routeKey, command, flags, state, send, cancellationToken);
 
         // through ctx.Blocking(): the caller asked to hold their thread, and the lease is taken asynchronously
         return context.IsBlocking ? new(pending.AsTask().GetAwaiter().GetResult()) : pending;
@@ -69,7 +69,6 @@ internal static class BlockingCommands
         RespContext context,
         RedisKey routeKey,
         RedisCommand command,
-        TimeSpan blockFor,
         CommandFlags flags,
         TState state,
         Func<RespDatabaseContext, TState, CommandFlags, CancellationToken, ValueTask<T>> send,
@@ -78,10 +77,8 @@ internal static class BlockingCommands
         var lease = await RespConnectionLeasing.LeaseAsync(context, routeKey, command, flags, null, cancellationToken).ConfigureAwait(false);
         try
         {
-            using (lease.Block(blockFor))
-            {
-                return await send(lease.Database, state, flags, cancellationToken).ConfigureAwait(false);
-            }
+            // no client-side deadline: the server's block time is the command's, and the token is the way out
+            return await send(lease.Database, state, flags, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
