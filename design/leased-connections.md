@@ -104,9 +104,14 @@ leased* is capped, by a configuration option:
 - **`ConfigurationOptions.MaxLeasedConnections`** (config string `maxLeased=`), default **5**, `[Experimental(SER104)]`
   like the rest. (`MaxBlocking` was the first name; "leased" is the accurate one, since a lease held only for `WAIT`
   blocks nothing.) `0` turns leasing off: every acquire fails at once, with the message below. Negative is rejected.
-- **Per multiplexer**, counting leases in use on every endpoint: it is the number a caller can reason about ("my
-  workers hold at most 5 sockets"), and the one an operator sizes `maxclients` against. Idle pooled connections do not
-  count; the idle pool is trimmed to at most the cap, since more could never be used at once.
+- **Per endpoint**: each server gets its own count, its own waiters and its own idle pool. `maxclients` is a
+  per-server limit, so this is the number an operator sizes against ("each server sees at most 5 leased connections
+  from each client process"); and on a cluster, a burst of blocking calls against one shard cannot take the slots
+  that callers of every other shard need - which a single per-multiplexer count would allow. The cost is that the
+  process-wide total is the cap times the endpoints leased against; the docs say so. Idle pooled connections do not
+  count; each endpoint's idle pool is trimmed to at most the cap, since more could never be used at once.
+- **The count follows the endpoint, not its role.** A lease taken against a primary that is then demoted keeps its
+  slot on that endpoint until it is disposed; a new lease routed to the new primary counts there.
 - **A slot is taken before the dial**, so connections being dialled count, and a dial or handshake that fails gives its
   slot back and surfaces as the ordinary `RedisConnectionException` - not as the cap.
 - **Acquiring waits, with a timeout and a token.** `LeaseConnectionAsync(key, flags, TimeSpan? timeout = null,
@@ -117,8 +122,8 @@ leased* is capped, by a configuration option:
   whose message names the setting and the state, for example: *"Timed out after 5000ms waiting to lease a connection to
   127.0.0.1:6379: 5 of 5 leased connections are in use (ConfigurationOptions.MaxLeasedConnections, config `maxLeased=5`).
   Each in-flight Blocking\* call and each undisposed RespConnectionLease holds one; dispose leases when done, or raise the
-  limit. Waiting: 3; leaked (finalized without dispose): 0."* The same counts appear in `GetCounters()` and in the
-  multiplexer's status text.
+  limit. Waiting: 3; leaked (finalized without dispose): 0."* The same counts appear, per endpoint, in `GetCounters()`
+  and in the multiplexer's status text.
 - **A lease taken inside a lease costs nothing**: a `Blocking*` call on a lease's own context runs on that lease's
   connection and does not take a second slot.
 
@@ -247,9 +252,9 @@ by the GA cut, it slips to 4.1 at no cost, for the same reason.
 - **Does `CLIENT UNBLOCK` exist everywhere we care about?** Redis 5+ has it; Valkey inherits it; Garnet and the proxies
   (Envoy, twemproxy - where blocking commands are disabled anyway) need checking. The discard fallback covers the rest,
   so this decides only how often a cancelled call costs a reconnect.
-- **The cap: per multiplexer, or per endpoint as well?** Per multiplexer is proposed (above). On a cluster, a
-  burst of blocking calls to one shard can then take every slot; a per-endpoint cap as well would stop that, at the cost
-  of a second number nobody knows how to set. Leave it until someone needs it?
+- **A process-wide ceiling as well?** The cap is per endpoint (above), so a large cluster multiplies it. A second,
+  multiplexer-wide limit would bound the total, at the cost of a second number to explain; leave it until someone needs
+  it.
 - **Cluster: one connection per shard per waiting call.** `BLMPOP` over keys in one slot is one connection; a caller
   watching queues on several shards needs several calls, each with its own connection. Honest, but worth an example.
 - **The names**: `BlockingLeftPopAsync` and friends (settled: keep the prefix); `LeaseConnectionAsync` /
