@@ -180,11 +180,11 @@ body.docs-nav-collapsed .docs-sidebar {
     box-shadow: 2px 0 12px rgba(0, 0, 0, 0.2);
   }
 
-  body.docs-nav-open .docs-sidebar {
+  body.docs-drawer-open .docs-sidebar {
     transform: translateX(0);
   }
 
-  body.docs-nav-open .docs-nav-scrim {
+  body.docs-drawer-open .docs-nav-scrim {
     display: block;
     position: fixed;
     inset: 0;

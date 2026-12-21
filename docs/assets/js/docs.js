@@ -13,13 +13,17 @@
     var mobile = window.matchMedia("(max-width: 900px)");
     var storageKey = "seredis-docs-nav-collapsed";
 
+    // The mobile drawer's state is docs-drawer-open on <body>. It must not share a class with any element:
+    // it was once docs-nav-open, the desktop re-open button's class, which the mobile CSS hides, so opening
+    // the drawer hid the whole page.
+
     try {
         if (window.localStorage.getItem(storageKey) === "true") body.classList.add("docs-nav-collapsed");
     } catch (e) { /* storage may be disabled; the toggle still works for this page */ }
 
     function sync() {
         var open = mobile.matches
-            ? body.classList.contains("docs-nav-open")
+            ? body.classList.contains("docs-drawer-open")
             : !body.classList.contains("docs-nav-collapsed");
         toggle.setAttribute("aria-expanded", open ? "true" : "false");
         openButton.setAttribute("aria-expanded", open ? "true" : "false");
@@ -33,7 +37,7 @@
 
     toggle.addEventListener("click", function () {
         if (mobile.matches) {
-            body.classList.toggle("docs-nav-open");
+            body.classList.toggle("docs-drawer-open");
             sync();
         } else {
             setCollapsed(!body.classList.contains("docs-nav-collapsed"));
@@ -44,14 +48,14 @@
     openButton.addEventListener("click", function () { setCollapsed(false); });
 
     function closeMobile() {
-        body.classList.remove("docs-nav-open");
+        body.classList.remove("docs-drawer-open");
         sync();
     }
 
     scrim.addEventListener("click", closeMobile);
 
     document.addEventListener("keydown", function (event) {
-        if (event.key === "Escape" && body.classList.contains("docs-nav-open")) {
+        if (event.key === "Escape" && body.classList.contains("docs-drawer-open")) {
             closeMobile();
             toggle.focus();
         }
@@ -66,7 +70,7 @@
 
     if (mobile.addEventListener) {
         mobile.addEventListener("change", function () {
-            body.classList.remove("docs-nav-open");
+            body.classList.remove("docs-drawer-open");
             sync();
         });
     }
