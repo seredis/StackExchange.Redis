@@ -200,6 +200,37 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         Assert.Equal("three", (string?)await lease.Database.Strings.GetAsync(key));
     }
 
+    /// <summary>
+    /// A pooled connection keeps whatever database its last lease left it on; the next lease must not assume the
+    /// default. The database is tracked on the connection, and each command compares against it.
+    /// </summary>
+    [Fact]
+    public async Task AReusedConnectionIsNotAssumedToBeOnTheDefaultDatabase()
+    {
+        await using var muxer = CreateLeasing(maxLeased: 1); // one slot: the second lease must reuse the connection
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Strings.SetAsync(key, "default");
+        await db.WithDatabase(4).Strings.SetAsync(key, "four");
+
+        long firstId;
+        await using (var first = await db.LeaseConnectionAsync(key))
+        {
+            firstId = await first.Database.Raw.SendAsync<long>($"{RedisCommand.CLIENT}{(RedisValue)"ID"}");
+            Assert.Equal("four", (string?)await first.GetDatabaseContext(4).Strings.GetAsync(key)); // leaves it on 4
+        }
+
+        await using var second = await db.LeaseConnectionAsync(key);
+        Assert.Equal(firstId, await second.Server.Raw.SendAsync<long>($"{RedisCommand.CLIENT}{(RedisValue)"ID"}")); // reused
+        Assert.Equal("default", (string?)await second.Database.Strings.GetAsync(key)); // SELECTed back
+        Assert.Equal("four", (string?)await second.GetDatabaseContext(4).Strings.GetAsync(key));
+
+        // and a lease taken FOR database 4 on a connection left elsewhere
+        await second.DisposeAsync();
+        await using var third = await db.WithDatabase(4).LeaseConnectionAsync(key);
+        Assert.Equal("four", (string?)await third.Database.Strings.GetAsync(key));
+    }
+
     [Fact]
     public async Task ALeaseFromALeaseIsTheSameConnectionAndOwnsNothing()
     {

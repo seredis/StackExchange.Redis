@@ -96,9 +96,11 @@ a free slot, and the dial.
 **A pool, which every call uses.** Dialling plus handshake is several round trips, and a worker looping on
 `BlockingLeftPopAsync` must not pay that per message. So: an idle pool per endpoint, filled on demand (no pre-dial);
 a connection goes back to it when it is clean (nothing in flight, not timed out, not cancelled without a successful
-unblock), its database put back lazily by the next user's first command (the lease tracks its current database and
-emits `SELECT` only when needed; `RESET` is not an option, since it also drops authentication). Idle connections are
-pinged by the heartbeat and closed after an idle timeout; connections in use are not touched.
+unblock), its database put back lazily by the next user's first command (the *connection* tracks which database it is on,
+and every command - from whichever lease - compares against that and emits `SELECT` only when it differs; nothing assumes a
+reused connection is on the default database. `RESET` is not an option, since it also drops authentication). Idle connections are
+closed after an idle timeout (60s as built; they are not pinged, so one the server dropped while idle fails the next lease's
+first command); connections in use are not touched.
 
 **The cost is a socket per waiting caller, so there is a cap: `MaxLeasedConnections`.** 200 concurrent
 `BlockingLeftPopAsync` calls are 200 sockets, and nothing in the call says so. So the number of connections *actively

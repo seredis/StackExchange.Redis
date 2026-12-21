@@ -242,7 +242,10 @@ namespace StackExchange.Redis
                     connection = TakeIdle() ?? await _owner.DialLeaseAsync(_endpoint, linked.Token).ConfigureAwait(false);
                     if (_closing.IsCancellationRequested) throw Disposed();
 
-                    var executor = _owner.CreateLeasedExecutor(_endpoint, ((RespClientConnection)connection).CurrentDatabase);
+                    // the database the lease was asked for, NOT the one a pooled connection was left on: whether a SELECT is
+                    // needed is decided per command against the connection's own CurrentDatabase, so a reused connection
+                    // is never assumed to be on the default (or on anything)
+                    var executor = _owner.CreateLeasedExecutor(_endpoint, template.Database < 0 ? _owner._defaultDatabase : template.Database);
                     executor.AdoptLeased(connection);
                     var id = Interlocked.Increment(ref _nextId);
                     var lease = new RespConnectionLease(this, id, executor, template);
