@@ -1,7 +1,8 @@
 ﻿# Blocking commands on dedicated connections
 
-Status: **proposal**, nothing implemented. Target: 4.0, with the whole feature behind one experimental ID (`SER104`), so
-that its shape can still move after GA.
+Status: **implemented** in #3539, for 4.0, with the whole feature behind one experimental ID (`SER104`) so that its shape
+can still move after GA. The design below is what was agreed; [As built](#as-built) records where the implementation
+departs from it, and what was left out of the first cut.
 
 ## The problem
 
@@ -124,8 +125,8 @@ leased* is capped, by a configuration option:
   whose message names the setting and the state, for example: *"Timed out after 5000ms waiting to lease a connection to
   127.0.0.1:6379: 5 of 5 leased connections are in use (ConfigurationOptions.MaxLeasedConnections, config `maxLeased=5`).
   Each in-flight Blocking\* call and each undisposed RespConnectionLease holds one; dispose leases when done, or raise the
-  limit. Waiting: 3; leaked (collected without being disposed): 0."* The same counts appear, per endpoint, in `GetCounters()`
-  and in the multiplexer's status text.
+  limit. Waiting: 3; leaked (collected without being disposed): 0."* The same counts are meant to appear, per endpoint, in
+  `GetCounters()` and in the multiplexer's status text (not in the first cut).
 - **A lease taken inside a lease costs nothing**: a `Blocking*` call on a lease's own context runs on that lease's
   connection and does not take a second slot.
 
@@ -224,7 +225,8 @@ maintenance handoffs (a lease on a server that goes away fails its next command,
 
 ## Implementation sketch
 
-The pieces mostly exist:
+The plan as written before the implementation, kept for the reasoning; [As built](#as-built) supersedes it where they
+differ (there is no `RespLeaseExecutor`, and no executor capability). The pieces mostly exist:
 
 1. **Dial and handshake.** `RespTransportFactory.ConnectAsync` is reusable as is. `ConnectCoreAsync` is not - it is
    private and wires the connection into topology, pushes, maintenance and subscriptions - so split out a lease profile:
@@ -252,7 +254,6 @@ The pieces mostly exist:
    slot, a leaked lease releasing its slot without its connection returning to the pool). Lifecycle and pooling are unit-testable over the in-process server with
    ordinary commands.
 
-Rough size: two weeks, most of it in steps 3-4 and the tests.
 Nothing in it touches the shared path.
 
 ## 4.0 or 4.1?
@@ -278,5 +279,5 @@ by the GA cut, it slips to 4.1 at no cost, for the same reason.
   watching queues on several shards needs several calls, each with its own connection. Honest, but worth an example.
 - **The names**: `BlockingLeftPopAsync` and friends (settled: keep the prefix); `LeaseConnectionAsync` /
   `RespConnectionLease`.
-- **The lease's contexts and `Blocking()`.** Sync-over-async on a lease works, and holds a thread for every wait; allow
-  it as on any context, or refuse it on leased contexts outright?
+- ~~**The lease's contexts and `Blocking()`.**~~ Settled: allowed, as on any context. Sync-over-async on a lease works
+  and holds the calling thread for the whole wait, which the docs say.
