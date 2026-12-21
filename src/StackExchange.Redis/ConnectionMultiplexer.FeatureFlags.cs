@@ -109,8 +109,8 @@ public partial class ConnectionMultiplexer
         /// A reply's continuation never runs on the reader, so each was its own work item, and each can wake a pool worker
         /// that runs one short continuation and then spins idle before sleeping. On a busy connection that idle spinning is
         /// a large part of the client's CPU. Batched, a read that completes 30 replies wakes four workers rather than up to
-        /// thirty. Measured on 64 concurrent callers against Garnet (Windows, 12 client cores): CPU per INCR 6.5 -> 4.0us,
-        /// GET 1KiB 7.1 -> 5.0us, with throughput level or a few percent up; see <c>RESPite.Operations.CompletionBatch</c>.
+        /// thirty. Measured with 64 concurrent callers against Garnet, CPU per INCR: 9.5 -> 7.5us on Linux, and
+        /// 6.4 -> 4.0us on Windows with <see cref="SingleReadLoop"/>, at throughput within a few percent; see docs/FeatureFlags.md.
         /// </para>
         /// <para>
         /// The continuations in one chunk share a thread, so one that blocks holds up the rest of its chunk until a
