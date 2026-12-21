@@ -28,19 +28,9 @@ public static partial class SortedSets
     {
         if (keys.IsEmpty) throw new ArgumentOutOfRangeException(nameof(keys), "keys must have a size of at least 1");
         var command = order == Order.Descending ? RedisCommand.BZPOPMAX : RedisCommand.BZPOPMIN;
-        return BlockingCommands.SendAsync(
-            sortedSets.Context,
-            keys[0],
-            command,
-            timeout,
-            flags,
-            new BlockingPopState(command, keys.ToArray(), 0, order, timeout),
-            static (db, state, flags, cancellationToken) => db.Raw.SendAsync(
-                $"{state.Command}{(ReadOnlySpan<RedisKey>)state.Keys}{state.Timeout:sblock}",
-                flags,
-                BlockingPopHandler.Instance,
-                cancellationToken),
-            cancellationToken).Unprefix(sortedSets.Context);
+        BlockingCommands.Validate(timeout, flags);
+        var frame = sortedSets.Context.Render($"{command}{keys}{timeout:sblock}");
+        return BlockingCommands.SendAsync(sortedSets.Context, keys[0], flags, frame, BlockingPopHandler.Instance, cancellationToken).Unprefix(sortedSets.Context);
     }
 
     /// <summary>BZMPOP: take up to <paramref name="count"/> members from the first of several sorted sets that has any, waiting until one does.</summary>
@@ -60,31 +50,10 @@ public static partial class SortedSets
     public static ValueTask<SortedSetPopResult> BlockingPopAsync(this RedisSortedSets sortedSets, ReadOnlySpan<RedisKey> keys, long count, TimeSpan timeout, Order order = Order.Ascending, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (keys.IsEmpty) throw new ArgumentOutOfRangeException(nameof(keys), "keys must have a size of at least 1");
-        return BlockingCommands.SendAsync(
-            sortedSets.Context,
-            keys[0],
-            RedisCommand.BZMPOP,
-            timeout,
-            flags,
-            new BlockingPopState(RedisCommand.BZMPOP, keys.ToArray(), count, order, timeout),
-            static (db, state, flags, cancellationToken) => db.Raw.SendAsync<SortedSetPopResult>(
-                $"{RedisCommand.BZMPOP}{state.Timeout:sblock}{state.Keys.Length}{(ReadOnlySpan<RedisKey>)state.Keys}{(state.Order == Order.Descending ? RespLiterals.Max : RespLiterals.Min)}{RespLiterals.Count}{state.Count}",
-                flags,
-                cancellationToken: cancellationToken),
-            cancellationToken).Unprefix(sortedSets.Context);
-    }
-
-    private sealed class BlockingPopState(RedisCommand command, RedisKey[] keys, long count, Order order, TimeSpan timeout)
-    {
-        public RedisCommand Command { get; } = command;
-
-        public RedisKey[] Keys { get; } = keys; // copied: the caller's span does not survive the wait for a lease
-
-        public long Count { get; } = count;
-
-        public Order Order { get; } = order;
-
-        public TimeSpan Timeout { get; } = timeout;
+        BlockingCommands.Validate(timeout, flags);
+        var frame = sortedSets.Context.Render(
+            $"{RedisCommand.BZMPOP}{timeout:sblock}{keys.Length}{keys}{(order == Order.Descending ? RespLiterals.Max : RespLiterals.Min)}{RespLiterals.Count}{count}");
+        return BlockingCommands.SendAsync<SortedSetPopResult>(sortedSets.Context, keys[0], flags, frame, null, cancellationToken).Unprefix(sortedSets.Context);
     }
 
     /// <summary><c>BZPOPMIN</c>/<c>BZPOPMAX</c>: the key that answered, its one member and that member's score, or a null for a timeout.</summary>

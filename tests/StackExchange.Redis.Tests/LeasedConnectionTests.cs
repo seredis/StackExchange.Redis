@@ -351,6 +351,32 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         Assert.Equal("1", (string?)await db.Strings.GetAsync(key)); // the prefix applied inside the transaction too
     }
 
+    /// <summary>Bad arguments are refused before anything is rendered or leased: no buffer stranded, no slot taken.</summary>
+    [Fact]
+    public async Task ABlockingCallWithBadArgumentsTakesNoLease()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await (await db.LeaseConnectionAsync(key)).DisposeAsync(); // the pool exists, with one idle connection
+
+        var ff = CommandFlags.FireAndForget;
+        Assert.Throws<ArgumentException>(() => { _ = db.Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(1), ff); });
+        Assert.Throws<ArgumentException>(() => { _ = db.Lists.BlockingLeftPopAsync([key], 2, TimeSpan.FromSeconds(1), ff); });
+        Assert.Throws<ArgumentException>(() => { _ = db.Lists.BlockingMoveAsync(key, key, ListSide.Left, ListSide.Right, TimeSpan.FromSeconds(1), ff); });
+        Assert.Throws<ArgumentException>(() => { _ = db.SortedSets.BlockingPopAsync([key], TimeSpan.FromSeconds(1), flags: ff); });
+        Assert.Throws<ArgumentException>(() => { _ = db.Streams.BlockingReadAsync(key, "0-0", TimeSpan.FromSeconds(1), flags: ff); });
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = db.Lists.BlockingLeftPopAsync([key], TimeSpan.FromSeconds(-2)); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = db.Streams.BlockingReadAsync(key, "0-0", TimeSpan.FromSeconds(-2)); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = db.Lists.BlockingMoveAsync(key, key, (ListSide)42, ListSide.Right, TimeSpan.FromSeconds(1)); });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { _ = db.Lists.BlockingLeftPopAsync([], TimeSpan.FromSeconds(1)); });
+
+        var pool = Pool(muxer);
+        Assert.Equal(0, pool.InUse);
+        Assert.Equal(1, pool.Idle);
+    }
+
     [Fact]
     public async Task ALeaseFromALeaseIsTheSameConnectionAndOwnsNothing()
     {
@@ -377,11 +403,13 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         var pool = Pool(muxer);
         Assert.Equal(1, pool.InUse);
 
-        for (var i = 0; i < 10 && pool.Leaked == 0; i++)
+        // over time, not in a tight loop: under load, a send that is still completing can hold the lease for a moment
+        for (var i = 0; i < 100 && pool.Leaked == 0; i++)
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
             muxer.Connections.OnHeartbeat();
+            if (pool.Leaked == 0) await Task.Delay(50);
         }
 
         Assert.Equal(1, pool.Leaked);

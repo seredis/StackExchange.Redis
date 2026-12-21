@@ -5,7 +5,9 @@ using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using RESPite.Messages;
 using RESPite.Operations;
+using StackExchange.Redis.Protocol;
 
 namespace StackExchange.Redis
 {
@@ -319,7 +321,8 @@ namespace StackExchange.Redis
             /// <summary>
             /// New credentials: re-authenticate the pooled connections now, and queue <c>AUTH</c> on those in use.
             /// </summary>
-            /// <param name="send">Sends the <c>AUTH</c> through an executor over one connection.</param>
+            /// <param name="render">Renders the <c>AUTH</c> on a context over one connection.</param>
+            /// <param name="flags">The caller's flags.</param>
             /// <param name="awaited">
             /// Where the pooled connections' <c>AUTH</c>s go for the caller to await; null to observe them here (an ad-hoc
             /// <c>AUTH</c> mirrored from <c>IServer</c>, which nothing awaits).
@@ -336,25 +339,32 @@ namespace StackExchange.Redis
             /// If it is blocked (a <c>BLPOP</c>, say), the server runs the <c>AUTH</c> as soon as the block ends, before
             /// anything the caller sends next. That is as soon as the server allows: it will not run a command from a
             /// blocked client, and waking the block would hand the caller a timeout they did not ask for. So it is not
-            /// awaited - it may take as long as the caller's block - and a failure is logged. Either way the connection is
-            /// stamped only when the server accepts, and one still unstamped when its lease is disposed is closed, not
-            /// pooled.
+            /// awaited - it may take as long as the caller's block - and a failure is logged.
+            /// </para>
+            /// <para>
+            /// <b>The stamp is set by the reply's handler</b>, on the read loop, not by a continuation: replies are read in
+            /// order, so by the time any later reply on that connection completes - and certainly by the time its lease is
+            /// drained and disposed - the connection already says it has the new credentials. A continuation could run
+            /// after the dispose, and close a connection that was fine. One still unstamped when its lease is disposed is
+            /// closed, not pooled.
             /// </para>
             /// </remarks>
-            internal int Reauthenticate(Func<RespExecutorBase, Task> send, List<PendingAuth>? awaited)
+            internal int Reauthenticate(Func<RespContext, RespRequestFrame> render, CommandFlags flags, List<PendingAuth>? awaited)
             {
                 var generation = Interlocked.Increment(ref _authGeneration);
+                flags |= CommandFlagsInternal.InternalCallFlag;
 
                 List<IdleConnection>? pooled = null;
                 while (_idle.TryPop(out var idle))
                 {
                     (pooled ??= new()).Add(idle);
                 }
+
                 if (pooled is not null)
                 {
                     foreach (var idle in pooled)
                     {
-                        var task = ReauthenticateIdleAsync(idle.Connection, send, generation);
+                        var task = ReauthenticateIdleAsync(idle.Connection, render, flags, generation);
                         if (awaited is not null)
                         {
                             awaited.Add(new(task, _endpoint, ConnectionType.Interactive));
@@ -375,19 +385,34 @@ namespace StackExchange.Redis
                         continue;
                     }
 
-                    _ = Observe(ReauthenticateInUseAsync(lease.Executor, connection, send, generation));
+                    _ = Observe(SendAuth(lease.Executor, connection, render, flags, generation));
                     issued++;
                 }
 
                 return issued;
             }
 
-            private async Task ReauthenticateIdleAsync(RespConnection connection, Func<RespExecutorBase, Task> send, int generation)
+            /// <summary>Render and send one <c>AUTH</c>, stamping the connection from the reply's handler.</summary>
+            private Task SendAuth(RespExecutorBase executor, RespConnection connection, Func<RespContext, RespRequestFrame> render, CommandFlags flags, int generation)
+            {
+                try
+                {
+                    var context = new RespContext(_owner._multiplexer.CommandMap, database: -1).WithExecutor(executor);
+                    var frame = render(context);
+                    return context.SendAsync(ref frame, flags, new StampOnSuccess(connection, generation)).AsTask();
+                }
+                catch (Exception ex)
+                {
+                    return Task.FromException(ex); // a render or send that throws is that connection's failure, not the caller's
+                }
+            }
+
+            private async Task ReauthenticateIdleAsync(RespConnection connection, Func<RespContext, RespRequestFrame> render, CommandFlags flags, int generation)
             {
                 try
                 {
                     if (connection.IsClosed) throw new RedisConnectionException(ConnectionFailureType.SocketClosed, CommandFlags.None, "The pooled connection was closed.", null, CommandStatus.WaitingToBeSent);
-                    await send(new RespConnectionExecutor(connection, 0)).ConfigureAwait(false);
+                    await SendAuth(new RespConnectionExecutor(connection, 0), connection, render, flags, generation).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -395,7 +420,6 @@ namespace StackExchange.Redis
                     throw;
                 }
 
-                Stamp(connection, generation);
                 if (!_closing.IsCancellationRequested && _idle.Count < _max && IsCurrent(connection))
                 {
                     _idle.Push(new IdleConnection(connection, Environment.TickCount));
@@ -406,16 +430,15 @@ namespace StackExchange.Redis
                 }
             }
 
-            private static async Task ReauthenticateInUseAsync(RespEndpointExecutor executor, RespConnection connection, Func<RespExecutorBase, Task> send, int generation)
+            /// <summary>Reads an <c>AUTH</c> reply; reaching <see cref="Parse"/> at all means it succeeded (errors throw first).</summary>
+            private sealed class StampOnSuccess(RespConnection connection, int generation) : IRespHandler<bool>
             {
-                await send(executor).ConfigureAwait(false);
-                Stamp(connection, generation);
-            }
-
-            /// <summary>Record an accepted <c>AUTH</c>; never moves a connection backwards past a newer one.</summary>
-            private static void Stamp(RespConnection connection, int generation)
-            {
-                if (connection is RespClientConnection client && client.AuthGeneration < generation) client.AuthGeneration = generation;
+                public bool Parse(ref RespReader reader)
+                {
+                    // never moves a connection backwards past a newer generation it already has
+                    if (connection is RespClientConnection client && client.AuthGeneration < generation) client.AuthGeneration = generation;
+                    return true;
+                }
             }
 
             private async Task Observe(Task task)

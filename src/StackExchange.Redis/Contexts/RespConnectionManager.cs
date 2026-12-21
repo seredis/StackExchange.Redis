@@ -2401,7 +2401,12 @@ namespace StackExchange.Redis
             // their own connection and are counted as issued, since one may be blocked for as long as its caller asked
             foreach (var pair in _leasePools)
             {
-                recycled += pair.Value.Reauthenticate(executor => SendAuthAsync(executor, user, password, flags), pending ??= new());
+                recycled += pair.Value.Reauthenticate(
+                    context => string.IsNullOrWhiteSpace(user)
+                        ? context.Render($"{RedisCommand.AUTH}{password}")
+                        : context.Render($"{RedisCommand.AUTH}{user}{password}"),
+                    flags,
+                    pending ??= new());
             }
 
             if (pending is null || pending.Count == 0) return recycled;
@@ -2448,13 +2453,7 @@ namespace StackExchange.Redis
                 // the same AUTH, onto that server's leased connections; nothing awaits it, as nothing awaits the subscription's
                 var leaseArgs = args is null || args.Count == 0 ? [] : new object[args.Count];
                 args?.CopyTo(leaseArgs, 0);
-                leases.Reauthenticate(
-                    executor => RespAdHoc.ExecuteAsync(
-                        new RespContext(_multiplexer.CommandMap, database: -1).WithExecutor(executor),
-                        command,
-                        leaseArgs,
-                        flags | CommandFlagsInternal.InternalCallFlag).AsTask(),
-                    awaited: null);
+                leases.Reauthenticate(context => RespAdHoc.Render(context, command, leaseArgs), flags, awaited: null);
             }
 
             if (endpoint is null
@@ -2501,7 +2500,7 @@ namespace StackExchange.Redis
             => (_protocols.TryGetValue(endpoint, out var negotiated) && negotiated >= RedisProtocol.Resp3)
                 || (_multiplexer.GetSubscriptionsCount() == 0 && _multiplexer.GetRetiringSubscriptionsCount() == 0);
 
-        private Task SendAuthAsync(RespExecutorBase executor, string? user, string password, CommandFlags flags)
+        private Task SendAuthAsync(RespEndpointExecutor executor, string? user, string password, CommandFlags flags)
         {
             return SendAsync();
 

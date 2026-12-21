@@ -34,19 +34,9 @@ public static partial class Streams
         CancellationToken cancellationToken = default)
     {
         DemandPositiveCount(count);
-        return BlockingCommands.SendAsync(
-            streams.Context,
-            key,
-            RedisCommand.XREAD,
-            timeout,
-            flags,
-            new BlockingReadState(key, position, null, default, default, count, false, null, timeout),
-            static (db, state, flags, cancellationToken) =>
-            {
-                var cmd = ReadCommand(db.Raw, state.Key, state.Position, state.Count, state.Block);
-                return db.Raw.SendAsync(ref cmd, flags, ReadReplyHandler, cancellationToken);
-            },
-            cancellationToken);
+        BlockingCommands.Validate(timeout, flags);
+        var frame = ReadCommand(streams.Context, key, position, count, timeout);
+        return BlockingCommands.SendAsync(streams.Context, key, flags, frame, ReadReplyHandler, cancellationToken);
     }
 
     /// <summary>XREADGROUP ... BLOCK against one stream: the entries the group has for this consumer, waiting until there are some.</summary>
@@ -81,19 +71,9 @@ public static partial class Streams
         CancellationToken cancellationToken = default)
     {
         DemandPositiveCount(count);
-        return BlockingCommands.SendAsync(
-            streams.Context,
-            key,
-            RedisCommand.XREADGROUP,
-            timeout,
-            flags,
-            new BlockingReadState(key, position ?? default, position, group, consumer, count, noAck, claimMinIdleTime, timeout),
-            static (db, state, flags, cancellationToken) =>
-            {
-                var cmd = ReadGroupCommand(db.Raw, state.Key, state.Group, state.Consumer, state.GroupPosition, state.Count, state.NoAck, state.ClaimMinIdleTime, state.Block);
-                return db.Raw.SendAsync(ref cmd, flags, ReadReplyHandler, cancellationToken);
-            },
-            cancellationToken);
+        BlockingCommands.Validate(timeout, flags);
+        var frame = ReadGroupCommand(streams.Context, key, group, consumer, position, count, noAck, claimMinIdleTime, timeout);
+        return BlockingCommands.SendAsync(streams.Context, key, flags, frame, ReadReplyHandler, cancellationToken);
     }
 
     /// <summary>XREAD ... BLOCK across several streams: each stream's entries after its own position, waiting until any has some.</summary>
@@ -122,19 +102,9 @@ public static partial class Streams
         CancellationToken cancellationToken = default)
     {
         DemandStreams(positions);
-        return BlockingCommands.SendAsync(
-            streams.Context,
-            positions[0].Key,
-            RedisCommand.XREAD,
-            timeout,
-            flags,
-            new BlockingMultiReadState(positions.ToArray(), default, default, countPerStream, false, null, maxCount, maxSize, timeout),
-            static (db, state, flags, cancellationToken) =>
-            {
-                var cmd = MultiReadCommand(db.Raw, state.Positions, state.CountPerStream, state.MaxCount, state.MaxSize, state.Block);
-                return db.Raw.SendAsync(ref cmd, flags, MultiReadReplyHandlerFor(db.Raw), cancellationToken);
-            },
-            cancellationToken);
+        BlockingCommands.Validate(timeout, flags);
+        var frame = MultiReadCommand(streams.Context, positions, countPerStream, maxCount, maxSize, timeout);
+        return BlockingCommands.SendAsync(streams.Context, positions[0].Key, flags, frame, MultiReadReplyHandlerFor(streams.Context), cancellationToken);
     }
 
     /// <summary>XREADGROUP ... BLOCK across several streams: each stream's entries for this consumer, waiting until any has some.</summary>
@@ -171,62 +141,8 @@ public static partial class Streams
         CancellationToken cancellationToken = default)
     {
         DemandStreams(positions);
-        return BlockingCommands.SendAsync(
-            streams.Context,
-            positions[0].Key,
-            RedisCommand.XREADGROUP,
-            timeout,
-            flags,
-            new BlockingMultiReadState(positions.ToArray(), group, consumer, countPerStream, noAck, claimMinIdleTime, maxCount, maxSize, timeout),
-            static (db, state, flags, cancellationToken) =>
-            {
-                var cmd = MultiReadGroupCommand(db.Raw, state.Positions, state.Group, state.Consumer, state.CountPerStream, state.NoAck, state.ClaimMinIdleTime, state.MaxCount, state.MaxSize, state.Block);
-                return db.Raw.SendAsync(ref cmd, flags, MultiReadReplyHandlerFor(db.Raw), cancellationToken);
-            },
-            cancellationToken);
-    }
-
-    private sealed class BlockingReadState(
-        RedisKey key, RedisValue position, RedisValue? groupPosition, RedisValue group, RedisValue consumer, int? count, bool noAck, TimeSpan? claimMinIdleTime, TimeSpan block)
-    {
-        public RedisKey Key { get; } = key;
-
-        public RedisValue Position { get; } = position;
-
-        public RedisValue? GroupPosition { get; } = groupPosition;
-
-        public RedisValue Group { get; } = group;
-
-        public RedisValue Consumer { get; } = consumer;
-
-        public int? Count { get; } = count;
-
-        public bool NoAck { get; } = noAck;
-
-        public TimeSpan? ClaimMinIdleTime { get; } = claimMinIdleTime;
-
-        public TimeSpan Block { get; } = block;
-    }
-
-    private sealed class BlockingMultiReadState(
-        StreamPosition[] positions, RedisValue group, RedisValue consumer, int? countPerStream, bool noAck, TimeSpan? claimMinIdleTime, int? maxCount, int? maxSize, TimeSpan block)
-    {
-        public StreamPosition[] Positions { get; } = positions; // copied: the caller's span does not survive the wait for a lease
-
-        public RedisValue Group { get; } = group;
-
-        public RedisValue Consumer { get; } = consumer;
-
-        public int? CountPerStream { get; } = countPerStream;
-
-        public bool NoAck { get; } = noAck;
-
-        public TimeSpan? ClaimMinIdleTime { get; } = claimMinIdleTime;
-
-        public int? MaxCount { get; } = maxCount;
-
-        public int? MaxSize { get; } = maxSize;
-
-        public TimeSpan Block { get; } = block;
+        BlockingCommands.Validate(timeout, flags);
+        var frame = MultiReadGroupCommand(streams.Context, positions, group, consumer, countPerStream, noAck, claimMinIdleTime, maxCount, maxSize, timeout);
+        return BlockingCommands.SendAsync(streams.Context, positions[0].Key, flags, frame, MultiReadReplyHandlerFor(streams.Context), cancellationToken);
     }
 }

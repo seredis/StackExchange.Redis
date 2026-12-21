@@ -13,26 +13,10 @@ namespace StackExchange.Redis;
 /// </remarks>
 internal static class BlockingCommands
 {
-    /// <summary>Send one blocking command on a lease taken for it.</summary>
-    /// <typeparam name="TState">What the command is rendered from.</typeparam>
-    /// <typeparam name="T">The reply.</typeparam>
-    /// <param name="context">The caller's context: its routing picks the server, and the lease keeps its database and key prefix.</param>
-    /// <param name="routeKey">The key the command routes by (its first).</param>
-    /// <param name="command">The command, for routing: a pop is a write, and goes to a primary.</param>
+    /// <summary>The checks every blocking method makes before it renders anything: so a bad argument costs neither a buffer nor a lease.</summary>
     /// <param name="timeout">How long the command blocks on the server, as the caller gave it.</param>
     /// <param name="flags">The caller's flags.</param>
-    /// <param name="state">What <paramref name="send"/> needs, without a closure.</param>
-    /// <param name="send">Renders and sends the command on the lease's database context.</param>
-    /// <param name="cancellationToken">Cancels the wait for a lease, and the command; a command already blocking is released with <c>CLIENT UNBLOCK</c>.</param>
-    internal static ValueTask<T> SendAsync<TState, T>(
-        RespContext context,
-        in RedisKey routeKey,
-        RedisCommand command,
-        TimeSpan timeout,
-        CommandFlags flags,
-        TState state,
-        Func<RespDatabaseContext, TState, CommandFlags, CancellationToken, ValueTask<T>> send,
-        CancellationToken cancellationToken)
+    internal static void Validate(TimeSpan timeout, CommandFlags flags)
     {
         if ((flags & CommandFlags.FireAndForget) != 0)
         {
@@ -40,31 +24,59 @@ internal static class BlockingCommands
             throw new ArgumentException("A blocking command cannot be fire-and-forget: it holds a connection until it replies.", nameof(flags));
         }
 
-        _ = RespRequestBuilder.BlockMilliseconds(timeout); // validated before anything is leased, by the rule sblock/msblock render with
-        var pending = SendCoreAsync(context, routeKey, command, flags, state, send, cancellationToken);
+        _ = RespRequestBuilder.BlockMilliseconds(timeout); // the rule sblock/msblock render with; throwing mid-render would strand the buffer
+    }
+
+    /// <summary>Send one rendered blocking command on a lease taken for it.</summary>
+    /// <typeparam name="T">The reply.</typeparam>
+    /// <param name="context">The caller's context: its routing picks the server, and the lease keeps its database and key prefix.</param>
+    /// <param name="routeKey">The key the command routes by (its first).</param>
+    /// <param name="flags">The caller's flags, already through <see cref="Validate"/>.</param>
+    /// <param name="frame">
+    /// The command, rendered on <paramref name="context"/> before any lease is taken: the frame is a plain struct, so it waits for
+    /// the lease with no copy of the caller's arguments, and the lease's contexts share <paramref name="context"/>'s command map
+    /// and key prefix, so what was rendered is what the lease would have rendered. Owned from here: sent, or returned to the pool.
+    /// </param>
+    /// <param name="handler">The reply handler; null for the built-in one for <typeparamref name="T"/>.</param>
+    /// <param name="cancellationToken">Cancels the wait for a lease, and the command; a command already blocking is released with <c>CLIENT UNBLOCK</c>.</param>
+    internal static ValueTask<T> SendAsync<T>(
+        RespContext context,
+        in RedisKey routeKey,
+        CommandFlags flags,
+        RespRequestFrame frame,
+        IRespHandler<T>? handler,
+        CancellationToken cancellationToken)
+    {
+        var pending = SendCoreAsync(context, routeKey, flags, frame, handler, cancellationToken);
 
         // through ctx.Blocking(): the caller asked to hold their thread, and the lease is taken asynchronously
         return context.IsBlocking ? new(pending.AsTask().GetAwaiter().GetResult()) : pending;
     }
 
-    private static async ValueTask<T> SendCoreAsync<TState, T>(
+    private static async ValueTask<T> SendCoreAsync<T>(
         RespContext context,
         RedisKey routeKey,
-        RedisCommand command,
         CommandFlags flags,
-        TState state,
-        Func<RespDatabaseContext, TState, CommandFlags, CancellationToken, ValueTask<T>> send,
+        RespRequestFrame frame,
+        IRespHandler<T>? handler,
         CancellationToken cancellationToken)
     {
-        var lease = await RespConnectionLeasing.LeaseAsync(context, routeKey, command, flags, null, cancellationToken).ConfigureAwait(false);
         try
         {
-            // no client-side deadline: the server's block time is the command's, and the token is the way out
-            return await send(lease.Database, state, flags, cancellationToken).ConfigureAwait(false);
+            var lease = await RespConnectionLeasing.LeaseAsync(context, routeKey, frame.Command, flags, null, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                // no client-side deadline: the server's block time is the command's, and the token is the way out
+                return await lease.Database.Raw.SendAsync(ref frame, flags, handler, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await lease.DisposeAsync().ConfigureAwait(false);
+            }
         }
         finally
         {
-            await lease.DisposeAsync().ConfigureAwait(false);
+            frame.Dispose(); // a no-op once sent - the send takes the buffer - so this returns it only when no lease was had
         }
     }
 }

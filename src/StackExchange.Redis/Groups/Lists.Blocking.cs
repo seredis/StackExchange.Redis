@@ -79,82 +79,29 @@ public static partial class Lists
         CommandFlags flags = CommandFlags.None,
         CancellationToken cancellationToken = default)
     {
-        _ = AsFragment(sourceSide); // validated before anything is leased
+        _ = AsFragment(sourceSide); // validated before anything is rendered
         _ = AsFragment(destinationSide);
-        return BlockingCommands.SendAsync(
-            lists.Context,
-            sourceKey,
-            RedisCommand.BLMOVE,
-            timeout,
-            flags,
-            new MoveState(sourceKey, destinationKey, sourceSide, destinationSide, timeout),
-            static (db, state, flags, cancellationToken) => db.Raw.SendAsync<RedisValue>(
-                $"{RedisCommand.BLMOVE}{state.Source}{state.Destination}{AsFragment(state.SourceSide)}{AsFragment(state.DestinationSide)}{state.Timeout:sblock}",
-                flags,
-                cancellationToken: cancellationToken),
-            cancellationToken);
+        BlockingCommands.Validate(timeout, flags);
+        var frame = lists.Context.Render(
+            $"{RedisCommand.BLMOVE}{sourceKey}{destinationKey}{AsFragment(sourceSide)}{AsFragment(destinationSide)}{timeout:sblock}");
+        return BlockingCommands.SendAsync<RedisValue>(lists.Context, sourceKey, flags, frame, null, cancellationToken);
     }
 
     private static ValueTask<ListPopResult> BlockingPop(RedisLists lists, ReadOnlySpan<RedisKey> keys, TimeSpan timeout, bool left, CommandFlags flags, CancellationToken cancellationToken)
     {
         if (keys.IsEmpty) throw new ArgumentOutOfRangeException(nameof(keys), "keys must have a size of at least 1");
-        var command = left ? RedisCommand.BLPOP : RedisCommand.BRPOP;
-        return BlockingCommands.SendAsync(
-            lists.Context,
-            keys[0],
-            command,
-            timeout,
-            flags,
-            new PopState(command, keys.ToArray(), 0, left, timeout),
-            static (db, state, flags, cancellationToken) => db.Raw.SendAsync(
-                $"{state.Command}{(ReadOnlySpan<RedisKey>)state.Keys}{state.Timeout:sblock}",
-                flags,
-                BlockingPopHandler.Instance,
-                cancellationToken),
-            cancellationToken).Unprefix(lists.Context);
+        BlockingCommands.Validate(timeout, flags);
+        var frame = lists.Context.Render($"{(left ? RedisCommand.BLPOP : RedisCommand.BRPOP)}{keys}{timeout:sblock}");
+        return BlockingCommands.SendAsync(lists.Context, keys[0], flags, frame, BlockingPopHandler.Instance, cancellationToken).Unprefix(lists.Context);
     }
 
     private static ValueTask<ListPopResult> BlockingMultiPop(RedisLists lists, ReadOnlySpan<RedisKey> keys, long count, TimeSpan timeout, bool left, CommandFlags flags, CancellationToken cancellationToken)
     {
         if (keys.IsEmpty) throw new ArgumentOutOfRangeException(nameof(keys), "keys must have a size of at least 1");
-        return BlockingCommands.SendAsync(
-            lists.Context,
-            keys[0],
-            RedisCommand.BLMPOP,
-            timeout,
-            flags,
-            new PopState(RedisCommand.BLMPOP, keys.ToArray(), count, left, timeout),
-            static (db, state, flags, cancellationToken) => db.Raw.SendAsync<ListPopResult>(
-                $"{RedisCommand.BLMPOP}{state.Timeout:sblock}{state.Keys.Length}{(ReadOnlySpan<RedisKey>)state.Keys}{(state.Left ? RespLiterals.Left : RespLiterals.Right)}{RespLiterals.Count}{state.Count}",
-                flags,
-                cancellationToken: cancellationToken),
-            cancellationToken).Unprefix(lists.Context);
-    }
-
-    private sealed class PopState(RedisCommand command, RedisKey[] keys, long count, bool left, TimeSpan timeout)
-    {
-        public RedisCommand Command { get; } = command;
-
-        public RedisKey[] Keys { get; } = keys; // copied: the caller's span does not survive the wait for a lease
-
-        public long Count { get; } = count;
-
-        public bool Left { get; } = left;
-
-        public TimeSpan Timeout { get; } = timeout;
-    }
-
-    private sealed class MoveState(RedisKey source, RedisKey destination, ListSide sourceSide, ListSide destinationSide, TimeSpan timeout)
-    {
-        public RedisKey Source { get; } = source;
-
-        public RedisKey Destination { get; } = destination;
-
-        public ListSide SourceSide { get; } = sourceSide;
-
-        public ListSide DestinationSide { get; } = destinationSide;
-
-        public TimeSpan Timeout { get; } = timeout;
+        BlockingCommands.Validate(timeout, flags);
+        var frame = lists.Context.Render(
+            $"{RedisCommand.BLMPOP}{timeout:sblock}{keys.Length}{keys}{(left ? RespLiterals.Left : RespLiterals.Right)}{RespLiterals.Count}{count}");
+        return BlockingCommands.SendAsync<ListPopResult>(lists.Context, keys[0], flags, frame, null, cancellationToken).Unprefix(lists.Context);
     }
 
     /// <summary><c>BLPOP</c>/<c>BRPOP</c>: the key that answered and its one element, or a null for a timeout.</summary>
