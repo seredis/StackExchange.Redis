@@ -268,6 +268,89 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         }
     }
 
+    // a lease used for ordinary traffic, not blocking: everything except redirects and the client-side cache should work
+
+    [Fact]
+    public async Task OnALeaseFireAndForgetIsSentAndTheConnectionStaysReusable()
+    {
+        await using var muxer = CreateLeasing(maxLeased: 1);
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        long id;
+        await using (var lease = await db.LeaseConnectionAsync(key))
+        {
+            id = await lease.Server.Raw.SendAsync<long>($"{RedisCommand.CLIENT}{(RedisValue)"ID"}");
+            for (var i = 0; i < 100; i++) await lease.Database.Strings.IncrementAsync(key, flags: CommandFlags.FireAndForget);
+            Assert.Equal(100, (long)await lease.Database.Strings.GetAsync(key)); // in order behind the 100
+        }
+
+        // F+F replies drained: the connection went back to the pool and is reused cleanly
+        await using var again = await db.LeaseConnectionAsync(key);
+        Assert.Equal(id, await again.Server.Raw.SendAsync<long>($"{RedisCommand.CLIENT}{(RedisValue)"ID"}"));
+        Assert.Equal(100, (long)await again.Database.Strings.GetAsync(key));
+    }
+
+    [Fact]
+    public async Task OnALeaseFireAndForgetJustBeforeDisposeIsNotLost()
+    {
+        await using var muxer = CreateLeasing(maxLeased: 1);
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        await using (var lease = await db.LeaseConnectionAsync(key))
+        {
+            for (var i = 0; i < 1000; i++) await lease.Database.Strings.IncrementAsync(key, flags: CommandFlags.FireAndForget);
+        } // disposed with replies still outstanding: drained, not dropped
+
+        Assert.Equal(1000, (long)await db.Strings.GetAsync(key));
+        Assert.Equal(1, Pool(muxer).Idle);
+    }
+
+    [Fact]
+    public async Task OnALeaseBatchesWork()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext();
+        RedisKey key = Me();
+        await db.Keys.DeleteAsync(key);
+
+        await using var lease = await db.LeaseConnectionAsync(key);
+        var batch = lease.Database.BeginBatch();
+        var a = batch.Strings.IncrementAsync(key);
+        var b = batch.Strings.IncrementAsync(key);
+        await batch.ExecuteAsync();
+        Assert.Equal(1, await a);
+        Assert.Equal(2, await b);
+        Assert.Equal(2, (long)await lease.Database.Strings.GetAsync(key));
+    }
+
+    [Fact]
+    public async Task OnALeaseTransactionsWorkIncludingConditions()
+    {
+        await using var muxer = CreateLeasing();
+        var db = muxer.GetDatabaseContext().AppendKeyPrefix(Me() + ":");
+        RedisKey key = "k";
+        await db.Keys.DeleteAsync(key);
+
+        await using var lease = await db.LeaseConnectionAsync(key);
+
+        var tran = lease.Database.BeginTransaction();
+        tran.AddCondition(Condition.KeyNotExists(key));
+        var set = tran.Strings.SetAsync(key, "1");
+        Assert.True(await tran.ExecuteAsync());
+        Assert.True(await set);
+
+        var conflicted = lease.Database.BeginTransaction();
+        conflicted.AddCondition(Condition.KeyNotExists(key)); // now false
+        _ = conflicted.Strings.SetAsync(key, "2");
+        Assert.False(await conflicted.ExecuteAsync());
+        Assert.Equal("1", (string?)await lease.Database.Strings.GetAsync(key));
+        Assert.Equal("1", (string?)await db.Strings.GetAsync(key)); // the prefix applied inside the transaction too
+    }
+
     [Fact]
     public async Task ALeaseFromALeaseIsTheSameConnectionAndOwnsNothing()
     {
