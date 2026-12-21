@@ -36,13 +36,26 @@ public class HotKeysClusterTests(ITestOutputHelper output, SharedConnectionFixtu
         Assert.Equal(slot, slots[0].From);
         Assert.Equal(slot, slots[0].To);
 
-        Assert.SkipWhen(result.CpuByKey.IsEmpty, "Expected at least one CPU result"); // can be weird in CI
+        // The server measures each command's CPU time in whole microseconds, and HOTKEYS GET leaves out any key
+        // whose total is zero (hotkeys.c stops listing at the first zero-count entry). An INCR often takes under
+        // a microsecond, so with one command in three sampled, the sampled total can genuinely be zero, and the
+        // CPU list is then empty. Check the list against the total the server reports for the same commands, so
+        // an empty list only passes when the server says nothing measurable was sampled.
+        long cpuMicroseconds = sample ? result.SampledCommandsSelectedSlotsMicroseconds : result.AllCommandSelectedSlotsMicroseconds;
         bool found = false;
-        foreach (var cpu in result.CpuByKey)
+        if (cpuMicroseconds == 0)
         {
-            if (cpu.Key == key) found = true;
+            Log("No measurable CPU time in the window, so no CPU results are expected.");
+            Assert.True(result.CpuByKey.IsEmpty, "CPU results reported with a zero CPU total");
         }
-        Assert.True(found, "key not found in CPU results");
+        else
+        {
+            foreach (var cpu in result.CpuByKey)
+            {
+                if (cpu.Key == key) found = true;
+            }
+            Assert.True(found, $"key not found in CPU results (CPU total: {cpuMicroseconds}us)");
+        }
 
         Assert.False(result.NetworkBytesByKey.IsEmpty, "Expected at least one network result");
         found = false;
