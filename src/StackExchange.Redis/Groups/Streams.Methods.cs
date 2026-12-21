@@ -897,7 +897,7 @@ public static partial class Streams
         CancellationToken cancellationToken = default)
     {
         var cmd = MultiReadCommand(streams.Context, positions, countPerStream, maxCount, maxSize);
-        return streams.Context.SendAsync(ref cmd, flags, StreamTypesHandler.NamedStreams, cancellationToken);
+        return streams.Context.SendAsync(ref cmd, flags, StreamTypesHandler.NamedStreams, cancellationToken).Unprefix(streams.Context);
     }
 
     /// <summary>Render the multi-stream <c>XREAD</c> - the one place the command is composed.</summary>
@@ -988,7 +988,7 @@ public static partial class Streams
         CancellationToken cancellationToken = default)
     {
         var cmd = MultiReadGroupCommand(streams.Context, positions, group, consumer, countPerStream, noAck, claimMinIdleTime, maxCount, maxSize);
-        return streams.Context.SendAsync(ref cmd, ReadGroupFlags(flags, positions, claimMinIdleTime), StreamTypesHandler.NamedStreams, cancellationToken);
+        return streams.Context.SendAsync(ref cmd, ReadGroupFlags(flags, positions, claimMinIdleTime), StreamTypesHandler.NamedStreams, cancellationToken).Unprefix(streams.Context);
     }
 
     /// <summary>Render the multi-stream <c>XREADGROUP</c> - the one place the command is composed.</summary>

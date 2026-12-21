@@ -40,7 +40,7 @@ public static partial class SortedSets
                 flags,
                 BlockingPopHandler.Instance,
                 cancellationToken),
-            cancellationToken);
+            cancellationToken).Unprefix(sortedSets.Context);
     }
 
     /// <summary>BZMPOP: take up to <paramref name="count"/> members from the first of several sorted sets that has any, waiting until one does.</summary>
@@ -71,7 +71,7 @@ public static partial class SortedSets
                 $"{RedisCommand.BZMPOP}{state.Timeout}{state.Keys.Length}{(ReadOnlySpan<RedisKey>)state.Keys}{(state.Order == Order.Descending ? RespLiterals.Max : RespLiterals.Min)}{RespLiterals.Count}{state.Count}",
                 flags,
                 cancellationToken: cancellationToken),
-            cancellationToken);
+            cancellationToken).Unprefix(sortedSets.Context);
     }
 
     private sealed class BlockingPopState(RedisCommand command, RedisKey[] keys, long count, Order order, RedisValue timeout)

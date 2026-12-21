@@ -96,13 +96,20 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         RedisKey key = Me();
         await db.Keys.DeleteAsync(key);
 
+        // warm the pool, so the cancellation below lands on a command in flight rather than on a dial
+        await db.Lists.BlockingLeftPopAsync([key], TimeSpan.FromMilliseconds(10));
+        var pool = Pool(muxer);
+        Assert.Equal(1, pool.Idle);
+
         using var cts = new CancellationTokenSource();
         var pop = db.Lists.BlockingLeftPopAsync([key], Timeout.InfiniteTimeSpan, cancellationToken: cts.Token).AsTask();
-        await Task.Delay(200);
+        var held = Environment.TickCount + 5000;
+        while (pool.InUse == 0 && Environment.TickCount < held) await Task.Delay(10);
+        Assert.Equal(1, pool.InUse);
+        await Task.Delay(200); // written and blocking on the server
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pop);
 
-        var pool = Pool(muxer);
         var deadline = Environment.TickCount + 5000;
         while (pool.InUse != 0 && Environment.TickCount < deadline) await Task.Delay(10);
         Assert.Equal(0, pool.InUse);
@@ -233,11 +240,12 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         var popped = await db.Lists.BlockingLeftPopAsync(["q"], TimeSpan.FromSeconds(1));
         Assert.Equal("via-prefix", Assert.Single(popped.Values));
 
-        // the key the server names comes back as it named it - prefixed - exactly as LMPOP's does on the same context
+        // the key the server names comes back as the caller named it: the prefix is the context's business, not theirs
+        Assert.Equal("q", (string?)popped.Key);
         await db.Lists.RightPushAsync("q", "again");
-        var nonBlocking = await db.Lists.LeftPopAsync(["q"], 1);
-        Assert.Equal(nonBlocking.Key, popped.Key);
-        Assert.Equal(prefix.Append("q"), popped.Key);
+        Assert.Equal("q", (string?)(await db.Lists.LeftPopAsync(["q"], 1)).Key);
+        await db.SortedSets.AddAsync("z", [new SortedSetEntry("m", 1)]);
+        Assert.Equal("z", (string?)(await db.SortedSets.BlockingPopAsync(["z"], TimeSpan.FromSeconds(1))).Key);
 
         await using var lease = await db.LeaseConnectionAsync("q");
         await lease.Database.Strings.SetAsync("q", "leased");

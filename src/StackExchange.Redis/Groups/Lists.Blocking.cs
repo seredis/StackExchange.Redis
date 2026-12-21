@@ -111,7 +111,7 @@ public static partial class Lists
                 flags,
                 BlockingPopHandler.Instance,
                 cancellationToken),
-            cancellationToken);
+            cancellationToken).Unprefix(lists.Context);
     }
 
     private static ValueTask<ListPopResult> BlockingMultiPop(RedisLists lists, ReadOnlySpan<RedisKey> keys, long count, TimeSpan timeout, bool left, CommandFlags flags, CancellationToken cancellationToken)
@@ -128,7 +128,7 @@ public static partial class Lists
                 $"{RedisCommand.BLMPOP}{state.Timeout}{state.Keys.Length}{(ReadOnlySpan<RedisKey>)state.Keys}{(state.Left ? RespLiterals.Left : RespLiterals.Right)}{RespLiterals.Count}{state.Count}",
                 flags,
                 cancellationToken: cancellationToken),
-            cancellationToken);
+            cancellationToken).Unprefix(lists.Context);
     }
 
     private sealed class PopState(RedisCommand command, RedisKey[] keys, long count, bool left, RedisValue timeout)

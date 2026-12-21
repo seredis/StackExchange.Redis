@@ -1127,7 +1127,7 @@ public static partial class SortedSets
         return sortedSets.Context.SendAsync<SortedSetPopResult>(
             $"{RedisCommand.ZMPOP}{keys.Length}{keys}{end}{RespLiterals.Count}{count}",
             flags,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken).Unprefix(sortedSets.Context);
     }
 
     // ---- shared -------------------------------------------------------------------------------------

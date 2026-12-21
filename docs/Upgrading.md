@@ -60,6 +60,7 @@ These are behaviour differences, not code changes. Most code meets none of them,
   - Timeout messages carry different fields: `outbound=`/`inbound=` instead of the pipe counters. The stable prefix `inst: qu: qs: aw: bw:` is unchanged.
   - A malformed reply faults the command rather than raising a `RedisConnectionException`.
   - A connection closed by the server (`CLIENT KILL`, idle timeout) reports `ConnectionFailureType.SocketClosed`.
+- **Keys named in replies through a key prefix.** On a database with a key prefix (`WithKeyPrefix`), a reply that says which key answered now gives the key as you named it, without the prefix: the `Key` of `ListLeftPop`/`ListRightPop` with several keys (`LMPOP`), of `SortedSetPop` with several keys (`ZMPOP`), and of each stream from a multi-stream `StreamRead`/`StreamReadGroup`. 3.x returned them with the prefix, so code that strips it itself, or compares against the prefixed key, needs to stop.
 - **Stored hash codes.** `RedisKey` and `RedisValue` hash differently. Hash codes were never a persistence contract, but anything that saved them will no longer match.
 - **Non-conformant servers and proxies.** A nil array reply now reads as an empty array, which is what the methods' non-nullable return types always promised; Redis itself answers these commands with empty arrays. `Execute` sends an unknown command name as given, rather than upper-cased.
 - **Profiling** reports the command actually sent: a cached script shows as `EVALSHA`, not `EVAL`.

@@ -612,7 +612,7 @@ public static partial class Lists
         return lists.Context.SendAsync<ListPopResult>(
             $"{RedisCommand.LMPOP}{keys.Length}{keys}{end}{RespLiterals.Count}{count}",
             flags,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken).Unprefix(lists.Context);
     }
 
     private static RespFragment AsFragment(ListSide side) => side switch
