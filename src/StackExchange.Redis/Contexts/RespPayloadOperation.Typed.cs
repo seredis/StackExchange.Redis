@@ -191,7 +191,11 @@ namespace StackExchange.Redis
         {
             var operation = (RespPayloadOperation<TResult>)state!;
             if (IsCompletingInline) operation.CompleteTask();
+#if NET8_0_OR_GREATER
+            else RESPite.Operations.CompletionBatch.Dispatch(operation); // the reader's batch if it has one; see CompletionBatch
+#else
             else ThreadPool.UnsafeQueueUserWorkItem(operation, preferLocal: false);
+#endif
         };
 
         void IThreadPoolWorkItem.Execute() => CompleteTask();

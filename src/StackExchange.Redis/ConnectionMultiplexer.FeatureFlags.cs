@@ -98,6 +98,28 @@ public partial class ConnectionMultiplexer
         /// </para>
         /// </remarks>
         LargeReceiveBuffer = 32,
+
+        /// <summary>
+        /// Run the continuations one read completes as a few thread-pool work items, rather than one work item each.
+        /// A number (<c>SEREDIS_BATCHCOMPLETIONS=16</c>, or <c>SetFeatureFlag("BatchCompletions", 16)</c>) sets how many
+        /// continuations one work item runs; on without a number is 8. .NET 8 and later; elsewhere it does nothing.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A reply's continuation never runs on the reader, so each was its own work item, and each can wake a pool worker
+        /// that runs one short continuation and then spins idle before sleeping. On a busy connection that idle spinning is
+        /// a large part of the client's CPU. Batched, a read that completes 30 replies wakes four workers rather than up to
+        /// thirty. Measured on 64 concurrent callers against Garnet (Windows, 12 client cores): CPU per INCR 6.5 -> 4.0us,
+        /// GET 1KiB 7.1 -> 5.0us, with throughput level or a few percent up; see <c>RESPite.Operations.CompletionBatch</c>.
+        /// </para>
+        /// <para>
+        /// The continuations in one chunk share a thread, so one that blocks holds up the rest of its chunk until a
+        /// watchdog gives the chunk another worker, which takes 50-100ms. Only continuations the pool would have run
+        /// anyway are batched: none that resume on a captured context, or flow an execution context of their own.
+        /// Connections made after it is changed use the new setting.
+        /// </para>
+        /// </remarks>
+        BatchCompletions = 64,
     }
 
     /// <summary>The receive buffer size <see cref="FeatureFlags.LargeReceiveBuffer"/> applies by default.</summary>
@@ -205,9 +227,26 @@ public partial class ConnectionMultiplexer
             if (enabled) s_featureFlags |= flags;
             else s_featureFlags &= ~flags;
 
-            // RESPite dispatches the continuations, and cannot see these flags; it is told
-            RESPite.Operations.ThreadTheft.Prevent = PreventThreadTheft;
             s_featureValues.TryRemove(flags, out _); // on or off, at the flag's default
+            ApplyRespiteFeatureFlags();
+        }
+    }
+
+    // RESPite dispatches the continuations, and cannot see these flags; it is told
+    private static void ApplyRespiteFeatureFlags()
+    {
+        RESPite.Operations.ThreadTheft.Prevent = PreventThreadTheft;
+        RESPite.Operations.CompletionBatch.ChunkSize = BatchCompletionsChunkSize;
+    }
+
+    /// <summary>How many continuations one work item runs under <see cref="FeatureFlags.BatchCompletions"/>; zero when it is off.</summary>
+    internal static int BatchCompletionsChunkSize
+    {
+        get
+        {
+            if ((s_featureFlags & FeatureFlags.BatchCompletions) == 0) return 0;
+            if (s_featureValues.TryGetValue(FeatureFlags.BatchCompletions, out var size) && size > 1 && size <= 4096) return (int)size;
+            return RESPite.Operations.CompletionBatch.DefaultChunkSize; // 1 is "on"
         }
     }
 
@@ -228,7 +267,11 @@ public partial class ConnectionMultiplexer
         if (Enum.TryParse<FeatureFlags>(flag, true, out var flags))
         {
             SetFeatureFlag(flag, value != 0);
-            if (value != 0) s_featureValues[flags] = value;
+            if (value != 0)
+            {
+                s_featureValues[flags] = value;
+                ApplyRespiteFeatureFlags();
+            }
         }
     }
 

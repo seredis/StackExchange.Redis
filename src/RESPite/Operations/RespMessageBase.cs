@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Threading.Tasks.Sources;
 using RESPite.Buffers;
 using RESPite.Messages;
@@ -607,12 +608,15 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
         {
             // a dispatch-only continuation (see OnCompletedInline): run it here rather than paying a pool hop
             _asyncCore.RunContinuationsAsynchronously = false;
+            var wasPublishing = t_publishingInline;
+            t_publishingInline = true;
             try
             {
                 _asyncCore.SetResult(response);
             }
             finally
             {
+                t_publishingInline = wasPublishing;
                 _asyncCore.RunContinuationsAsynchronously = true;
             }
         }
@@ -637,7 +641,9 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
         {
             _asyncCore.RunContinuationsAsynchronously = false;
             var wasInline = t_completingInline;
+            var wasPublishing = t_publishingInline;
             t_completingInline = inline;
+            t_publishingInline = true;
             try
             {
                 _asyncCore.SetException(exception);
@@ -645,6 +651,7 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
             finally
             {
                 t_completingInline = wasInline;
+                t_publishingInline = wasPublishing;
                 _asyncCore.RunContinuationsAsynchronously = true;
             }
         }
@@ -907,8 +914,60 @@ internal abstract class RespMessageBase<TResponse> : IRespMessage, IValueTaskSou
             flags &= ~ValueTaskSourceOnCompletedFlags.UseSchedulingContext; // so the core queues it to the pool
         }
 
+#if NET8_0_OR_GREATER
+        if (CompletionBatch.ChunkSize != 0
+            && (flags & ValueTaskSourceOnCompletedFlags.FlowExecutionContext) == 0
+            && ((flags & ValueTaskSourceOnCompletedFlags.UseSchedulingContext) == 0 || HasNoSchedulingContext()))
+        {
+            // Batched completion (see CompletionBatch): the core runs a library trampoline inline, which hands the
+            // caller's continuation to the completing reader's batch. Only for a continuation the pool would have run
+            // anyway - no execution context to flow, no context or scheduler to resume on - so where it runs is the
+            // only thing that changes.
+            _batchedContinuation = continuation;
+            _batchedState = state;
+            SetFlagFor(token, Flag_InlineContinuation);
+            _asyncCore.OnCompleted(s_batchTrampoline, this, token, ValueTaskSourceOnCompletedFlags.None);
+            return;
+        }
+#endif
+
         _asyncCore.OnCompleted(continuation, state, token, flags);
     }
+
+#if NET8_0_OR_GREATER
+    // the caller's continuation, while the core holds the trampoline in its place; see OnCompleted
+    private Action<object?>? _batchedContinuation;
+    private object? _batchedState;
+
+    private static readonly Action<object?> s_batchTrampoline = static state =>
+    {
+        // read out first: running the continuation consumes the result, which can recycle this instance
+        var message = (RespMessageBase<TResponse>)state!;
+        var continuation = message._batchedContinuation!;
+        var continuationState = message._batchedState;
+        message._batchedContinuation = null;
+        message._batchedState = null;
+
+        if (t_publishingInline && !t_completingInline)
+        {
+            CompletionBatch.Dispatch(continuation, continuationState); // the completing thread: the reader's batch, or the pool
+        }
+        else
+        {
+            // either the core queued this because it was registered after completion - so this is already a pool
+            // thread - or the outcome is being published inline on purpose, as an ordinary continuation would have been
+            continuation(continuationState);
+        }
+    };
+
+    private static bool HasNoSchedulingContext()
+        => (SynchronizationContext.Current is not { } context || context.GetType() == typeof(SynchronizationContext))
+            && TaskScheduler.Current == TaskScheduler.Default;
+#endif
+
+    /// <summary>Whether this thread is inside <c>Complete</c> or <c>Fail</c>, publishing to an inline continuation.</summary>
+    [ThreadStatic]
+    private static bool t_publishingInline;
 
     /// <summary>
     /// Register a continuation that does nothing but dispatch - so it may run on the completing thread, where an

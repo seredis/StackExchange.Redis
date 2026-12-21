@@ -1524,7 +1524,18 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         try
         {
             if (!Append(payload)) return false;
-            Drain();
+
+            // what this pass completes is queued as a few work items at the end, rather than one each; see CompletionBatch
+            var batch = CompletionBatch.Enter();
+            try
+            {
+                Drain();
+            }
+            finally
+            {
+                CompletionBatch.Exit(batch);
+            }
+
             return true;
         }
         finally
