@@ -647,27 +647,12 @@ namespace StackExchange.Redis
         /// </remarks>
         internal void Attach(in RespRequest request, CancellationToken cancellationToken, MemoryPool<byte>? pool = null)
         {
-            var span = request.Span;
-            if (span.Length <= InlineRequestLimit)
+            // Small: copied into the operation's own buffer, by the raw overload
+            if (request.Span.Length > InlineRequestLimit && pool is null && request.TryShare(out var memory, out var owner))
             {
-                var buffer = _requestBuffer;
-                if (buffer is null || buffer.Length < span.Length)
-                {
-                    _requestBuffer = buffer = new byte[(span.Length + 63) & ~63];
-                }
-
-                span.CopyTo(buffer);
-                _flags = request.Flags;
-                SetRequest(new ReadOnlyMemory<byte>(buffer, 0, span.Length), owner: null, cancellationToken);
-                Prefix = request.Prefix;
-                return;
-            }
-
-            // Shared only when no pool was configured: sharing keeps the builder's ArrayPool array alive until the
-            // write, and a caller who configured RequestBufferPool asked for that memory to be theirs. Copying costs
-            // one memcpy of a large request, and only for them; everyone else keeps the zero-copy hand-off.
-            if (pool is null && request.TryShare(out var memory, out var owner))
-            {
+                // Shared only when no pool was configured: sharing keeps the builder's ArrayPool array alive until the
+                // write, and a caller who configured RequestBufferPool asked for that memory to be theirs. Copying
+                // costs one memcpy of a large request, and only for them; everyone else keeps the zero-copy hand-off.
                 _flags = request.Flags;
                 SetRequest(memory, owner, cancellationToken);
                 Prefix = request.Prefix;
@@ -678,6 +663,13 @@ namespace StackExchange.Redis
         }
 
         /// <summary>Begin a life for a request given as raw bytes, which are copied.</summary>
+        /// <remarks>
+        /// A small request is copied into the operation's own buffer, as in <see cref="Attach(in RespRequest, CancellationToken, MemoryPool{byte})"/>,
+        /// whichever executor attaches it. Batches, transactions and redirect preambles attach this way, and renting for them
+        /// had the same cost the remarks there describe: an array rented on the composing thread and returned on the
+        /// writer's, so every rent missed the shared pool's per-thread cache and went to its locked per-core stacks -
+        /// most of what a batched command cost to compose.
+        /// </remarks>
         /// <param name="request">The request bytes, copied.</param>
         /// <param name="flags">The request's flags.</param>
         /// <param name="cancellationToken">Cancels the request.</param>
@@ -691,7 +683,18 @@ namespace StackExchange.Redis
         internal void Attach(ReadOnlySpan<byte> request, CommandFlags flags, CancellationToken cancellationToken, byte[]? prefix = null, MemoryPool<byte>? pool = null)
         {
             _flags = flags;
-            if (pool is not null && request.Length <= pool.MaxBufferSize)
+            if (request.Length <= InlineRequestLimit)
+            {
+                var buffer = _requestBuffer;
+                if (buffer is null || buffer.Length < request.Length)
+                {
+                    _requestBuffer = buffer = new byte[(request.Length + 63) & ~63];
+                }
+
+                request.CopyTo(buffer);
+                SetRequest(new ReadOnlyMemory<byte>(buffer, 0, request.Length), owner: null, cancellationToken);
+            }
+            else if (pool is not null && request.Length <= pool.MaxBufferSize)
             {
                 var owner = pool.Rent(request.Length);
                 var memory = owner.Memory.Slice(0, request.Length);

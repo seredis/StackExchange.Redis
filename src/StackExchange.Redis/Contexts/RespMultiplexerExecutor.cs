@@ -60,6 +60,13 @@ namespace StackExchange.Redis
         /// <inheritdoc/>
         internal override ConnectionMultiplexer? Multiplexer => Owner;
 
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The configured pool, as each endpoint has it: a batch or transaction over the router attaches its requests
+        /// here, before they are grouped by endpoint, so without this a large batched request ignored the pool.
+        /// </remarks>
+        internal override System.Buffers.MemoryPool<byte>? RequestBufferPool => Owner?.RawConfig.RequestBufferPool;
+
         /// <summary>Create a routing executor over a set of endpoints.</summary>
         /// <param name="topology">The cell that says whether slots mean anything yet.</param>
         /// <param name="forSlot">Resolves a hash slot to the endpoint that serves it.</param>

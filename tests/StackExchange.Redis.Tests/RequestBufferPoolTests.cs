@@ -128,5 +128,87 @@ public class RequestBufferPoolTests(ITestOutputHelper log)
         Assert.Equal(0, pool.DoubleReturns);
     }
 
+    [Fact]
+    public async Task SmallBatchedAndTransactedRequestsAreCopiedIntoTheOperation()
+    {
+        // a small request is copied into the operation's own buffer whichever executor attaches it - not rented, from
+        // the configured pool or the shared one - as a single send already was; a rental here was made on the composing
+        // thread and returned on the writer's, which is what made a batched command several times dearer to compose
+        var pool = new CountingPool(1, 512);
+
+        using var server = new InProcessTestServer(log);
+        var config = server.GetClientConfig();
+        config.RequestBufferPool = pool;
+        var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        try
+        {
+            var db = conn.GetDatabase();
+            var key = Me();
+            await db.KeyDeleteAsync(key);
+            var before = pool.RequestSized;
+
+            var batch = db.CreateBatch();
+            var pending = new Task<long>[16];
+            for (var i = 0; i < pending.Length; i++) pending[i] = batch.StringIncrementAsync(key);
+            batch.Execute();
+            var results = await Task.WhenAll(pending);
+            Assert.Equal(16, results[results.Length - 1]);
+
+            var transaction = db.CreateTransaction();
+            var transacted = transaction.StringIncrementAsync(key);
+            Assert.True(await transaction.ExecuteAsync());
+            Assert.Equal(17, await transacted);
+
+            var context = conn.GetDatabaseContext();
+            using var contextBatch = context.BeginBatch();
+            var last = contextBatch.Strings.IncrementAsync(key);
+            await contextBatch.ExecuteAsync();
+            Assert.Equal(18, await last);
+
+            Assert.Equal(before, pool.RequestSized);
+        }
+        finally
+        {
+            await conn.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task LargeBatchedRequestsAreBufferedInTheConfiguredPoolAndReturnedOnce()
+    {
+        const int ValueLength = 10_000;
+        var pool = new CountingPool(ValueLength, ValueLength + 128);
+
+        using var server = new InProcessTestServer(log);
+        var config = server.GetClientConfig();
+        config.RequestBufferPool = pool;
+        var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        try
+        {
+            var db = conn.GetDatabase();
+            var key = Me();
+            var value = new byte[ValueLength];
+            new Random(42).NextBytes(value);
+
+            var batch = db.CreateBatch();
+            var pending = new Task<bool>[4];
+            for (var i = 0; i < pending.Length; i++) pending[i] = batch.StringSetAsync(key, value);
+            batch.Execute();
+            Assert.All(await Task.WhenAll(pending), Assert.True);
+
+            Assert.Equal(value, (byte[]?)await db.StringGetAsync(key));
+            Assert.True(pool.RequestSized >= 4, $"expected each large batched SET to stage in the configured pool; saw {pool.RequestSized}");
+        }
+        finally
+        {
+            await conn.DisposeAsync();
+        }
+
+        Assert.True(
+            await Poll.UntilAsync(() => pool.RequestSizedReturned == pool.RequestSized),
+            $"request copies: rented {pool.RequestSized}, returned {pool.RequestSizedReturned}; outstanding sizes: {pool.Outstanding()}");
+        Assert.Equal(0, pool.DoubleReturns);
+    }
+
     private static string Me([System.Runtime.CompilerServices.CallerMemberName] string caller = "") => caller;
 }
