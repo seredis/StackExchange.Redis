@@ -84,6 +84,6 @@ namespace StackExchange.Redis
 
         /// <summary>A copy of this context whose channels carry <paramref name="channelPrefix"/>.</summary>
         /// <param name="channelPrefix">The prefix to append to whatever is already in force.</param>
-        public RespServerContext AppendChannelPrefix(RedisChannel channelPrefix) => new(Raw.AppendChannelPrefix(channelPrefix));
+        internal RespServerContext AppendChannelPrefix(RedisChannel channelPrefix) => new(Raw.AppendChannelPrefix(channelPrefix));
     }
 }

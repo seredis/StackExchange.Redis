@@ -472,8 +472,7 @@ StackExchange.Redis.RespContext.Render(ref StackExchange.Redis.Protocol.RespRequ
 StackExchange.Redis.RespContext.Render(string! command, ref StackExchange.Redis.Protocol.RespRequestBuilder handler) -> StackExchange.Redis.Protocol.RespRequestFrame
 StackExchange.Redis.RespContext.RespContext() -> void
 StackExchange.Redis.RespDatabaseContext
-StackExchange.Redis.RespDatabaseContext.AppendChannelPrefix(StackExchange.Redis.RedisChannel channelPrefix) -> StackExchange.Redis.RespDatabaseContext
-StackExchange.Redis.RespDatabaseContext.AppendKeyPrefix(StackExchange.Redis.RedisKey prefix) -> StackExchange.Redis.RespDatabaseContext
+StackExchange.Redis.RespDatabaseContext.AppendKeyPrefix(StackExchange.Redis.RedisKey prefix, bool applyToChannels = false) -> StackExchange.Redis.RespDatabaseContext
 StackExchange.Redis.RespDatabaseContext.AsDatabase(StackExchange.Redis.IConnectionMultiplexer! multiplexer, object? asyncState = null) -> StackExchange.Redis.IDatabase!
 StackExchange.Redis.RespDatabaseContext.Blocking() -> StackExchange.Redis.RespDatabaseContext
 StackExchange.Redis.RespDatabaseContext.Database.get -> int
@@ -587,7 +586,6 @@ StackExchange.Redis.RedisScripts
 StackExchange.Redis.RedisScripts.RedisScripts() -> void
 StackExchange.Redis.RedisScripts.RedisScripts(StackExchange.Redis.RespContext! context) -> void
 StackExchange.Redis.RespServerContext
-StackExchange.Redis.RespServerContext.AppendChannelPrefix(StackExchange.Redis.RedisChannel channelPrefix) -> StackExchange.Redis.RespServerContext
 StackExchange.Redis.RespServerContext.Blocking() -> StackExchange.Redis.RespServerContext
 StackExchange.Redis.RespServerContext.Multiplexer.get -> StackExchange.Redis.IConnectionMultiplexer?
 StackExchange.Redis.RespServerContext.RespServerContext() -> void

@@ -200,40 +200,96 @@ public class RedisDatabaseTests
         Assert.Equal(["*2|$3|GET|$3|p:k|", "*2|$3|GET|$3|p:k|"], executor.Sent);
     }
 
-    /// <summary>
-    /// <b>Both prefixes apply to a channel, and in that order</b> - the connection's channel prefix
-    /// outermost, the database's key prefix inside it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// This looks wrong at first sight and is not, which is why it is pinned. A key prefix is keyspace
-    /// <i>isolation</i>, and the shipped wrapper has always isolated channels along with keys -
-    /// <c>KeyPrefixed.PublishAsync</c> forwards <c>ToInner(channel)</c> - so an isolated database
-    /// publishes to an isolated channel. The connection-wide channel prefix is then prepended by the
-    /// writer, as it is for every channel. A caller with both configured sees <c>c:p:ch</c>, and both
-    /// surfaces have to agree on that or a publish and its subscription part company.
-    /// </para>
-    /// <para>
-    /// The quiet failure this guards is the channel prefix going missing: it rides on the context's
-    /// services, so a <c>With*</c> that rebuilt the context without carrying them would publish to the
-    /// unprefixed channel while subscribers waited on the prefixed one - with no error anywhere.
-    /// </para>
-    /// </remarks>
-    [Fact]
-    public void BothPrefixesApplyToAChannelChannelPrefixOutermost()
-    {
-        var executor = new FakeExecutor(":0\r\n", "$1\r\nv\r\n");
-        IDatabase db = new RedisDatabase(
+    private static IDatabase ChannelPrefixed(FakeExecutor executor)
+        => new RedisDatabase(
             new RespDatabaseContext(new RespContext().WithExecutor(executor).AppendChannelPrefix(RedisChannel.Literal("c:"))),
             null!,
             null);
 
-        var prefixed = db.WithKeyPrefix("p:");
+    /// <summary>
+    /// <b>From 4.0 a key prefix is about keys</b>: <c>WithKeyPrefix</c> leaves the channel alone, and only the
+    /// connection's channel prefix applies to it.
+    /// </summary>
+    /// <remarks>
+    /// 3.x prefixed the channel on Publish (<c>KeyPrefixed.PublishAsync</c> forwarded <c>ToInner(channel)</c>) but
+    /// never a subscription, so the two halves of pub/sub disagreed. The old behaviour is opt-in: see
+    /// <see cref="KeyPrefixAppliedToChannelsWhenAskedChannelPrefixOutermost"/>.
+    /// </remarks>
+    [Fact]
+    public void WithKeyPrefixLeavesChannelsAlone()
+    {
+        var executor = new FakeExecutor(":0\r\n", "$1\r\nv\r\n");
+        var prefixed = DatabaseExtensions.WithKeyPrefixCore(ChannelPrefixed(executor), "p:", applyToChannels: false);
+        prefixed.Publish(RedisChannel.Literal("ch"), "msg");
+        prefixed.StringGet("k");
+
+        Assert.Equal(["*3|$7|PUBLISH|$4|c:ch|$3|msg|", "*2|$3|GET|$3|p:k|"], executor.Sent);
+    }
+
+    /// <summary>
+    /// <b>When asked, both prefixes apply to a channel, and in that order</b> - the connection's channel prefix
+    /// outermost, the database's key prefix inside it. This is the 3.x behaviour, kept for compatibility.
+    /// </summary>
+    /// <remarks>
+    /// The quiet failure this guards is the channel prefix going missing: it rides on the context's
+    /// services, so a <c>With*</c> that rebuilt the context without carrying them would publish to the
+    /// unprefixed channel while subscribers waited on the prefixed one - with no error anywhere.
+    /// </remarks>
+    [Fact]
+    public void KeyPrefixAppliedToChannelsWhenAskedChannelPrefixOutermost()
+    {
+        var executor = new FakeExecutor(":0\r\n", "$1\r\nv\r\n");
+        var prefixed = DatabaseExtensions.WithKeyPrefixCore(ChannelPrefixed(executor), "p:", applyToChannels: true);
         prefixed.Publish(RedisChannel.Literal("ch"), "msg");
         prefixed.StringGet("k");
 
         // the channel took BOTH, channel prefix outermost; the key took only the key prefix
         Assert.Equal(["*3|$7|PUBLISH|$6|c:p:ch|$3|msg|", "*2|$3|GET|$3|p:k|"], executor.Sent);
+    }
+
+    /// <summary>
+    /// The explicit replacement for the 3.x behaviour, reached from an <see cref="IDatabase"/>:
+    /// <c>db.Context.AppendKeyPrefix(prefix, applyToChannels: true)</c>, then back to a database.
+    /// </summary>
+    [Fact]
+    public async Task AppendKeyPrefixWithChannelsReachesTheShippedPublish()
+    {
+        var executor = new FakeExecutor(":0\r\n", ":0\r\n", "$1\r\nv\r\n");
+        var ctx = ChannelPrefixed(executor).Context.AppendKeyPrefix("p:", applyToChannels: true);
+        IDatabase db = new RedisDatabase(ctx, null!, null);
+
+        db.Publish(RedisChannel.Literal("ch"), "msg");
+        await ctx.PubSub.PublishAsync(RedisChannel.Literal("ch"), "msg");
+        db.StringGet("k");
+
+        Assert.Equal(
+            ["*3|$7|PUBLISH|$6|c:p:ch|$3|msg|", "*3|$7|PUBLISH|$6|c:p:ch|$3|msg|", "*2|$3|GET|$3|p:k|"],
+            executor.Sent);
+    }
+
+    /// <summary>
+    /// Each axis composes on its own, append-only: a later key prefix that does not ask for channels extends the
+    /// keys and leaves the channel prefix as it was; one that does extends both.
+    /// </summary>
+    [Fact]
+    public void AppendKeyPrefixComposesPerAxis()
+    {
+        var ctx = new RespDatabaseContext(new RespContext());
+
+        var a = ctx.AppendKeyPrefix("a:", applyToChannels: true);
+        Assert.Equal("a:", (string?)a.Raw.KeyPrefix);
+        Assert.Equal("a:", (string?)a.Raw.ChannelPrefix);
+
+        var ab = a.AppendKeyPrefix("b:");
+        Assert.Equal("a:b:", (string?)ab.Raw.KeyPrefix);
+        Assert.Equal("a:", (string?)ab.Raw.ChannelPrefix);
+
+        var abc = ab.AppendKeyPrefix("c:", applyToChannels: true);
+        Assert.Equal("a:b:c:", (string?)abc.Raw.KeyPrefix);
+        Assert.Equal("a:c:", (string?)abc.Raw.ChannelPrefix);
+
+        // the default is keys only
+        Assert.True(ctx.AppendKeyPrefix("x:").Raw.ChannelPrefix.IsNull);
     }
 
     [Fact]

@@ -516,8 +516,8 @@ namespace StackExchange.Redis
         /// <c>WithKeyPrefix</c> had been called on each of them; <c>keyPrefix=</c> in a configuration string.
         /// </summary>
         /// <remarks>
-        /// Keys only: channels have <see cref="ChannelPrefix"/>, which is separate (where <c>WithKeyPrefix</c>
-        /// prefixes both). Server-scoped commands (<c>IServer</c>, such as <c>KEYS</c> and <c>SCAN</c>) are not
+        /// Keys only: channels have <see cref="ChannelPrefix"/>, which is separate. This is new in 4.0, so the
+        /// <c>KeyPrefixChannels</c> compatibility flag for <c>WithKeyPrefix</c> does not apply to it. Server-scoped commands (<c>IServer</c>, such as <c>KEYS</c> and <c>SCAN</c>) are not
         /// prefixed, and see the full key names. A further <c>WithKeyPrefix</c> appends to this one.
         /// </remarks>
         public RedisKey KeyPrefix { get; set; }

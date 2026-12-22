@@ -37,8 +37,21 @@ namespace StackExchange.Redis.KeyspaceIsolation
         ///     be taken when a script returns the name of a key as that will (currently) not be
         ///     "unprefixed".
         /// </para>
+        /// <para>
+        ///     From 4.0 the prefix applies to keys only. In 3.x and earlier it was also applied to
+        ///     the channel on <c>Publish</c>/<c>PublishAsync</c> (never to subscriptions). To keep that,
+        ///     use <c>database.Context.AppendKeyPrefix(keyPrefix, applyToChannels: true)</c>, or, while
+        ///     upgrading, the <c>KeyPrefixChannels</c> feature flag (<c>SEREDIS_KEYPREFIXCHANNELS=1</c>).
+        /// </para>
         /// </remarks>
         public static IDatabase WithKeyPrefix(this IDatabase database, RedisKey keyPrefix)
+            => WithKeyPrefixCore(database, keyPrefix, ConnectionMultiplexer.KeyPrefixChannels);
+
+        /// <inheritdoc cref="WithKeyPrefix(IDatabase, RedisKey)"/>
+        /// <param name="database">The underlying database instance that the returned instance shall use.</param>
+        /// <param name="keyPrefix">The prefix that defines a key space isolation for the returned database instance.</param>
+        /// <param name="applyToChannels">Whether channels take the prefix too; see <see cref="RespDatabaseContext.AppendKeyPrefix(RedisKey, bool)"/>.</param>
+        internal static IDatabase WithKeyPrefixCore(IDatabase database, RedisKey keyPrefix, bool applyToChannels)
         {
             if (database == null)
             {
@@ -72,11 +85,9 @@ namespace StackExchange.Redis.KeyspaceIsolation
             // what it is; take the prefix BEFORE creating it (the batch inherits the prefixed context)
             database.RejectFlags(DatabaseFeatureFlags.Batch | DatabaseFeatureFlags.Transaction);
 
-            // the channel prefix too: the old decorator prefixed the channel on Publish, and a tenant
-            // boundary that covered keys but not the messages about them would be a silent hole
-            var context = new RespDatabaseContext(raw
-                .AppendKeyPrefix(keyPrefix)
-                .AppendChannelPrefix(new RedisChannel((byte[]?)keyPrefix, RedisChannel.PatternMode.Literal)));
+            // keys only, unless asked: the old decorator also prefixed the channel on Publish (but never a
+            // subscription, so the two halves of pub/sub disagreed); KeyPrefixChannels restores that
+            var context = new RespDatabaseContext(raw).AppendKeyPrefix(keyPrefix, applyToChannels);
             return new RedisDatabase(context, database.Multiplexer, database.GetAsyncState());
         }
     }

@@ -122,16 +122,43 @@ namespace StackExchange.Redis
 
         /// <summary>A copy of this context whose channels carry <paramref name="channelPrefix"/>.</summary>
         /// <param name="channelPrefix">The prefix to append to whatever is already in force.</param>
-        public RespDatabaseContext AppendChannelPrefix(RedisChannel channelPrefix) => new(Raw.AppendChannelPrefix(channelPrefix));
+        /// <remarks>Internal: a per-database channel prefix is not keyspace API. Callers reach it only as
+        /// <see cref="AppendKeyPrefix(RedisKey, bool)"/> with <c>applyToChannels</c>, for compatibility.</remarks>
+        internal RespDatabaseContext AppendChannelPrefix(RedisChannel channelPrefix) => new(Raw.AppendChannelPrefix(channelPrefix));
 
         /// <summary>A database for the same connection, with <paramref name="prefix"/> appended to whatever
         /// key prefix is already in force.</summary>
         /// <param name="prefix">The prefix to append; the result is <c>existing + this + key</c>.</param>
+        /// <param name="applyToChannels">
+        /// <para>
+        /// Also prefix <b>channels</b> sent through this context with <paramref name="prefix"/>. This is
+        /// <b>primarily for compatibility</b> with 3.x and earlier, where <c>WithKeyPrefix</c> did this, and
+        /// is off by default: a key prefix is about keys.
+        /// </para>
+        /// <para>
+        /// In practice it affects publishing - <c>PublishAsync</c> and <c>IDatabase.Publish</c> - plus any
+        /// <see cref="RedisChannel"/> passed as an argument to <c>Execute</c> or a Lua script. It does
+        /// <b>not</b> affect subscriptions, which never see a key prefix, so a subscriber must listen on the
+        /// prefixed channel name itself. Keyspace notification channels are never prefixed. The connection's
+        /// <see cref="ConfigurationOptions.ChannelPrefix"/> still applies, outermost.
+        /// </para>
+        /// </param>
         /// <remarks>
         /// One context clone, with no per-method forwarding - the whole write half of
-        /// <c>KeyPrefixedDatabase</c>.
+        /// <c>KeyPrefixedDatabase</c>. Like the prefix itself, the channel prefix appends to any already in
+        /// force and cannot be removed: <c>AppendKeyPrefix("a:", true).AppendKeyPrefix("b:")</c> prefixes keys
+        /// with <c>a:b:</c> and channels with <c>a:</c>.
         /// </remarks>
-        public RespDatabaseContext AppendKeyPrefix(RedisKey prefix) => new(Raw.AppendKeyPrefix(prefix));
+        public RespDatabaseContext AppendKeyPrefix(RedisKey prefix, bool applyToChannels = false)
+        {
+            var raw = Raw.AppendKeyPrefix(prefix);
+            if (applyToChannels && !prefix.IsNull)
+            {
+                raw = raw.AppendChannelPrefix(new RedisChannel((byte[]?)prefix, RedisChannel.PatternMode.Literal));
+            }
+
+            return new(raw);
+        }
 
         /// <summary>A database bound to a different database index.</summary>
         /// <param name="database">The database index.</param>

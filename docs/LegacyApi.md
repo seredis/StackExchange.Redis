@@ -361,6 +361,8 @@ Generated from the v4 `IDatabase` implementation by `eng/docs/api-map.py`; each 
 |---|---|
 | `Publish` | `db.PubSub.PublishAsync` |
 
+Through a `WithKeyPrefix` database, 4.0 no longer prefixes the channel; see [Upgrading](Upgrading) for how to keep the 3.x behaviour.
+
 **Not a one-to-one rename**
 
 | `IDatabase` | grouped |

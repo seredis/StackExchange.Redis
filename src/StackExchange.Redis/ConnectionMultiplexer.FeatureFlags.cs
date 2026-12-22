@@ -98,6 +98,26 @@ public partial class ConnectionMultiplexer
         /// </para>
         /// </remarks>
         LargeReceiveBuffer = 32,
+
+        /// <summary>
+        /// Compatibility: <c>WithKeyPrefix</c> prefixes channels too, as it did in 3.x and earlier.
+        /// <c>SEREDIS_KEYPREFIXCHANNELS=1</c>, or <c>SetFeatureFlag("KeyPrefixChannels", true)</c>.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// From 4.0 a key prefix applies to keys only. Before that, a <c>WithKeyPrefix</c> database also prefixed the
+        /// channel on <c>Publish</c>/<c>PublishAsync</c> (and any <see cref="RedisChannel"/> passed to <c>Execute</c> or a
+        /// script) - but never a subscription, so a subscriber had to know to listen on the prefixed name. Code that
+        /// relied on that publishes to the unprefixed channel after upgrading, and its subscribers hear nothing, with no
+        /// error anywhere; this restores the old behaviour while that code is changed.
+        /// </para>
+        /// <para>
+        /// The lasting replacement is explicit: <c>db.Context.AppendKeyPrefix(prefix, applyToChannels: true)</c>. Read
+        /// when <c>WithKeyPrefix</c> is called, so databases made before it is changed keep what they had. Planned for
+        /// removal in 5.0.
+        /// </para>
+        /// </remarks>
+        KeyPrefixChannels = 64,
     }
 
     /// <summary>The receive buffer size <see cref="FeatureFlags.LargeReceiveBuffer"/> applies by default.</summary>
@@ -253,6 +273,8 @@ public partial class ConnectionMultiplexer
     internal static bool InlineSends => (s_featureFlags & FeatureFlags.InlineSends) != 0;
 
     internal static bool LargeReceiveBuffer => (s_featureFlags & FeatureFlags.LargeReceiveBuffer) != 0;
+
+    internal static bool KeyPrefixChannels => (s_featureFlags & FeatureFlags.KeyPrefixChannels) != 0;
 
     /// <summary>
     /// Whether the connection of this type to this endpoint is read by a thread we own; <c>null</c> if there

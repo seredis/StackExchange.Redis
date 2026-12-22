@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using System.Runtime.InteropServices;
+using StackExchange.Redis.KeyspaceIsolation;
 using Xunit;
 
 namespace StackExchange.Redis.Tests;
@@ -110,4 +111,28 @@ public class FeatureFlagTests
         }
     }
 #pragma warning restore CS0618
+
+    [Fact]
+    public void KeyPrefixChannelsRestoresTheLegacyPublishPrefix()
+    {
+        var before = ConnectionMultiplexer.GetFeatureFlag("keyprefixchannels");
+        try
+        {
+            static string[] PublishThrough(bool flag)
+            {
+                ConnectionMultiplexer.SetFeatureFlag("KeyPrefixChannels", flag);
+                var executor = new FakeExecutor(":0\r\n");
+                IDatabase db = new RedisDatabase(new RespDatabaseContext(new RespContext().WithExecutor(executor)), null!, null);
+                db.WithKeyPrefix("p:").Publish(RedisChannel.Literal("ch"), "msg");
+                return executor.Sent.ToArray();
+            }
+
+            Assert.Equal(["*3|$7|PUBLISH|$2|ch|$3|msg|"], PublishThrough(false));
+            Assert.Equal(["*3|$7|PUBLISH|$4|p:ch|$3|msg|"], PublishThrough(true));
+        }
+        finally
+        {
+            ConnectionMultiplexer.SetFeatureFlag("KeyPrefixChannels", before);
+        }
+    }
 }
