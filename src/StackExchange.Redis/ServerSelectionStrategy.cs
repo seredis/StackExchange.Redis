@@ -72,24 +72,31 @@ namespace StackExchange.Redis
             {
                 return GetClusterSlot(arr);
             }
-            var length = key.TotalLength();
-            if (length <= 256)
-            {
-                Span<byte> span = stackalloc byte[length];
-                var written = key.CopyTo(span);
-                Debug.Assert(written == length, "key length/write error");
-                return GetClusterSlot(span);
-            }
-            else
-            {
-                arr = ArrayPool<byte>.Shared.Rent(length);
-                var span = new Span<byte>(arr, 0, length);
-                var written = key.CopyTo(span);
-                Debug.Assert(written == length, "key length/write error");
-                var result = GetClusterSlot(span);
-                ArrayPool<byte>.Shared.Return(arr);
-                return result;
-            }
+            return GetHashSlot(default, in key);
+        }
+
+        /// <summary>
+        /// The slot of <paramref name="key"/> as it will be sent: behind <paramref name="prefix"/> (a context's key prefix).
+        /// </summary>
+        /// <remarks>
+        /// Prefix and key are written once, into one buffer (the stack, or a pooled array for a long key), and hashed there;
+        /// composing them as a <see cref="RedisKey"/> first allocates a new prefix array when the key already has one of its
+        /// own, which a cross-slot split pays per key.
+        /// </remarks>
+        internal static int GetHashSlot(ReadOnlySpan<byte> prefix, in RedisKey key)
+        {
+            if (key.IsNull && prefix.IsEmpty) return NoSlot;
+            var length = prefix.Length + key.TotalLength();
+            byte[]? lease = null;
+            Span<byte> span = length <= 256
+                ? stackalloc byte[256]
+                : (lease = ArrayPool<byte>.Shared.Rent(length));
+            prefix.CopyTo(span);
+            var written = key.CopyTo(span.Slice(prefix.Length));
+            Debug.Assert(prefix.Length + written == length, "key length/write error");
+            var result = GetClusterSlot(span.Slice(0, length));
+            if (lease is not null) ArrayPool<byte>.Shared.Return(lease);
+            return result;
         }
 
         private byte[] ChannelPrefix => multiplexer?.ChannelPrefix ?? [];

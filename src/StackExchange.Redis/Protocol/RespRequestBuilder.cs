@@ -1153,7 +1153,7 @@ namespace StackExchange.Redis.Protocol
 
         /// <summary>
         /// Routing needs only O(1) state, and the bytes have just been written - so fold over those rather
-        /// than re-materialising the key, which is what <see cref="ServerSelectionStrategy.GetHashSlot"/> has
+        /// than re-materialising the key, which is what <see cref="ServerSelectionStrategy.GetHashSlot(in RedisKey)"/> has
         /// to do.
         /// </summary>
         private void FoldSlot(scoped ReadOnlySpan<byte> payload)

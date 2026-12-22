@@ -28,7 +28,9 @@ namespace StackExchange.Redis
         internal static int SlotOf(RespContext context, in RedisKey key)
         {
             var prefix = context.KeyPrefixBytes;
-            return ServerSelectionStrategy.GetHashSlot(prefix is null ? key : RedisKey.WithPrefix(prefix, key));
+            return prefix is null
+                ? ServerSelectionStrategy.GetHashSlot(in key)
+                : ServerSelectionStrategy.GetHashSlot(prefix, in key); // no composed key, so no new prefix array
         }
 
         /// <summary>
