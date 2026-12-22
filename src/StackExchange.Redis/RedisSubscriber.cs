@@ -228,8 +228,8 @@ namespace StackExchange.Redis
 
         /// <summary>
         /// Gets which server to send a publish for this channel to: the server the channel is subscribed on, unless that
-        /// server does not satisfy the caller's primary/replica demand, in which case <see langword="null"/>, so that
-        /// normal server selection applies.
+        /// server does not satisfy the caller's primary/replica demand, or is now a replica and the caller prefers a
+        /// primary (the default), in which case <see langword="null"/>, so that normal server selection applies.
         /// </summary>
         /// <remarks>
         /// A subscription stays where it was made, even after a role change (a subscription works on a replica too), so the
@@ -245,6 +245,11 @@ namespace StackExchange.Redis
                 {
                     case CommandFlags.DemandMaster when server.IsReplica:
                     case CommandFlags.DemandReplica when !server.IsReplica:
+                    // A publish on a replica only reaches that replica's own subscribers, so after a failover a default
+                    // publish that followed the subscription would succeed but reach almost nobody; on the primary it
+                    // reaches every subscriber, including this one, since a primary passes PUBLISH on to its replicas.
+                    // If no primary is known, normal selection still falls back to a replica.
+                    case CommandFlags.PreferMaster when server.IsReplica:
                         return null;
                 }
             }

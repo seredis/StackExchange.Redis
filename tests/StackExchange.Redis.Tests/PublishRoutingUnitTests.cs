@@ -10,7 +10,8 @@ namespace StackExchange.Redis.Tests;
 
 /// <summary>
 /// A publish to a subscribed channel goes to the server the channel is subscribed on - but not when that server no longer
-/// satisfies the caller's primary/replica demand, as after a role change, since the subscription itself stays put (#3357).
+/// satisfies the caller's primary/replica demand (#3357), or is now a replica and the caller prefers a primary (#3358), as after a
+/// role change, since the subscription itself stays put.
 /// </summary>
 [RunPerProtocol]
 public class PublishRoutingUnitTests(ITestOutputHelper log)
@@ -109,16 +110,43 @@ public class PublishRoutingUnitTests(ITestOutputHelper log)
         Assert.True(server.LastPublishWasOn(server.Replica));
     }
 
-    [Fact]
-    public async Task UndemandingPublishStillUsesTheSubscribedServer()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DefaultPublishFollowsTheNewPrimary(bool viaDatabase)
     {
         using var server = new RecordingServer(log);
-        var channel = RedisChannel.Literal(nameof(UndemandingPublishStillUsesTheSubscribedServer));
+        var channel = RedisChannel.Literal(nameof(DefaultPublishFollowsTheNewPrimary));
+        // DemandMaster only pins where the subscription starts; the publishes below use the default flags
         await using var conn = await ConnectAndSubscribeAsync(server, channel, CommandFlags.DemandMaster);
 
         await SwapRolesAndWaitForClientAsync(server, conn);
+        Assert.Equal(server.DefaultEndPoint, conn.GetSubscriber().SubscribedEndpoint(channel));
 
-        // unchanged behavior: without a demand, the subscribed server is used, even though it is now a replica
+        // A publish on the now-replica would reach only that replica's subscribers (#3358): with the default
+        // flags it goes to the primary, which reaches every subscriber.
+        if (viaDatabase)
+        {
+            await conn.GetDatabase().PublishAsync(channel, "async");
+            Assert.True(server.LastPublishWasOn(server.Replica));
+            conn.GetDatabase().Publish(channel, "sync");
+        }
+        else
+        {
+            await conn.GetSubscriber().PublishAsync(channel, "async");
+            Assert.True(server.LastPublishWasOn(server.Replica));
+            conn.GetSubscriber().Publish(channel, "sync");
+        }
+        Assert.True(server.LastPublishWasOn(server.Replica));
+    }
+
+    [Fact]
+    public async Task DefaultPublishUsesTheSubscribedServerWhileItIsPrimary()
+    {
+        using var server = new RecordingServer(log);
+        var channel = RedisChannel.Literal(nameof(DefaultPublishUsesTheSubscribedServerWhileItIsPrimary));
+        await using var conn = await ConnectAndSubscribeAsync(server, channel, CommandFlags.DemandMaster);
+
         await conn.GetSubscriber().PublishAsync(channel, "default");
         Assert.True(server.LastPublishWasOn(server.DefaultEndPoint));
     }
