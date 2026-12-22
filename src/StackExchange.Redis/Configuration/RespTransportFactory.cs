@@ -227,7 +227,7 @@ namespace StackExchange.Redis
                         cancellationToken,
                         ex =>
                         {
-                            onAuthSuspect?.Invoke(ex);
+                            if (IsAuthSuspect(ex)) onAuthSuspect?.Invoke(ex);
                             log?.LogErrorConnectionIssue(ex, ex.Message);
                         },
                         attempt).ConfigureAwait(false);
@@ -366,7 +366,32 @@ namespace StackExchange.Redis
         /// </remarks>
         internal static Task<SslStream> AuthenticateAsync(
             Stream stream, EndPoint endpoint, ConfigurationOptions config, Action<Exception>? onAuthSuspect)
-            => AuthenticateAsync(stream, endpoint, config, null, default, onAuthSuspect);
+        {
+            Action<Exception>? suspect = null;
+            if (onAuthSuspect is not null)
+            {
+                suspect = ex =>
+                {
+                    if (IsAuthSuspect(ex)) onAuthSuspect(ex);
+                };
+            }
+
+            return AuthenticateAsync(stream, endpoint, config, null, default, suspect);
+        }
+
+        /// <summary>
+        /// Whether a failed TLS handshake looks like an authentication problem: a certificate rejected (either way), a
+        /// protocol or cipher mismatch, or a certificate callback or options provider that threw.
+        /// </summary>
+        /// <remarks>
+        /// <b>Not a transport failure</b> (#2881): a connection dropped or reset mid-handshake, or one that timed out or
+        /// was cancelled, says nothing about credentials, and the multiplexer keeps the first suspicion it is told for its
+        /// whole life - so reporting one turned every later "unable to connect" into "check your passwords". A server
+        /// that refuses a client certificate does so with a TLS alert, which surfaces as an
+        /// <see cref="AuthenticationException"/>, so this does not hide that case.
+        /// </remarks>
+        internal static bool IsAuthSuspect(Exception exception)
+            => exception is not (IOException or SocketException or ObjectDisposedException or OperationCanceledException or TimeoutException);
 
         /// <inheritdoc cref="AuthenticateAsync(Stream, EndPoint, ConfigurationOptions, Action{Exception}?)"/>
         /// <param name="stream">The stream to encrypt.</param>
@@ -473,8 +498,8 @@ namespace StackExchange.Redis
             }
             catch (Exception ex)
             {
-                // "the handshake failed" is far less useful than "the handshake failed and it looks like
-                // an auth problem"; the caller decides what to do with the exception itself
+                // the caller decides what a handshake failure means (whether it looks like an auth problem:
+                // IsAuthSuspect), and what to do with the exception itself
                 onAuthSuspect?.Invoke(ex);
                 throw;
             }

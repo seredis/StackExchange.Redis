@@ -131,6 +131,91 @@ public class ConnectionAttemptUnitTests(ITestOutputHelper output)
         }
     }
 
+    // #2881: a connection dropped during the TLS handshake is a transport failure, not an authentication one. It was
+    // reported as "There was an authentication failure; check that passwords (or client certificates) are configured
+    // correctly", with FailureType AuthenticationFailure - and because the first auth suspicion is kept for the
+    // multiplexer's life, every later connect failure said the same.
+    [Fact]
+    public async Task ATlsHandshakeDroppedByTheServerIsNotAnAuthenticationFailure()
+    {
+        var listener = StartDroppingListener(out var accepting);
+        try
+        {
+            var options = new ConfigurationOptions
+            {
+                EndPoints = { (IPEndPoint)listener.LocalEndpoint },
+                Ssl = true,
+                AbortOnConnectFail = true,
+                ConnectTimeout = 2000,
+            };
+
+            var ex = await Assert.ThrowsAsync<RedisConnectionException>(() => ConnectionMultiplexer.ConnectAsync(options));
+            output.WriteLine(ex.ToString());
+            Assert.Equal(ConnectionFailureType.UnableToConnect, ex.FailureType);
+            Assert.DoesNotContain("authentication failure", ex.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            listener.Stop();
+            await accepting;
+        }
+    }
+
+    [Fact]
+    public async Task ATlsHandshakeDroppedByTheServerLeavesNoAuthSuspicion()
+    {
+        var listener = StartDroppingListener(out var accepting);
+        try
+        {
+            var options = new ConfigurationOptions
+            {
+                EndPoints = { (IPEndPoint)listener.LocalEndpoint },
+                Ssl = true,
+                AbortOnConnectFail = false,
+                ConnectTimeout = 1000,
+                HeartbeatInterval = TimeSpan.FromMilliseconds(100),
+                ReconnectRetryPolicy = new LinearRetry(50),
+            };
+            var attempts = Observe(options);
+
+            await using var conn = await ConnectionMultiplexer.ConnectAsync(options);
+            await WaitForAsync(() => attempts.Count(a => a.Stage == ConnectionAttemptStage.Tls) >= 2);
+
+            Assert.All(attempts, a => Assert.NotEqual(ConnectionFailureType.AuthenticationFailure, a.FailureType));
+            Assert.Null(conn.AuthException); // what UnableToConnect reads for its wording, for the multiplexer's life
+        }
+        finally
+        {
+            listener.Stop();
+            await accepting;
+        }
+    }
+
+    /// <summary>A listener that accepts every connection and closes it at once, as a load balancer or a dying server might.</summary>
+    private static TcpListener StartDroppingListener(out Task accepting)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0); // not IDisposable on net481
+        listener.Start();
+        accepting = Task.Run(async () =>
+        {
+            while (true)
+            {
+                Socket socket;
+                try
+                {
+                    socket = await listener.AcceptSocketAsync();
+                }
+                catch (Exception ex) when (ex is ObjectDisposedException or SocketException or InvalidOperationException)
+                {
+                    return; // stopped
+                }
+
+                socket.Close();
+            }
+        });
+        return listener;
+    }
+
     [Fact]
     public async Task AttemptIsNotAbandonedBeforeConnectTimeout()
     {
