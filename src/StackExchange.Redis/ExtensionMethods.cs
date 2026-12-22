@@ -222,28 +222,53 @@ namespace StackExchange.Redis
             return Array.ConvertAll(values, x => (string?)x);
         }
 
-        internal static Task AuthenticateAsClientAsync(this SslStream ssl, string host, SslProtocols? allowedProtocols, bool checkCertificateRevocation)
+        /// <summary>The TLS handshake, as <paramref name="config"/> asks for it.</summary>
+        /// <param name="ssl">The stream to authenticate.</param>
+        /// <param name="host">The host name to validate the certificate against (and send as SNI).</param>
+        /// <param name="config">Supplies <see cref="ConfigurationOptions.SslProtocols"/> and <see cref="ConfigurationOptions.CheckCertificateRevocation"/>.</param>
+        /// <remarks>
+        /// <para>
+        /// <b>Revocation is checked when <c>SslProtocols</c> is set, or when <c>CheckCertificateRevocation</c> was set to
+        /// <see langword="true"/> explicitly</b> (#1705). Without either, this is the one-argument
+        /// <c>AuthenticateAsClient(host)</c>, which checks no revocation - and that is what every version has done
+        /// for a connection with no <c>SslProtocols</c>, whatever the property's default of <see langword="true"/>
+        /// suggested. Turning checks on for all of them would be a change nobody asked for (a CRL/OCSP fetch on
+        /// connect, and failures with CAs that publish no revocation endpoint), so only an explicit request does.
+        /// </para>
+        /// <para>
+        /// With no <c>SslProtocols</c>, an explicit request passes <see cref="SslProtocols.None"/>: let the platform choose,
+        /// as the one-argument overload does. On .NET Framework that needs 4.7 or later.
+        /// </para>
+        /// </remarks>
+        internal static Task AuthenticateAsClientAsync(this SslStream ssl, string host, ConfigurationOptions config)
         {
-            if (!allowedProtocols.HasValue)
-            {
-                // Default to the sslProtocols defined by the .NET Framework
-                return ssl.AuthenticateAsClientAsync(host);
-            }
-
-            var certificateCollection = new X509CertificateCollection();
-            return ssl.AuthenticateAsClientAsync(host, certificateCollection, allowedProtocols.Value, checkCertificateRevocation);
+            if (!TryGetProtocols(config, out var protocols)) return ssl.AuthenticateAsClientAsync(host);
+            return ssl.AuthenticateAsClientAsync(host, new X509CertificateCollection(), protocols, config.CheckCertificateRevocation);
         }
 
-        /// <inheritdoc cref="AuthenticateAsClientAsync(SslStream, string, SslProtocols?, bool)"/>
-        internal static void AuthenticateAsClient(this SslStream ssl, string host, SslProtocols? allowedProtocols, bool checkCertificateRevocation)
+        /// <inheritdoc cref="AuthenticateAsClientAsync(SslStream, string, ConfigurationOptions)"/>
+        internal static void AuthenticateAsClient(this SslStream ssl, string host, ConfigurationOptions config)
         {
-            if (!allowedProtocols.HasValue)
+            if (!TryGetProtocols(config, out var protocols))
             {
                 ssl.AuthenticateAsClient(host);
                 return;
             }
 
-            ssl.AuthenticateAsClient(host, new X509CertificateCollection(), allowedProtocols.Value, checkCertificateRevocation);
+            ssl.AuthenticateAsClient(host, new X509CertificateCollection(), protocols, config.CheckCertificateRevocation);
+        }
+
+        /// <summary>The protocols to pass, when the handshake needs the overload that takes them.</summary>
+        internal static bool TryGetProtocols(ConfigurationOptions config, out SslProtocols protocols)
+        {
+            if (config.SslProtocols is { } configured)
+            {
+                protocols = configured;
+                return true;
+            }
+
+            protocols = SslProtocols.None; // the platform's choice, as the one-argument overload makes
+            return config.IsCheckCertificateRevocationRequested;
         }
 
         /// <summary>

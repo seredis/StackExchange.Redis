@@ -67,6 +67,11 @@ public readonly struct TlsOptions
     /// Whether the certificate revocation list should be checked during authentication; corresponds to
     /// <see cref="ConfigurationOptions.CheckCertificateRevocation"/>.
     /// </summary>
+    /// <remarks>
+    /// The configured value, which is <see langword="true"/> unless set otherwise. The library's own handshake applies
+    /// it only when <see cref="SslProtocols"/> is set or the value was set explicitly; see
+    /// <see cref="ConfigurationOptions.CheckCertificateRevocation"/>.
+    /// </remarks>
     public bool CheckCertificateRevocation => _options?.CheckCertificateRevocation ?? false;
 
     /// <summary>

@@ -509,11 +509,31 @@ namespace StackExchange.Redis
         /// <summary>
         /// A Boolean value that specifies whether the certificate revocation list is checked during authentication.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>Left unset, revocation is checked only when <see cref="SslProtocols"/> is also set.</b> That has been the
+        /// behaviour of every version, despite this property reading <see langword="true"/> by default: a connection
+        /// with no <see cref="SslProtocols"/> has never checked revocation, and still does not unless asked.
+        /// </para>
+        /// <para>
+        /// Set it explicitly - here, or <c>checkCertificateRevocation=true</c> in a configuration string - and it applies
+        /// whether or not <see cref="SslProtocols"/> is set. On .NET Framework, an explicit <see langword="true"/> with no
+        /// <see cref="SslProtocols"/> needs 4.7 or later, which is where "let the platform choose the protocol" arrived.
+        /// </para>
+        /// <para>
+        /// Neither applies when <c>SslClientAuthenticationOptions</c> (on .NET) supplies options: those carry their own
+        /// revocation mode.
+        /// </para>
+        /// </remarks>
         public bool CheckCertificateRevocation
         {
             get => HasValue(OptionFlags.CheckCertificateRevocationHasValue) ? IsSet(OptionFlags.CheckCertificateRevocationValue) : Defaults.CheckCertificateRevocation;
             set => SetBooleanWithValue(OptionFlags.CheckCertificateRevocationHasValue, OptionFlags.CheckCertificateRevocationValue, value);
         }
+
+        /// <summary>Whether <see cref="CheckCertificateRevocation"/> was explicitly set to <see langword="true"/>, as opposed to defaulting to it.</summary>
+        internal bool IsCheckCertificateRevocationRequested
+            => HasValue(OptionFlags.CheckCertificateRevocationHasValue) && IsSet(OptionFlags.CheckCertificateRevocationValue);
 
         /// <summary>
         /// A Boolean value that specifies whether to use per-command validation of strict protocol validity.

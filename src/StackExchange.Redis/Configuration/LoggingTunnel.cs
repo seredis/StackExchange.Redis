@@ -445,10 +445,10 @@ public abstract class LoggingTunnel : Tunnel
         }
         else
         {
-            await ssl.AuthenticateAsClientAsync(host, _options.SslProtocols, _options.CheckCertificateRevocation).ForAwait();
+            await ssl.AuthenticateAsClientAsync(host, _options).ForAwait();
         }
 #else
-        await ssl.AuthenticateAsClientAsync(host, _options.SslProtocols, _options.CheckCertificateRevocation).ForAwait();
+        await ssl.AuthenticateAsClientAsync(host, _options).ForAwait();
 #endif
         return ssl;
     }

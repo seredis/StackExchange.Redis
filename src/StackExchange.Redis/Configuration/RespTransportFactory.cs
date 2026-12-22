@@ -453,10 +453,10 @@ namespace StackExchange.Redis
                     }
                     else
                     {
-                        await ssl.AuthenticateAsClientAsync(host!, config.SslProtocols, config.CheckCertificateRevocation).ConfigureAwait(false);
+                        await ssl.AuthenticateAsClientAsync(host!, config).ConfigureAwait(false);
                     }
 #else
-                    await ssl.AuthenticateAsClientAsync(host!, config.SslProtocols, config.CheckCertificateRevocation).ConfigureAwait(false);
+                    await ssl.AuthenticateAsClientAsync(host!, config).ConfigureAwait(false);
 #endif
                 }
 
@@ -522,7 +522,7 @@ namespace StackExchange.Redis
                     return;
                 }
 #endif
-                ssl.AuthenticateAsClient(host, config.SslProtocols, config.CheckCertificateRevocation);
+                ssl.AuthenticateAsClient(host, config);
             }
         }
 
