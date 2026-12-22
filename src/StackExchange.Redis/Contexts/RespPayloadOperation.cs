@@ -18,6 +18,9 @@ namespace StackExchange.Redis
     {
         /// <summary>The operation's diagnostics, whose <c>HostState</c> holds the profiling record.</summary>
         ref RespOperationDiagnostics Diagnostics { get; }
+
+        /// <summary>The request as rendered, read only while the profile is started: before it is handed to a connection.</summary>
+        ReadOnlyMemory<byte> ProfiledRequest { get; }
     }
 
     /// <summary>An operation whose result is the reply frame itself.</summary>
@@ -286,6 +289,9 @@ namespace StackExchange.Redis
         /// error is a far better trade than carrying a key on every operation ever issued.
         /// </para>
         /// </remarks>
+        /// <inheritdoc/>
+        ReadOnlyMemory<byte> IProfiledOperation.ProfiledRequest => RequestForDiagnostics;
+
         internal string CommandAndKey
         {
             get

@@ -99,6 +99,22 @@ namespace StackExchange.Redis.Caching
         /// </remarks>
         internal void Forget(string script) => _entries.TryRemove(script, out _);
 
+        /// <summary>The script whose hash this is, if it is held; for profiling, which reports the text of an EVALSHA.</summary>
+        /// <param name="hash">The SHA1 the request named.</param>
+        /// <remarks>
+        /// A scan, deliberately: it only runs for a profiled EVALSHA, and a reverse index would cost every
+        /// application that never profiles memory for every script it runs.
+        /// </remarks>
+        internal string? FindScript(string hash)
+        {
+            foreach (var pair in _entries)
+            {
+                if (string.Equals(pair.Value.Hash, hash, StringComparison.OrdinalIgnoreCase)) return pair.Key;
+            }
+
+            return null;
+        }
+
         private Entry Render(RespContext context, string script)
         {
             Interlocked.Increment(ref _rendered);

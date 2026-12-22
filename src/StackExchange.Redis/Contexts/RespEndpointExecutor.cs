@@ -1439,6 +1439,7 @@ namespace StackExchange.Redis
                 operation.Database,
                 operation.Diagnostics.CreatedDateTime,
                 operation.Diagnostics.CreatedTimestamp);
+            profile.CopyRequestFrom(previous); // the same request, re-sent
             profile.SetEnqueued(null);
             operation.Profile = profile;
         }
