@@ -582,6 +582,26 @@ namespace StackExchange.Redis
         internal virtual bool Transactional => false;
 
         /// <summary>
+        /// Whether a multi-key read whose keys hash to different cluster slots may be sent as one request per slot,
+        /// with the replies put back together, rather than refused as cross-slot.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// True only where each part can be routed on its own: the multiplexer's router, while it routes by slot.
+        /// Everything that pins or queues says no by default - a transaction (one atomic <c>MULTI</c>/<c>EXEC</c>,
+        /// which must stay single-slot), a batch (its parts would complete only when it is executed), a lease or an
+        /// endpoint-pinned context (one node serves only its own slots) - and so keeps today's cross-slot error.
+        /// Outside a cluster nothing routes by slot and the request is sent whole, as before.
+        /// </para>
+        /// <para>
+        /// Split by <b>slot</b>, not by node: the server answers <c>CROSSSLOT</c> for keys in different slots
+        /// even when one node serves them all. (The original Azure Cache for Redis once accepted that case; nothing
+        /// current does, so there is no "same node" shortcut to take.)
+        /// </para>
+        /// </remarks>
+        internal virtual bool SplitsCrossSlot => false;
+
+        /// <summary>
         /// Write a <b>preamble</b> immediately before a request, on the same connection and with nothing
         /// interleaved.
         /// </summary>

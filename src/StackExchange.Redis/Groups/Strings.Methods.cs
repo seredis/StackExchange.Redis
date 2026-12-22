@@ -69,12 +69,90 @@ public static partial class Strings
     /// stays valid until the lease is disposed. The array shape the old surface still needs lives on
     /// the internal <c>GetArray</c> sibling, which pays one <c>AsRedisValue</c> per element.
     /// </para>
+    /// <para>
+    /// <b>Keys in different cluster slots</b> are read with one <c>MGET</c> per slot, sent together, and the values
+    /// come back in the order the keys were given. Keys that share a slot (all of them, with a common hash tag) are
+    /// one <c>MGET</c>, as before. A read split this way is not one atomic snapshot, and if any part fails the whole
+    /// call fails. Inside a transaction, a batch, or a context pinned to one server, keys in different slots are
+    /// still refused, as they always were.
+    /// </para>
     /// </remarks>
     public static ValueTask<ReadOnlyLease<RespValue>> GetAsync(this RedisStrings strings, ReadOnlySpan<RedisKey> keys, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
-        => keys.IsEmpty
-            ? new ValueTask<ReadOnlyLease<RespValue>>(ReadOnlyLease<RespValue>.Empty)
-            : strings.Context.SendAsync(
-                $"{RedisCommand.MGET}{keys}", flags, RespHandlers.ValueWindowHandler.Lease, cancellationToken: cancellationToken);
+    {
+        if (keys.IsEmpty) return new ValueTask<ReadOnlyLease<RespValue>>(ReadOnlyLease<RespValue>.Empty);
+
+        // the slot is folded while the keys are written, so "is there a second slot?" costs nothing extra; the
+        // usual answer is no, and then this is the same single request as ever
+        var context = strings.Context;
+        var frame = context.Render($"{RedisCommand.MGET}{keys}");
+        if (RespSlotSplit.ShouldSplit(context, frame.Slot))
+        {
+            frame.Dispose();
+            return GetCrossSlotAsync(context, keys, flags, cancellationToken);
+        }
+
+        return context.SendAsync(ref frame, flags, RespHandlers.ValueWindowHandler.Lease, cancellationToken);
+    }
+
+    /// <summary>MGET across slots: one request per slot, the parts' values put back in the caller's order.</summary>
+    private static ValueTask<ReadOnlyLease<RespValue>> GetCrossSlotAsync(RespContext context, ReadOnlySpan<RedisKey> keys, CommandFlags flags, CancellationToken cancellationToken)
+    {
+        var groups = RespSlotSplit.Group(context, keys);
+        var send = context.NonBlocking();
+        var pending = new ValueTask<ReadOnlyLease<RespValue>>[groups.Count];
+        int started = 0;
+        try
+        {
+            for (; started < pending.Length; started++)
+            {
+                pending[started] = send.SendAsync(
+                    $"{RedisCommand.MGET}{new ReadOnlySpan<RedisKey>(groups.Keys[started])}", flags, RespHandlers.ValueWindowHandler.Lease, cancellationToken);
+            }
+        }
+        catch
+        {
+            RespSlotSplit.Abandon(pending, started, ReleaseLease);
+            throw;
+        }
+
+        return RespSlotSplit.Complete(context, CombineAsync(pending, groups, keys.Length));
+
+        static async ValueTask<ReadOnlyLease<RespValue>> CombineAsync(
+            ValueTask<ReadOnlyLease<RespValue>>[] pending, RespSlotSplit.Groups groups, int count)
+            => Merge(await RespSlotSplit.GatherAsync(pending, ReleaseLease).ConfigureAwait(false), groups, count);
+
+        // the values are windows into each part's reply, so the parts stay alive until the combined lease is
+        // disposed, and are released with it
+        static ReadOnlyLease<RespValue> Merge(ReadOnlyLease<RespValue>[] parts, RespSlotSplit.Groups groups, int count)
+        {
+            var result = ReadOnlyLease<RespValue>.Rent(count, null, out var target, new RespSlotSplit.LeaseSet<RespValue>(parts));
+            try
+            {
+                for (int g = 0; g < parts.Length; g++)
+                {
+                    var values = parts[g].Span;
+                    var positions = groups.Positions[g];
+                    if (values.Length != positions.Length) ThrowPartLength();
+                    for (int j = 0; j < positions.Length; j++)
+                    {
+                        target[positions[j]] = values[j];
+                    }
+                }
+
+                return result;
+            }
+            catch
+            {
+                result.Dispose();
+                throw;
+            }
+        }
+    }
+
+    private static readonly Action<ReadOnlyLease<RespValue>> ReleaseLease = static lease => lease.Dispose();
+
+    [DoesNotReturn]
+    private static void ThrowPartLength() => throw new RespException("MGET returned a different number of values than keys.");
 
     /// <summary>MGET, as an array, for the old <c>IDatabase</c> surface.</summary>
     /// <param name="strings">The string command group.</param>
@@ -98,10 +176,62 @@ public static partial class Strings
     /// </para>
     /// </remarks>
     internal static ValueTask<RedisValue[]> GetArray(this RedisStrings strings, ReadOnlySpan<RedisKey> keys, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
-        => keys.IsEmpty
-            ? new ValueTask<RedisValue[]>(Array.Empty<RedisValue>())
-            : strings.Context.SendAsync(
-                $"{RedisCommand.MGET}{keys}", flags, RespHandlers.Values, cancellationToken: cancellationToken);
+    {
+        if (keys.IsEmpty) return new ValueTask<RedisValue[]>(Array.Empty<RedisValue>());
+
+        // as GetAsync: one request unless the keys span slots and the context can route each part
+        var context = strings.Context;
+        var frame = context.Render($"{RedisCommand.MGET}{keys}");
+        if (RespSlotSplit.ShouldSplit(context, frame.Slot))
+        {
+            frame.Dispose();
+            return GetArrayCrossSlotAsync(context, keys, flags, cancellationToken);
+        }
+
+        return context.SendAsync(ref frame, flags, RespHandlers.Values, cancellationToken);
+    }
+
+    /// <summary>As <c>GetCrossSlotAsync</c>, for the array the old surface returns.</summary>
+    private static ValueTask<RedisValue[]> GetArrayCrossSlotAsync(RespContext context, ReadOnlySpan<RedisKey> keys, CommandFlags flags, CancellationToken cancellationToken)
+    {
+        var groups = RespSlotSplit.Group(context, keys);
+        var send = context.NonBlocking();
+        var pending = new ValueTask<RedisValue[]>[groups.Count];
+        int started = 0;
+        try
+        {
+            for (; started < pending.Length; started++)
+            {
+                pending[started] = send.SendAsync(
+                    $"{RedisCommand.MGET}{new ReadOnlySpan<RedisKey>(groups.Keys[started])}", flags, RespHandlers.Values, cancellationToken);
+            }
+        }
+        catch
+        {
+            RespSlotSplit.Abandon(pending, started, null);
+            throw;
+        }
+
+        return RespSlotSplit.Complete(context, CombineAsync(pending, groups, keys.Length));
+
+        static async ValueTask<RedisValue[]> CombineAsync(ValueTask<RedisValue[]>[] pending, RespSlotSplit.Groups groups, int count)
+        {
+            var parts = await RespSlotSplit.GatherAsync(pending, null).ConfigureAwait(false);
+            var result = new RedisValue[count];
+            for (int g = 0; g < parts.Length; g++)
+            {
+                var values = parts[g];
+                var positions = groups.Positions[g];
+                if (values.Length != positions.Length) ThrowPartLength();
+                for (int j = 0; j < positions.Length; j++)
+                {
+                    result[positions[j]] = values[j];
+                }
+            }
+
+            return result;
+        }
+    }
 
     /// <summary>GET, retaining the payload as a <see cref="ReadOnlyLease{T}"/> rather than a value.</summary>
     /// <param name="strings">The string command group.</param>

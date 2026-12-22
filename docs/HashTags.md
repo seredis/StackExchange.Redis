@@ -18,6 +18,12 @@ Multi-key operations
 Operations that involve multiple keys (`MSET`, `SUNIONSTORE`, etc - or `MULTI`/`EXEC` batches) typically require *all* the keys
 they touch to be in the same slot, because they cannot span nodes. An attempted multi-slot operation is rejected with a `CROSSSLOT` error.
 
+The exception is `MGET` (`StringGet` with several keys, or `db.Strings.GetAsync(keys)`): when its keys are in different slots, the
+client sends one `MGET` per slot, all at once, and puts the values back in the order you asked for them. Keys in the same slot
+still go in one request, so hash tags are still the cheapest way to read related keys together. A read split like this is not
+one atomic snapshot, and if any part fails the whole call fails. Inside a transaction, a batch, or a connection lease, keys in
+different slots are refused as before.
+
 Hash tags
 ---
 

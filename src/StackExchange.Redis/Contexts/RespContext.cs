@@ -122,6 +122,13 @@ namespace StackExchange.Redis
         /// <summary>Whether sends through this context complete before they return; see <see cref="Blocking"/>.</summary>
         internal bool IsBlocking { get; }
 
+        /// <summary>A copy of this context whose sends do not block; the opposite of <see cref="Blocking"/>.</summary>
+        /// <remarks>
+        /// For a command that is several requests at once (a cross-slot <c>MGET</c>): sent blocking, they would go
+        /// one round trip after another. The caller starts them all through this, and blocks once for the lot.
+        /// </remarks>
+        internal RespContext NonBlocking() => IsBlocking ? WithoutService(typeof(BlockingService)) : this;
+
         /// <summary>The marker <see cref="Blocking"/> adds; a service, so it composes with everything else.</summary>
         private sealed class BlockingService
         {

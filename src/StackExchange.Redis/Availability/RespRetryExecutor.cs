@@ -124,6 +124,10 @@ internal sealed class RespRetryExecutor : RespExecutorBase
     internal override bool Transactional => _inner.Transactional;
 
     /// <inheritdoc/>
+    /// <remarks>Forwarded: each part is sent through this executor, so each part is retried on its own.</remarks>
+    internal override bool SplitsCrossSlot => _inner.SplitsCrossSlot;
+
+    /// <inheritdoc/>
     /// <remarks>Whenever the executor underneath can: the loop itself blocks happily.</remarks>
     internal override bool CanSendBlocking => _inner.CanSendBlocking;
 

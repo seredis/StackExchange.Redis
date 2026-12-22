@@ -57,7 +57,7 @@ The cache works below the API surface, so it applies the same way to:
 - read-only scripts - `EVAL_RO` / `EVALSHA_RO` - on the keys they declare (see [Scripts](#scripts));
 - "not found": a nil reply is cached like any other, so a missing key does not cost a round trip every time.
 
-A multi-key read such as `MGET a b c` is one entry; a change to any of its keys invalidates it.
+A multi-key read such as `MGET a b c` is one entry; a change to any of its keys invalidates it. In a cluster, an `MGET` whose keys span slots is sent as one `MGET` per slot, and each of those is its own entry.
 
 **Never cached:**
 

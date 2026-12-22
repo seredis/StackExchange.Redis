@@ -100,6 +100,9 @@ namespace StackExchange.Redis
         internal override bool Transactional => _active() is { Transactional: true };
 
         /// <inheritdoc/>
+        internal override bool SplitsCrossSlot => _active() is { SplitsCrossSlot: true };
+
+        /// <inheritdoc/>
         public override ValueTask<RespPayload> SendAsync(
             RespRequest preamble,
             RespRequest request,

@@ -365,7 +365,22 @@ namespace StackExchange.Redis
             var empty = queue is null || queue.Count == 0;
             if (empty && conditions is null) return true; // an empty transaction trivially succeeds
 
-            var target = _inner.ResolveForSlot(SlotOf(queue), RedisCommand.MULTI, RoutingFlags(flags, queue));
+            RespExecutorBase? target;
+            try
+            {
+                target = _inner.ResolveForSlot(SlotOf(queue), RedisCommand.MULTI, RoutingFlags(flags, queue));
+            }
+            catch (Exception ex)
+            {
+                // refused before anything was written - commands in more than one slot, most often. The queued
+                // commands are owed that answer too; escaping from here left each of them to time out
+                if (queue is not null)
+                {
+                    foreach (var (operation, token) in queue) operation.TrySetException(token, ex, definite: true);
+                }
+
+                throw;
+            }
 
             // waits for a connection rather than declining when one is merely not up yet; a transaction
             // that arrived before the first connect is early, not unservable

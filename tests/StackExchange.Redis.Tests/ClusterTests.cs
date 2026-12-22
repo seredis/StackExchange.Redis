@@ -862,8 +862,23 @@ public class ClusterTests(ITestOutputHelper output, SharedConnectionFixture fixt
 
         await using var conn = Create();
 
-        var ex = Assert.Throws<RedisCommandException>(() => GetDatabase(conn, 0).StringGet(keys));
+        // EXISTS is not split: counting across slots is not one answer the server can give
+        var ex = Assert.Throws<RedisCommandException>(() => GetDatabase(conn, 0).KeyExists(keys));
         Assert.Contains("Multi-key operations must involve a single slot", ex.Message);
+    }
+
+    [Fact]
+    public async Task MultiKeyGetIsSplitBySlot()
+    {
+        var keys = InventKeys(); // spans many slots; see GroupedQueriesWork
+
+        await using var conn = Create();
+        var db = GetDatabase(conn, 0);
+
+        // MGET is the exception: one request per slot, the values back in the order asked
+        var values = db.StringGet(keys);
+        Assert.Equal(keys.Length, values.Length);
+        Assert.Equal(values, await db.StringGetAsync(keys));
     }
 
     private static RedisKey[] InventKeys()

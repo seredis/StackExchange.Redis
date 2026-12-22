@@ -426,7 +426,18 @@ namespace StackExchange.Redis
             // BY SLOT, not by "anywhere": the group was formed by slot precisely so it could be routed to
             // the node that owns it. Resolving with no key sent every group to whichever node answered
             // first, which in a cluster is a MOVED for any group whose keys live elsewhere.
-            var target = _inner.ResolveForSlot(group[0].Operation.Slot, RedisCommand.NONE, CommandFlags.None);
+            RespExecutorBase? target;
+            try
+            {
+                target = _inner.ResolveForSlot(group[0].Operation.Slot, RedisCommand.NONE, CommandFlags.None);
+            }
+            catch (Exception ex)
+            {
+                // refused before anything was written - a cross-slot command, most often. Every element is owed
+                // that answer: escaping from here left them all to time out, and the groups after this one unsent
+                foreach (var (operation, token) in group) operation.TrySetException(token, ex, definite: true);
+                return true;
+            }
 
             // waits for a connection, and for any write claim to clear, rather than declining. A batch
             // that arrived before the first connect completed is EARLY, not unservable, and failing it

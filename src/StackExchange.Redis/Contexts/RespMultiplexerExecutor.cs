@@ -236,6 +236,9 @@ namespace StackExchange.Redis
         /// <inheritdoc cref="Accumulates"/>
         internal override bool Transactional => false;
 
+        /// <inheritdoc/>
+        internal override bool SplitsCrossSlot => _topology.RoutesBySlot;
+
         /// <inheritdoc cref="CanWritePreamble"/>
         public override ValueTask<RespPayload> SendAsync(
             RespRequest preamble,
