@@ -609,7 +609,8 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
         await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
         Assert.True(erroring.LegacyQueries > 0, "the erroring sentinel was not asked get-master-addr-by-name");
         Assert.True(Volatile.Read(ref replies) > 1, "the current sentinel was asked only once: the stale answer was never rejected");
-        Assert.Equal([NewNodeC], ConnectedPrimaries(conn));
+        // the primary is asserted once the correction has settled, not straight after connect: on a loaded run
+        // no connected primary has been seen at that point, and the claim here is where it ends, not how fast
         await UntilAsync(() => conn.sentinelPrimaryReconnectTimer is null, "connect left a timer");
         Assert.Equal([NewNodeC], ConnectedPrimaries(conn));
     }

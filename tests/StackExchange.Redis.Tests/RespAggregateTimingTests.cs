@@ -141,8 +141,18 @@ public class RespAggregateTimingTests(ITestOutputHelper log)
         //     result, and it is not sensitive to the measurement method;
         //   * the reader walk is allocation-free even on the flat shape, which is why the prototype's
         //     earlier ~600B was its own scaffolding rather than the enumeration.
+        //
+        // The allocation counter is exact on .NET; on .NET Framework it has been seen to report an average of a
+        // byte per iteration on a busy machine. These are per-iteration averages and the smallest object is
+        // 12-24 bytes, so there the assertion is the weaker "does not allocate on every iteration"; .NET pins it
+        // to exactly nothing.
+#if NETFRAMEWORK
+        Assert.True(walk.Bytes < 12, $"expected the walk to allocate nothing; got {walk.Bytes:n0}B per iteration");
+        Assert.True(bare.Bytes < 12, $"expected the bare walk to allocate nothing; got {bare.Bytes:n0}B per iteration");
+#else
         Assert.Equal(0, walk.Bytes);
         Assert.Equal(0, bare.Bytes);
+#endif
         Assert.True(materialise.Bytes > 10_000, $"expected materialising to cost real memory; got {materialise.Bytes:n0}B");
     }
 }

@@ -144,8 +144,17 @@ public class OrdinaryClosureTests(ITestOutputHelper log)
             await conn.GetSubscriber().SubscribeAsync(RedisChannel.Literal(nameof(OrdinaryClosureTests)), (_, _) => { });
             var endpoint = Assert.Single(conn.GetEndPoints());
 
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            // run for a fixed time, then on until the race has had enough traffic to mean something: on a loaded
+            // machine, two seconds of reconnecting can leave too few completed commands to count as a test
+            using var cts = new CancellationTokenSource();
             var token = cts.Token;
+            var minimum = DateTime.UtcNow.AddSeconds(2);
+            var maximum = DateTime.UtcNow.AddSeconds(30);
+            bool KeepGoing()
+            {
+                var now = DateTime.UtcNow;
+                return now < maximum && (now < minimum || kills <= 10 || Volatile.Read(ref ops) <= 100);
+            }
 
             // concurrent callers, so there is always something in flight (and queued) when a connection goes
             var writers = Enumerable.Range(0, 8).Select(i => Task.Run(async () =>
@@ -172,7 +181,7 @@ public class OrdinaryClosureTests(ITestOutputHelper log)
             })).ToArray();
 
             // ...while connections close under them: alternately from the server's end, and from the client's
-            while (!token.IsCancellationRequested)
+            while (KeepGoing())
             {
                 if ((kills++ & 1) == 0)
                 {
@@ -182,16 +191,10 @@ public class OrdinaryClosureTests(ITestOutputHelper log)
                 {
                     conn.GetServer(endpoint).SimulateConnectionFailure(SimulatedFailureType.All);
                 }
-                try
-                {
-                    await Task.Delay(25, token);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
+                await Task.Delay(25);
             }
 
+            cts.Cancel();
             await Task.WhenAll(writers);
 
             // and the connection still works afterwards: closures are recovered from, not just survived. The last

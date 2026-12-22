@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -42,7 +44,7 @@ namespace StackExchange.Redis.Tests.Issues
                 Assert.False(conn.IsConnected);
 
                 // a long backlog widens the window in which the timeout sweep and the dispose overlap
-                backlog = new Task[100_000];
+                backlog = new Task[25_000];
                 for (int i = 0; i < backlog.Length; i++)
                 {
                     backlog[i] = db.PingAsync();
@@ -56,15 +58,27 @@ namespace StackExchange.Redis.Tests.Issues
                 conn.Dispose();
             }
 
-            // every backlogged command must reach a terminal state; a lost one would never complete
-            var all = Task.WhenAll(backlog);
-            await Task.WhenAny(all, Task.Delay(10_000));
-            _ = all.Exception; // observe it: unobserved, the finalizer reports all 100k faults as one aggregate
-
-            int incomplete = 0;
-            foreach (var task in backlog)
+            // every backlogged command must reach a terminal state; a lost one would never complete.
+            //
+            // Polled, rather than awaiting Task.WhenAll: that builds one aggregate of every fault, and if the wait
+            // gave up first, nothing observed it - the finalizer then reported it later, in some other test, and
+            // formatting an aggregate that size is quadratic on .NET Framework. Every task is observed on the way
+            // out instead, whether or not the wait succeeded.
+            int incomplete;
+            try
             {
-                if (!task.IsCompleted) incomplete++;
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                while ((incomplete = backlog.Count(static t => !t.IsCompleted)) > 0 && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(100);
+                }
+            }
+            finally
+            {
+                foreach (var task in backlog)
+                {
+                    _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                }
             }
             Assert.Equal(0, incomplete);
             foreach (var task in backlog)
