@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using OpenTelemetry;
 using OpenTelemetry.Trace;
+using StackExchange.Redis.KeyspaceIsolation;
 using Xunit;
 
 namespace StackExchange.Redis.Tests;
@@ -49,6 +50,54 @@ public class OpenTelemetryContribTests(ITestOutputHelper log)
         Assert.Contains(spans, span => Statement(span) is { } statement
             && statement.StartsWith("EVAL", StringComparison.Ordinal)
             && statement.EndsWith(Script, StringComparison.Ordinal));
+    }
+
+    // the field and property the contrib reads, by reflection, to name each span; read the same way here, so the
+    // cases the spans cannot easily show are pinned against the same contract
+    [Fact]
+    public async Task CommandAndKeyNamesTheFirstKey()
+    {
+        // a real server: the in-process one does not implement every command used here
+        await using var conn = await ConnectAsync(TestConfig.Current.PrimaryServerAndPort);
+        var db = conn.GetDatabase();
+        var session = new Profiling.ProfilingSession();
+        conn.RegisterProfiler(() => session);
+
+        await db.StringGetAsync("single");
+        await db.StringGetAsync(["m1", "m2", "m3", "m4"]); // more than two keys: the bitmap form
+        await db.StringGetAsync(Enumerable.Range(0, 70).Select(i => (RedisKey)("t" + i)).ToArray()); // past 62 arguments
+        await Ignore(db.StringBitOperationAsync(Bitwise.And, "otel:dest", "otel:src1", "otel:src2")); // BITOP AND dest ...: the first argument is not a key
+        await db.WithKeyPrefix("p:").StringGetAsync("prefixed");
+        await conn.GetSubscriber().PublishAsync(RedisChannel.Literal("news"), "hello"); // a channel, reported as v3 did
+        await db.PingAsync(); // no key at all
+
+        var batch = db.CreateBatch(); // copied into the operation's own buffer; the key marks must survive that
+        var batched = batch.StringSetAsync("otel:batched", "v");
+        batch.Execute();
+        await batched;
+
+        var reported = session.FinishProfiling().Select(CommandAndKey).ToList();
+        foreach (var line in reported) log.WriteLine(line ?? "(none)");
+
+        Assert.Contains("GET single", reported);
+        Assert.Contains("MGET m1", reported);
+        Assert.Contains("MGET t0", reported);
+        Assert.Contains("BITOP otel:dest", reported);
+        Assert.Contains("GET p:prefixed", reported);
+        Assert.Contains("PUBLISH news", reported);
+        Assert.Contains("PING", reported);
+        Assert.Contains("SET otel:batched", reported);
+
+        static async Task Ignore(Task task)
+        {
+            try { await task; } catch (RedisServerException) { } // the reply does not matter; the profile does
+        }
+    }
+
+    private static string? CommandAndKey(Profiling.IProfiledCommand command)
+    {
+        var message = command.GetType().GetField("Message", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(command);
+        return message?.GetType().GetProperty("CommandAndKey")?.GetValue(message) as string;
     }
 
     private static async Task<ConnectionMultiplexer> ConnectAsync(string configuration)

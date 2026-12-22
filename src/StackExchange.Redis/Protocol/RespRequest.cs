@@ -116,6 +116,9 @@ namespace StackExchange.Redis.Protocol
         /// <inheritdoc cref="RespRequestFrame.KeyCount" path="/remarks"/>
         public int KeyCount => RespRequestFrame.KeyCountOf(_keyMarks);
 
+        /// <summary>The key marks, relative to the start of <see cref="Span"/>; see <see cref="RespRequestFrame.RebaseKeyMarks"/>.</summary>
+        internal ulong RelativeKeyMarks => RespRequestFrame.RebaseKeyMarks(_keyMarks, _offset);
+
         /// <summary>Recover the key payloads; see <see cref="RespRequestFrame.TryGetKeys"/>.</summary>
         /// <param name="target">Receives the ranges; size it from <see cref="KeyCount"/>.</param>
         public int TryGetKeys(scoped Span<KeyRange> target)

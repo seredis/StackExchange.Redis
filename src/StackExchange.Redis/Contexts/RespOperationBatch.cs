@@ -230,6 +230,7 @@ namespace StackExchange.Redis
             operation.Attach(request.Span, request.Flags, cancellationToken, request.Prefix, RequestBufferPool);
             operation.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;
             operation.Slot = request.Slot;
+            operation.KeyMarks = request.RelativeKeyMarks;
             operation.Database = Database; // read if it is ever re-sent on its own, after a redirect
             operation.Command = request.Command; // identity, for the profiling record (#2175) and diagnostics
 
@@ -295,6 +296,7 @@ namespace StackExchange.Redis
             body.Attach(request.Span, request.Flags, cancellationToken, request.Prefix, RequestBufferPool);
             body.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;
             body.Slot = request.Slot;
+            body.KeyMarks = request.RelativeKeyMarks;
             body.Database = Database;
 
             lock (_sync)

@@ -21,6 +21,9 @@ namespace StackExchange.Redis
 
         /// <summary>The request as rendered, read only while the profile is started: before it is handed to a connection.</summary>
         ReadOnlyMemory<byte> ProfiledRequest { get; }
+
+        /// <summary>Which arguments of <see cref="ProfiledRequest"/> are keys, relative to its start.</summary>
+        ulong ProfiledKeyMarks { get; }
     }
 
     /// <summary>An operation whose result is the reply frame itself.</summary>
@@ -263,6 +266,13 @@ namespace StackExchange.Redis
         /// </remarks>
         internal int Slot { get; set; } = ServerSelectionStrategy.NoSlot;
 
+        /// <summary>Which arguments of the request are keys, relative to its start; for the profiling record.</summary>
+        /// <remarks>
+        /// Carried, rather than read off a frame, because a batched or transacted command is profiled when its
+        /// run is written, long after the frame it was rendered from has gone. See <c>StackExchange.Redis.Message</c>.
+        /// </remarks>
+        internal ulong KeyMarks { get; set; }
+
         /// <summary>Which database this command belongs to, or <c>-1</c> when it belongs to none.</summary>
         /// <remarks>
         /// <b>On the operation for the same reason <see cref="Slot"/> is</b>: by the time it is written the
@@ -291,6 +301,9 @@ namespace StackExchange.Redis
         /// </remarks>
         /// <inheritdoc/>
         ReadOnlyMemory<byte> IProfiledOperation.ProfiledRequest => RequestForDiagnostics;
+
+        /// <inheritdoc/>
+        ulong IProfiledOperation.ProfiledKeyMarks => KeyMarks;
 
         internal string CommandAndKey
         {
@@ -609,6 +622,7 @@ namespace StackExchange.Redis
             ExpectsQueuedReceipt = false;
             MovedWhileQueued = null;
             Slot = ServerSelectionStrategy.NoSlot;
+            KeyMarks = 0;
 
             // the DATABASE too, and that one is a data-integrity matter rather than a tidiness one: only the
             // endpoint executor's Dispatch set it, so a batch's, a transaction's or a connection executor's

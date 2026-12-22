@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Text;
 using RESPite.Messages;
+using StackExchange.Redis.Protocol;
 
 namespace StackExchange.Redis
 {
@@ -60,43 +61,37 @@ namespace StackExchange.Redis
         /// <summary>Describe a request for profiling, from its rendered bytes.</summary>
         /// <param name="command">The command.</param>
         /// <param name="request">The request as rendered; empty when it is not available.</param>
+        /// <param name="keyMarks">Which of its arguments are keys, relative to its start, as the request builder recorded them.</param>
         /// <param name="scripts">Where an EVALSHA's script text can be found, by hash.</param>
         /// <remarks>
-        /// The first key is the first argument for nearly every command, and is what v3 reported. Scripts are
-        /// the exception: <c>EVAL script numkeys key ...</c>, so the key is the fourth element, and the script
-        /// text itself is reported separately (<see cref="RedisDatabase.ScriptEvalMessage"/>), as v3 did.
+        /// <para>
+        /// The key is the first argument the builder marked as a key - not the first argument, which for a
+        /// script is its text, for <c>CLIENT SETNAME</c> a subcommand, and so on. A command with no key reports
+        /// the bare command, as v3 did. Pub/sub reports the channel, as v3 did, although a channel is not a key.
+        /// </para>
+        /// <para>
+        /// Scripts also carry their text, reported separately (<see cref="RedisDatabase.ScriptEvalMessage"/>), as
+        /// v3 did.
+        /// </para>
         /// </remarks>
-        internal static Message Capture(RedisCommand command, ReadOnlySpan<byte> request, Caching.RespScriptCache? scripts = null)
+        internal static Message Capture(RedisCommand command, ReadOnlySpan<byte> request, ulong keyMarks, Caching.RespScriptCache? scripts = null)
         {
             byte[]? key = null;
             string? script = null;
-            var isScript = command is RedisCommand.EVAL or RedisCommand.EVALSHA or RedisCommand.EVAL_RO or RedisCommand.EVALSHA_RO;
             if (!request.IsEmpty)
             {
                 try
                 {
-                    var reader = new RespReader(request);
-                    if (reader.TryMoveNext() && reader.IsAggregate && reader.AggregateLength() >= 2
-                        && reader.TryMoveNext() // the command itself
-                        && reader.TryMoveNext() && reader.IsScalar)
+                    key = IsPubSub(command) ? ReadArgument(request, 1) : FirstKey(request, keyMarks);
+                    if (command is RedisCommand.EVAL or RedisCommand.EVAL_RO)
                     {
-                        if (!isScript)
-                        {
-                            key = reader.ReadByteArray();
-                        }
-                        else
-                        {
-                            // EVAL sends the script itself; EVALSHA only its hash, which the script cache can usually
-                            // turn back into the text v3 reported (it held the script, whichever it sent)
-                            script = command is RedisCommand.EVAL or RedisCommand.EVAL_RO
-                                ? reader.ReadString()
-                                : reader.ReadString() is { } hash ? scripts?.FindScript(hash) : null;
-                            if (reader.TryMoveNext() && reader.IsScalar && reader.TryReadInt64(out var keys) && keys > 0
-                                && reader.TryMoveNext() && reader.IsScalar)
-                            {
-                                key = reader.ReadByteArray();
-                            }
-                        }
+                        script = ReadArgument(request, 1) is { } text ? Encoding.UTF8.GetString(text) : null;
+                    }
+                    else if (command is RedisCommand.EVALSHA or RedisCommand.EVALSHA_RO)
+                    {
+                        // EVALSHA sends only the hash; the script cache can usually turn it back into the text, which
+                        // is what v3 reported (it held the script, whichever command it sent)
+                        script = ReadArgument(request, 1) is { } hash ? scripts?.FindScript(Encoding.UTF8.GetString(hash)) : null;
                     }
                 }
                 catch
@@ -107,6 +102,49 @@ namespace StackExchange.Redis
 
             if (key is { Length: 0 }) key = null;
             return script is null ? new Message(command, key) : new RedisDatabase.ScriptEvalMessage(command, key, script);
+        }
+
+        private static bool IsPubSub(RedisCommand command) => command is RedisCommand.PUBLISH or RedisCommand.SPUBLISH
+            or RedisCommand.SUBSCRIBE or RedisCommand.SSUBSCRIBE or RedisCommand.PSUBSCRIBE
+            or RedisCommand.UNSUBSCRIBE or RedisCommand.SUNSUBSCRIBE or RedisCommand.PUNSUBSCRIBE;
+
+        private static byte[]? FirstKey(ReadOnlySpan<byte> request, ulong keyMarks)
+        {
+            if (keyMarks == 0) return null;
+
+            if ((keyMarks & RespRequestFrame.OverflowFlag) == 0)
+            {
+                // one or two keys: the first one's offset, pointing at its '$'
+                var offset = (int)(keyMarks & RespRequestFrame.SlotMask);
+                if (offset <= 0 || offset >= request.Length) return null;
+                var reader = new RespReader(request.Slice(offset));
+                return reader.TryMoveNext() && reader.IsScalar ? reader.ReadByteArray() : null;
+            }
+
+            // more: a bitmap of argument indices; bit 0 is the truncation flag (argument 0 is the command)
+            var bitmap = keyMarks & ~(RespRequestFrame.OverflowFlag | RespRequestFrame.TruncatedFlag);
+            if (bitmap == 0) return null;
+            var index = 0;
+            while ((bitmap & 1) == 0)
+            {
+                bitmap >>= 1;
+                index++;
+            }
+
+            return ReadArgument(request, index);
+        }
+
+        /// <summary>The argument at <paramref name="index"/> (0 is the command), or null.</summary>
+        private static byte[]? ReadArgument(ReadOnlySpan<byte> request, int index)
+        {
+            var reader = new RespReader(request);
+            if (!reader.TryMoveNext() || !reader.IsAggregate || reader.AggregateLength() <= index) return null;
+            for (int i = 0; i <= index; i++)
+            {
+                if (!reader.TryMoveNext() || !reader.IsScalar) return null;
+            }
+
+            return reader.ReadByteArray();
         }
     }
 }

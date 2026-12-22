@@ -105,9 +105,10 @@ namespace StackExchange.Redis.Profiling
         /// <summary>Record what the request was, from its rendered bytes, while they are still the caller's.</summary>
         /// <param name="command">The command.</param>
         /// <param name="request">The request as rendered.</param>
+        /// <param name="keyMarks">Which of its arguments are keys, relative to its start.</param>
         /// <param name="scripts">Where an EVALSHA's script text can be found.</param>
-        public void SetRequest(RedisCommand command, ReadOnlySpan<byte> request, Caching.RespScriptCache? scripts)
-            => Message = StackExchange.Redis.Message.Capture(command, request, scripts);
+        public void SetRequest(RedisCommand command, ReadOnlySpan<byte> request, ulong keyMarks, Caching.RespScriptCache? scripts)
+            => Message = StackExchange.Redis.Message.Capture(command, request, keyMarks, scripts);
 
         /// <summary>For a re-send: the same request as the record it follows.</summary>
         /// <param name="previous">The record of the first send.</param>

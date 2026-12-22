@@ -1776,7 +1776,7 @@ namespace StackExchange.Redis
 
             var profile = Profiling.ProfiledCommand.NewWithContext(session, server);
             profile.SetOperation(command, flags, database, operation.Diagnostics.CreatedDateTime, operation.Diagnostics.CreatedTimestamp);
-            profile.SetRequest(command, operation.ProfiledRequest.Span, _multiplexer.ScriptCache);
+            profile.SetRequest(command, operation.ProfiledRequest.Span, operation.ProfiledKeyMarks, _multiplexer.ScriptCache);
 
             // ENQUEUED IS HERE, and it has to be set by somebody: nothing did, so EnqueuedTimeStamp stayed
             // zero and both spans either side of it were nonsense - CreationToEnqueued measured back to the

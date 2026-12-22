@@ -28,6 +28,24 @@ namespace StackExchange.Redis.Protocol
         internal const int SlotBits = 31;
         internal const ulong SlotMask = (1UL << SlotBits) - 1;
 
+        /// <summary>
+        /// Key marks made relative to the start of the request, so they still hold once its bytes are copied
+        /// somewhere else (into an operation's own buffer, say); the bitmap form is by argument index already.
+        /// </summary>
+        /// <param name="keyMarks">The marks, as recorded against the builder's buffer.</param>
+        /// <param name="start">Where the request starts in that buffer.</param>
+        internal static ulong RebaseKeyMarks(ulong keyMarks, int start)
+        {
+            if (keyMarks == 0 || (keyMarks & OverflowFlag) != 0 || start == 0) return keyMarks;
+
+            // a key never starts at the request's first byte (the command comes first), so 0 stays "no key"
+            var a = keyMarks & SlotMask;
+            var b = (keyMarks >> SlotBits) & SlotMask;
+            if (a != 0) a -= (ulong)start;
+            if (b != 0) b -= (ulong)start;
+            return a | (b << SlotBits);
+        }
+
         private byte[]? _buffer;
         private readonly int _start;
         private readonly int _length;
