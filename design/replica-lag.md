@@ -45,8 +45,12 @@ sections that follow have the detail.
    - The cost: replicas we have not dialled are not measured (see 6).
 5. **Measured on the heartbeat; routing reads a flag.** Nothing is added to the command path beyond one
    `IsEmpty` check when nothing is lagging. This is the pattern `-LOADING` suppression already uses.
-6. **Unknown counts as in date.** This core connects lazily. If unknown counted as lagging, the first
-   replica read could never reach a replica, so it would never be measured.
+6. **Unknown counts as in date, unless a cutoff is set.** This core connects lazily. If unknown counted as
+   lagging, the first replica read could never reach a replica, so it would never be measured. A caller who
+   sets `MaxReplicaFallbackLag` has said they would rather read from the primary than read stale data, and
+   for them "unknown" is the wrong default: the first read after connecting could be of any age. So with a
+   cutoff set, replicas are dialled at connect and measured before they are used, and unknown counts as
+   past the cutoff (see "With a cutoff: unknown is not trusted").
 7. **`DemandReplica` never fails because of lag.** A lagging replica can still serve, just stale, so the
    least-lagged one is used. This is unlike `-LOADING`, where the replica cannot serve at all. Failing the
    demand would turn replication lag into an outage.
@@ -340,6 +344,47 @@ Validation:
 
 The sampling interval is the heartbeat (`HeartbeatInterval`, 1 s), not a new setting.
 
+**Resolution, as the user docs state it.** The measurement is taken once per `HeartbeatInterval`, and it
+errs high by up to one interval (see "Error, and which way it goes"). So:
+
+- a healthy replica reads anywhere from 0 to one heartbeat;
+- the smallest useful `MaxReplicaLag` is about **two heartbeats**: 2 s with the default 1 s heartbeat.
+  Below that, healthy replicas cross the threshold on sampling noise alone;
+- to go lower, lower `HeartbeatInterval` as well. That sharpens the measurement at the cost of one more
+  `ROLE` per connected node per heartbeat, and it shortens the heartbeat for everything else it drives
+  (keep-alives, timeout checks).
+
+A worked example in the docs: with the default heartbeat, `maxReplicaLag=2000` is the floor and
+`maxReplicaLag=5000` is comfortable; for a 500 ms threshold, set `heartbeatInterval=250` too.
+
+#### Common configurations
+
+The two settings combine into three behaviours. The docs lead with these, rather than with the settings
+one at a time, because the second is the one people most often want and is not obvious from the names:
+
+| Want | Set |
+|---|---|
+| Prefer fresh replicas, but never move load onto the primary (the default once enabled) | `MaxReplicaLag` |
+| Never serve a `PreferReplica` read older than *X*; use the primary instead | `MaxReplicaLag = X`, `MaxReplicaFallbackLag = X` |
+| Prefer fresh replicas; tolerate somewhat stale ones; primary only past *Y* | `MaxReplicaLag = X`, `MaxReplicaFallbackLag = Y` (*Y* > *X*) |
+
+`DemandReplica` reads behave the same in all three: they are never sent to the primary (decision 7).
+
+#### What it does not promise
+
+This is a bound on how stale a replica read can be. It is not read-your-writes, and the docs say so
+alongside the settings:
+
+- **A write and a following read.** Within the threshold, a replica read can still miss a write the same
+  caller has just made. For read-your-writes, read that key from the primary (`DemandMaster`), or wait
+  for replication (`WAIT`) before reading from a replica.
+- **Reads can go backwards in time.** Successive reads can land on different in-date replicas, one
+  slightly behind the other (see "What this means for the design", point 5).
+- **It is a periodic estimate.** Lag that starts between two heartbeats is not seen until the next one;
+  a replica can serve for up to one heartbeat after it falls behind. With a cutoff set, a replica whose
+  `ROLE` is outstanding for longer than `MaxReplicaLag` is treated as lagging, which bounds that window
+  for a stalled replica.
+
 Flapping near either threshold is handled internally, with no setting: a replica is flagged above the
 threshold, and the flag clears only once it is back under about 75% of it.
 
@@ -374,11 +419,12 @@ Offsets are comparable across the whole chain:
 
 Rules when data is missing:
 
-- **No sample yet, or an endpoint we have not dialled: treated as fresh.** This core connects lazily, so
-  treating unknown as lagging would stop the first replica read from ever reaching a replica. Optionally,
-  the `ROLE` the standalone handshake already sends could seed the offset.
+- **No sample yet, or an endpoint we have not dialled: treated as fresh** (no cutoff set). This core
+  connects lazily, so treating unknown as lagging would stop the first replica read from ever reaching a
+  replica. Optionally, the `ROLE` the standalone handshake already sends could seed the offset.
 - **No primary history for the shard** (primary not connected yet, or just changed): *unknown*, and
-  treated as fresh.
+  treated as fresh (no cutoff set).
+- **With a cutoff set, unknown is treated as past it**; see below.
 - **Treated as lagging (no bound):**
   - the replica reports a state other than `connected` (`connect`, `connecting`, `sync`, `handshake`);
   - the replica's `ROLE` has been outstanding for longer than `MaxReplicaLag`. This catches a stalled
@@ -389,6 +435,26 @@ Rules when data is missing:
 - **A replica we cannot reach** is already routed around (`IsKnownDown`).
 
 Fire-and-forget, like the keep-alive: the heartbeat never waits for a reply.
+
+#### With a cutoff: unknown is not trusted
+
+When `MaxReplicaFallbackLag` is set, the caller has chosen the primary over stale data, so "unknown"
+must not mean "fresh":
+
+- **Replicas are dialled at connect**, not on first use, as the primaries are. This is what removes the
+  reason for decision 6's default: there is no longer a replica that can only be measured by first
+  being read from.
+- **The first offsets come from the handshake.** The `ROLE` the handshake sends seeds the primary's ring
+  and each replica's offset (required in this mode, optional otherwise). A replica slightly behind at
+  that instant reads as lagging until the next heartbeat; that errs the safe way.
+- **Unknown counts as past the cutoff** for `PreferReplica`: no ring for the shard, a replica not yet
+  sampled, a sample expired, or a role change that cleared the ring. Those reads go to the primary until
+  the replica has been measured, which is normally within one heartbeat.
+- **`DemandReplica` is unchanged**: unknown replicas rank after measured ones but are still used rather
+  than failing the read (decision 7).
+
+The cost is the replica connections being opened up front, and primary load during the first heartbeat
+after connect or after a failover in the shard. Both are what this caller asked for.
 
 Cost, only when the feature is on: one `ROLE` per connected primary and per connected replica, per
 heartbeat. A replica we read from was going to be sent a keep-alive anyway.
@@ -428,7 +494,7 @@ loading. `HasLagging` short-circuits the common case.
 | Flags | Pass 1 | If no fresh replica |
 |---|---|---|
 | `DemandReplica` | a fresh replica (rotation as today) | the least-lagged replica, never the primary |
-| `PreferReplica` | a fresh replica | the least-lagged replica while it is under `MaxReplicaFallbackLag` (always, when that is null); else the primary |
+| `PreferReplica` | a fresh replica | the least-lagged replica while it is under `MaxReplicaFallbackLag` (always, when that is null); else the primary. With a cutoff, an unmeasured replica counts as past it |
 | `PreferMaster` | the primary | if the primary is down: fresh replica first, then any replica |
 | `DemandMaster` | unchanged | unchanged |
 | `PreferAny` (#3390, if it lands) | rotation over the primary and the fresh replicas | the primary is always eligible, so there is no fallback question |
@@ -583,6 +649,8 @@ phase 1 of it, since both need the same `ROLE` reply.
    deployments.
 2. Routing: `DemandReplica`, `PreferReplica` (with `MaxReplicaFallbackLag`), `PreferMaster`, and
    keyless.
+   With a cutoff set, this phase also includes dialling replicas at connect and seeding from the
+   handshake, since the cutoff is not safe without them.
 
 Not planned: the health-check probe (decision 11); a separate change if it is wanted.
 
@@ -590,10 +658,12 @@ Not planned: the health-check probe (decision 11); a separate change if it is wa
 
 - **Unit:**
   - the ring and time-behind maths;
-  - the rules when data is missing;
+  - the rules when data is missing, with and without a cutoff;
   - the routing table above, using `RespTopology` with flags set directly.
 - **In-process server:** canned `ROLE` replies, including an absent replica, state `sync`, and a
   replica that never answers.
+- **With a cutoff:** a `PreferReplica` read issued immediately after connect goes to the primary until
+  the replica has been measured, and to the replica once it has.
 - **Real servers:**
   - Our compose topology has `DEBUG` disabled. Add a dedicated debug-enabled primary/replica pair
     (new ports) rather than enabling it on 6379/6380, which other tests share.
@@ -613,3 +683,6 @@ Not planned: the health-check probe (decision 11); a separate change if it is wa
 1. `DiscoverReplicas`: ship it first and on its own, or together with phase 1?
 2. The 75% hysteresis: is a fixed internal ratio fine, or should it be derived from the heartbeat
    interval?
+3. With a cutoff set, is dialling every replica at connect acceptable on a large cluster, or should it be
+   limited to the replicas of shards the caller actually reads from (which reintroduces one unknown
+   window per shard, now resolved toward the primary)?
