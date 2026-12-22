@@ -417,7 +417,17 @@ namespace StackExchange.Redis.Protocol
             // Note this is the WRITE point, not routing: a default RedisKey is perfectly valid when asking
             // "which endpoint serves no particular key", and that path never reaches here.
             if (value.IsNull) ThrowNullKey();
+            AppendKey(in value, ServerSelectionStrategy.NoSlot);
+        }
 
+        /// <summary>The key path, with the slot either folded from the bytes or already known.</summary>
+        /// <param name="value">The key; not null.</param>
+        /// <param name="knownSlot">
+        /// <see cref="ServerSelectionStrategy.NoSlot"/> to hash the written bytes and fold the result in;
+        /// otherwise the slot the caller already computed for this key, which is trusted (and checked, in DEBUG).
+        /// </param>
+        private void AppendKey(in RedisKey value, int knownSlot)
+        {
             // Both prefix mechanisms have to coexist: the context's prefix, and any prefix the key already
             // carries from a KeyPrefixed* decorator. RedisKey.WithPrefix would ALLOCATE to combine them (see
             // its "two prefixes; darn" branch) because it has to hand back a RedisKey - but we only need the
@@ -432,8 +442,50 @@ namespace StackExchange.Redis.Protocol
             var written = value.CopyTo(payload.Slice(prefix.Length));
             Debug.Assert(written == keyLength, "key length disagreed with itself");
             CommitBulk(payloadOffset, length);
-            FoldSlot(payload);
+            if (knownSlot == ServerSelectionStrategy.NoSlot)
+            {
+                FoldSlot(payload);
+            }
+            else
+            {
+                // a slot the caller computed is trusted, because a wrong one routes to the wrong node without a
+                // word; so in DEBUG - which is how the tests run - it is computed again from the bytes and compared
+                Debug.Assert(
+                    knownSlot == ServerSelectionStrategy.GetClusterSlot(payload),
+                    "the known slot disagrees with the key as written");
+                if (_context.NeedsSlots) _slot = ServerSelectionStrategy.CombineSlot(_slot, knownSlot);
+            }
+
             CountArguments();
+        }
+
+        /// <summary>
+        /// Append keys whose cluster slot is already known: written exactly as any other key - prefixed, marked,
+        /// counted - but not hashed again. See <see cref="RespSlotKeys"/>.
+        /// </summary>
+        /// <param name="value">The keys, which positions of them, and their slot.</param>
+        internal void AppendFormatted(scoped RespSlotKeys value)
+        {
+            DemandCommand();
+            var keys = value.Keys;
+            var positions = value.Positions;
+            if (positions.IsEmpty)
+            {
+                foreach (ref readonly var key in keys)
+                {
+                    if (key.IsNull) ThrowNullKey();
+                    AppendKey(in key, value.Slot);
+                }
+            }
+            else
+            {
+                foreach (var position in positions)
+                {
+                    ref readonly var key = ref keys[position];
+                    if (key.IsNull) ThrowNullKey();
+                    AppendKey(in key, value.Slot);
+                }
+            }
         }
 
         /// <summary>

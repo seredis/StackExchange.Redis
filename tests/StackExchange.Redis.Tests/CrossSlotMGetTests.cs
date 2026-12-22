@@ -23,18 +23,19 @@ public class CrossSlotMGetUnitTests(ITestOutputHelper log)
     // "a" and "{a}x" share a slot; "b" and "c" each have their own
     private static readonly RedisKey[] Keys = ["a", "b", "{a}x", "c"];
 
+    // the parts go in slot order: b (3300), c (7365), then a and {a}x (15495)
     private static readonly string[] Replies =
     [
-        "*2\r\n$2\r\nva\r\n$-1\r\n", // a, {a}x
         "*1\r\n$2\r\nvb\r\n", // b
         "*1\r\n$2\r\nvc\r\n", // c
+        "*2\r\n$2\r\nva\r\n$-1\r\n", // a, {a}x
     ];
 
     private static readonly string[] Frames =
     [
-        "*3|$4|MGET|$1|a|$4|{a}x|",
         "*2|$4|MGET|$1|b|",
         "*2|$4|MGET|$1|c|",
+        "*3|$4|MGET|$1|a|$4|{a}x|",
     ];
 
     [Fact]
