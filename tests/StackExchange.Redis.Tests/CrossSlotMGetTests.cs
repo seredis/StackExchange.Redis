@@ -1,7 +1,10 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using StackExchange.Redis.KeyspaceIsolation;
+using StackExchange.Redis.Protocol;
 using Xunit;
 
 namespace StackExchange.Redis.Tests;
@@ -133,6 +136,87 @@ public class CrossSlotMGetUnitTests(ITestOutputHelper log)
 
         Assert.Contains("boom", ex.Message);
         Assert.Equal(3, executor.Sent.Count); // every part was sent, and every part was awaited
+    }
+
+    /// <summary>
+    /// Routes by slot, and answers the parts in a staged order: the first at once, the second only if never cancelled,
+    /// the rest when <see cref="Late"/> is released - as a request already written still gets its reply.
+    /// </summary>
+    private sealed class StagedExecutor(params string[] replies) : FakeExecutor(replies)
+    {
+        private int _sends;
+
+        internal override bool SplitsCrossSlot => true;
+
+        public override bool CanCancel => true;
+
+        public TaskCompletionSource<bool> Late { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<RespPayload> Payloads { get; } = [];
+
+        public override async ValueTask<RespPayload> SendAsync(RespRequest request, CancellationToken cancellationToken = default)
+        {
+            var part = Interlocked.Increment(ref _sends) - 1;
+            var payload = Send(request); // records the frame now, while the request is still valid
+            lock (Payloads) Payloads.Add(payload);
+            switch (part)
+            {
+                case 0:
+                    return payload;
+                case 1:
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        payload.Dispose(); // never delivered
+                        throw;
+                    }
+
+                    return payload;
+                default:
+                    await Late.Task.ConfigureAwait(false);
+                    return payload;
+            }
+        }
+    }
+
+    // a cancelled token fails one part, but the parts already written still answer; the whole call (and the finally that
+    // returns the plan's pooled arrays) must wait for them, release what they return, and only then report the
+    // cancellation
+    [Fact]
+    public async Task CancellingWaitsForEveryPartAndReleasesThem()
+    {
+        var executor = new StagedExecutor(Replies);
+        using var cts = new CancellationTokenSource();
+        var whole = Context(executor).Strings.GetAsync(Keys, cancellationToken: cts.Token).AsTask();
+        Assert.Equal(Frames, executor.Sent);
+        Assert.False(whole.IsCompleted);
+
+        cts.Cancel();
+        await Task.Delay(100);
+        Assert.False(whole.IsCompleted); // still waiting for the part that was already written
+
+        executor.Late.SetResult(true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => whole);
+        Assert.Equal(3, executor.Payloads.Count);
+        Assert.All(executor.Payloads, payload => Assert.Equal(0, payload.RefCount)); // every reply released
+    }
+
+    [Fact]
+    public async Task CancellingTheArrayFormWaitsForEveryPartToo()
+    {
+        var executor = new StagedExecutor(Replies);
+        using var cts = new CancellationTokenSource();
+        var whole = Context(executor).Strings.GetArray(Keys, cancellationToken: cts.Token).AsTask();
+
+        cts.Cancel();
+        await Task.Delay(100);
+        Assert.False(whole.IsCompleted);
+
+        executor.Late.SetResult(true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => whole);
     }
 
     [Fact]

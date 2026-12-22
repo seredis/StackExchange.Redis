@@ -128,6 +128,10 @@ public static partial class Strings
         static async ValueTask<ReadOnlyLease<RespValue>> CombineAsync(
             ValueTask<ReadOnlyLease<RespValue>>[] pending, RespSlotSplit.Plan plan, int count)
         {
+            // the plan's pooled arrays can go back in the finally however this ends, cancellation included: the token
+            // only reaches each part's send, and GatherAsync awaits every part before it returns or throws, so nothing
+            // is still running; and the arrays were only read to render the requests (synchronously, through a ref
+            // struct that cannot outlive the send) and in Merge, both done by then
             try
             {
                 return Merge(await RespSlotSplit.GatherAsync(pending, ReleaseLease).ConfigureAwait(false), plan, count);
@@ -241,6 +245,10 @@ public static partial class Strings
 
         static async ValueTask<RedisValue[]> CombineAsync(ValueTask<RedisValue[]>[] pending, RespSlotSplit.Plan plan, int count)
         {
+            // the plan's pooled arrays can go back in the finally however this ends, cancellation included: the token
+            // only reaches each part's send, and GatherAsync awaits every part before it returns or throws, so nothing
+            // is still running; and the arrays were only read to render the requests (synchronously, through a ref
+            // struct that cannot outlive the send) and in Merge, both done by then
             try
             {
                 return Merge(await RespSlotSplit.GatherAsync(pending, null).ConfigureAwait(false), plan, count);
