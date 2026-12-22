@@ -738,6 +738,47 @@ public class ClusterTests(ITestOutputHelper output, SharedConnectionFixture fixt
         }
     }
 
+    // #3546: choosing the replica is only half of it; a cluster replica answers -MOVED to its primary unless the
+    // connection has sent READONLY, so without it every replica read bounces to the primary (and is served there)
+    [Theory]
+    [InlineData(CommandFlags.DemandReplica)]
+    [InlineData(CommandFlags.PreferReplica)]
+    public async Task ReplicaReadsAreServedByTheReplica(CommandFlags flags)
+    {
+        await using var conn = Create(allowAdmin: true, shared: false);
+        var db = conn.GetDatabase();
+
+        var keys = new RedisKey[20];
+        for (int i = 0; i < keys.Length; i++)
+        {
+            keys[i] = Me() + ":" + i;
+            await db.StringSetAsync(keys[i], "v" + i);
+        }
+
+        var profiler = new ProfilingSession();
+        conn.RegisterProfiler(() => profiler);
+
+        for (int i = 0; i < keys.Length; i++)
+        {
+            // replication is asynchronous; a miss here is a race with it, not a routing failure
+            var value = await db.StringGetAsync(keys[i], flags);
+            Assert.True(value.IsNull || value == "v" + i);
+        }
+
+        var gets = profiler.FinishProfiling().Where(c => c.Command == "GET").ToList();
+        foreach (var get in gets)
+        {
+            Log($"{Describe(get.EndPoint)} replica={conn.GetServer(get.EndPoint).IsReplica} resent={get.RetransmissionOf is not null}");
+        }
+
+        Assert.Equal(keys.Length, gets.Count);
+        Assert.All(gets, get =>
+        {
+            Assert.Null(get.RetransmissionOf);
+            Assert.True(conn.GetServer(get.EndPoint).IsReplica);
+        });
+    }
+
     private static string Describe(EndPoint endpoint) => endpoint?.ToString() ?? "(unknown)";
 
     [Fact]

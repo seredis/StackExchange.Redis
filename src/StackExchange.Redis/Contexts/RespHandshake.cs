@@ -678,11 +678,49 @@ namespace StackExchange.Redis
                 LogResponse(log, server, connectionType, "SELECT " + database.ToString(CultureInfo.InvariantCulture), "OK");
             }
 
+            // A cluster replica refuses reads with -MOVED to its primary unless the connection has said READONLY;
+            // without it every replica-routed read bounces to the primary, at the cost of a round trip (#3546).
+            // Connection state, so it is sent on every connection to a node known to be a replica, reconnects
+            // included - a rebooted replica forgets it (#2020). Never to a node believed to be a primary: if that
+            // node is later demoted, a READONLY connection would serve its old slots' reads stale instead of
+            // redirecting them.
+            if (serverType == ServerType.Cluster
+                && IsKnownReplica(roleFromHello, topology, endpoint, server)
+                && context.Raw.CommandMap.IsAvailable(RedisCommand.READONLY))
+            {
+                try
+                {
+                    await context.SendAsync($"{RedisCommand.READONLY}").ConfigureAwait(false);
+                    LogResponse(log, server, connectionType, "READONLY", "OK");
+                }
+                catch (RedisServerException)
+                {
+                    // a proxy or a restricted node may not have it; replica reads then redirect, as before
+                }
+            }
+
             // the server type and role are published only by the connection that discovers them (see `discovers`)
             // ...and "cluster" is always known, whoever said it: it is only ever concluded from a server saying so or
             // from a slot map. "Standalone" is also the default, so that one needs HELLO behind it.
             knowServerType |= serverType == ServerType.Cluster;
             return new RespHandshakeResult(protocol, serverType, version, knowServerType && discovers, connectionId, discovers ? roleFromHello : null, clusterNodes, slots);
+        }
+
+        /// <summary>Whether the node this connection reaches is known to be a replica: what it said itself, else the topology.</summary>
+        /// <param name="roleFromHello">The role <c>HELLO</c> reported on this connection, when it did; the freshest answer there is.</param>
+        /// <param name="topology">The core's topology, which learns roles from the slot map.</param>
+        /// <param name="endpoint">The endpoint this connection reaches.</param>
+        /// <param name="server">The modelled server, when there is one.</param>
+        private static bool IsKnownReplica(bool? roleFromHello, RespTopology? topology, EndPoint? endpoint, ServerEndPoint? server)
+        {
+            if (roleFromHello is { } replica) return replica;
+            if (topology is not null && endpoint is not null)
+            {
+                var role = topology.RoleOf(endpoint);
+                if (role != RespEndpointRole.Unknown) return role == RespEndpointRole.Replica;
+            }
+
+            return server?.IsReplica == true;
         }
 
         /// <summary>Read the server-wide settings the client models, for a server nothing has described yet.</summary>
