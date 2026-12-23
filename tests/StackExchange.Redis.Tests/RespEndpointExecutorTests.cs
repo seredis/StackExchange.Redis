@@ -112,6 +112,44 @@ public class RespEndpointExecutorTests
         }
     }
 
+    [Fact]
+    public async Task DisposingAsADialStartsCancelsThatDial()
+    {
+        // the executor counts as dialling from the moment it queues the connect, but the connect only registers
+        // its cancellation once the thread pool runs it. A disposal in that gap used to cancel nothing, so the
+        // dial went ahead on a disposed executor and ran to its own timeout; a retired endpoint then reported
+        // the attempt as a timeout instead of an abandonment (seen as a flaky AbandonedAttempt test in CI)
+        const int Iterations = 50;
+        var uncancelled = 0;
+        for (var i = 0; i < Iterations; i++)
+        {
+            var dialled = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var executor = new RespEndpointExecutor(
+                token =>
+                {
+                    dialled.TrySetResult(token);
+                    var never = new TaskCompletionSource<RespConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    token.Register(() => never.TrySetCanceled(token));
+                    return never.Task;
+                },
+                connectTimeoutMilliseconds: 60_000);
+
+            var pending = Wrap(executor).Strings.GetAsync("k").AsTask();
+            await executor.DisposeAsync();
+            await Assert.ThrowsAnyAsync<Exception>(() => pending);
+
+            // a dial may or may not have started; if it did, it must have been told to stop
+            if (await Task.WhenAny(dialled.Task, Task.Delay(200)) == dialled.Task)
+            {
+                var token = await dialled.Task;
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                while (!token.IsCancellationRequested && watch.ElapsedMilliseconds < 1000) await Task.Delay(5);
+                if (!token.IsCancellationRequested) uncancelled++;
+            }
+        }
+        Assert.Equal(0, uncancelled);
+    }
+
     private static RespDatabaseContext Wrap(RespEndpointExecutor executor)
         => new(new RespContext().WithExecutor(executor));
 
