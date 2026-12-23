@@ -224,8 +224,13 @@ public class RespEndpointExecutorTests
         // Nothing is weakened, because the connect settles it either way - a server that cannot be
         // reached fails the attempt and the backlog is drained with that failure, which is fail-fast
         // arrived at honestly - and a send AFTER that failure is refused without dialling again.
+        //
+        // A retry policy that is never due keeps the endpoint's own background reconnect out of the count:
+        // without one, a failed connect is retried on a short poll, and on a slow run that attempt lands
+        // before the last assertion.
         var endpoint = new Endpoint { FailWith = new InvalidOperationException("no route to host") };
-        await using var executor = new RespEndpointExecutor(endpoint.ConnectAsync, queueWhileDisconnected: false);
+        IReconnectRetryPolicy neverDue = new LinearRetry(int.MaxValue);
+        await using var executor = new RespEndpointExecutor(endpoint.ConnectAsync, queueWhileDisconnected: false, retryPolicy: () => neverDue);
         var context = Wrap(executor);
 
         await Assert.ThrowsAnyAsync<Exception>(async () => await context.Strings.GetAsync("k"));

@@ -569,9 +569,11 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
         var db = muxer.GetDatabaseContext();
         RedisKey key = Me();
         await db.Keys.DeleteAsync(key);
-        await db.Streams.AddAsync(key, "f", "before");
+        var before = await db.Streams.AddAsync(key, "f", "before");
 
-        var read = db.Streams.BlockingReadAsync(key, StreamPosition.NewMessages, TimeSpan.FromSeconds(10)).AsTask();
+        // read from the last entry's id rather than "$": with "$", an XADD that reached the server before the
+        // leased connection had dialled and sent the XREAD would be in the past, and the read would never see it
+        var read = db.Streams.BlockingReadAsync(key, before, TimeSpan.FromSeconds(10)).AsTask();
         await Task.Delay(100);
         await db.Streams.AddAsync(key, "f", "after");
         using (var reply = await read)

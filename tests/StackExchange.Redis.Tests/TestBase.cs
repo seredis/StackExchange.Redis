@@ -154,7 +154,14 @@ public abstract class TestBase : IDisposable
 
         TaskScheduler.UnobservedTaskException += (sender, args) =>
         {
-            Console.WriteLine("Unobserved: " + args.Exception);
+            // not args.Exception.ToString() when there are many: on .NET Framework that is quadratic in the
+            // number of inner exceptions, and a test that leaves 100k faulted tasks unobserved would stall
+            // the finalizer thread (and with it the run) for as long as it takes to format them
+            var inner = args.Exception.InnerExceptions;
+            var text = inner.Count > 10
+                ? $"{inner.Count} exceptions, of which the first is: {inner[0]}"
+                : args.Exception.ToString();
+            Console.WriteLine("Unobserved: " + text);
             args.SetObserved();
             lock (sharedFailCount)
             {
@@ -165,7 +172,7 @@ public abstract class TestBase : IDisposable
             }
             lock (backgroundExceptions)
             {
-                backgroundExceptions.Add(args.Exception.ToString());
+                backgroundExceptions.Add(text);
             }
         };
         Console.WriteLine("Setup information:");
