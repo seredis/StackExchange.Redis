@@ -356,16 +356,16 @@ namespace StackExchange.Redis
             => Context.Diagnostics.EchoAsync(message, flags).AsTask(asyncState, flags);
 
         public void FlushAllDatabases(CommandFlags flags = CommandFlags.None)
-            => Wait(Context.Keyspace.FlushAllAsync(flags));
+            => Wait(Context.Keyspace.FlushAllAsync(flags: flags));
 
         public Task FlushAllDatabasesAsync(CommandFlags flags = CommandFlags.None)
-            => Context.Keyspace.FlushAllAsync(flags).AsTask(asyncState, flags);
+            => Context.Keyspace.FlushAllAsync(flags: flags).AsTask(asyncState, flags);
 
         public void FlushDatabase(int database = -1, CommandFlags flags = CommandFlags.None)
-            => Wait(Context.Keyspace.FlushAsync(multiplexer.ApplyDefaultDatabase(database), flags));
+            => Wait(Context.Keyspace.FlushAsync(multiplexer.ApplyDefaultDatabase(database), flags: flags));
 
         public Task FlushDatabaseAsync(int database = -1, CommandFlags flags = CommandFlags.None)
-            => Context.Keyspace.FlushAsync(multiplexer.ApplyDefaultDatabase(database), flags).AsTask(asyncState, flags);
+            => Context.Keyspace.FlushAsync(multiplexer.ApplyDefaultDatabase(database), flags: flags).AsTask(asyncState, flags);
 
         public ServerCounters GetCounters() => server.GetCounters();
 

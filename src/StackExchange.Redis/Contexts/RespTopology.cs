@@ -338,6 +338,42 @@ namespace StackExchange.Redis
             return false;
         }
 
+        /// <summary>One slot from each shard: the first slot each primary serves, in slot order.</summary>
+        /// <returns>The slots; or null when there is no map, or any slot has no owner.</returns>
+        /// <remarks>
+        /// <para>
+        /// For the commands that answer about a node's whole keyspace (<c>DBSIZE</c>, <c>FLUSHDB</c>, <c>SCAN</c>):
+        /// sent once to each shard, routed by the slot returned here, they cover the database once. Grouped by
+        /// primary rather than by range, because one primary can serve several ranges, and asking it twice would
+        /// count its keys twice.
+        /// </para>
+        /// <para>
+        /// <b>A gap is null, not a shorter list.</b> A slot nobody owns is keys nobody can be asked about, and an
+        /// answer that silently left them out would look complete.
+        /// </para>
+        /// </remarks>
+        internal List<int>? ShardSlots()
+        {
+            var map = Volatile.Read(ref _slots);
+            if (map is null) return null;
+
+            var primaries = new HashSet<EndPoint>();
+            var slots = new List<int>();
+            SlotOwners? previous = null;
+            for (var slot = 0; slot < map.Length; slot++)
+            {
+                var owners = Volatile.Read(ref map[slot]);
+                if (owners is null) return null;
+
+                // ranges share one SlotOwners instance, so consecutive repeats are skipped cheaply
+                if (ReferenceEquals(owners, previous)) continue;
+                previous = owners;
+                if (primaries.Add(owners.Primary)) slots.Add(slot);
+            }
+
+            return slots;
+        }
+
         /// <summary>Move a single slot, as a <c>MOVED</c> says to.</summary>
         /// <param name="slot">The slot that moved.</param>
         /// <param name="endpoint">Where the server says it went.</param>
