@@ -729,9 +729,11 @@ namespace StackExchange.Redis
                 unsafe
                 {
                     fixed (byte* bPtr = &MemoryMarshal.GetReference(input))
-                    fixed (char* cPtr = &MemoryMarshal.GetReference(chars))
                     {
-                        len = Encoding.UTF8.GetChars(bPtr, input.Length, cPtr, chars.Length);
+                        fixed (char* cPtr = &MemoryMarshal.GetReference(chars))
+                        {
+                            len = Encoding.UTF8.GetChars(bPtr, input.Length, cPtr, chars.Length);
+                        }
                     }
                 }
 #endif
