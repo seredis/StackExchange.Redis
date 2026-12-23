@@ -3,7 +3,7 @@
 
 StackExchange.Redis 4.0 is the biggest change to the library since it was written. If you are on 2.x, you are skipping the whole of 3.x as well: 3.x was a short line, released over the six months before 4.0, and most of what it added carries straight into 4.0. This page covers both, and says which release each change arrived in. Since **2.13**, the last 2.x release, there has been:
 
-- **a new IO core in 3.0, and another in 4.0**;
+- **a new IO core**, built in two halves: 3.0 rewrote how replies are read, and 4.0 finishes the job with how requests are written;
 - **a new way to call commands**: the command groups, alongside the `IDatabase` API you already have;
 - **client-side caching**;
 - **client-side geographic failover** across several independent Redis deployments;
@@ -19,23 +19,25 @@ The releases, in order
 
 | Release | Date | Headline |
 |---|---|---|
-| 3.0 | June 2026 | A rewritten IO core, with no API changes; RESP3 by default |
+| 3.0 | June 2026 | The read half of the new IO core, with no API changes; RESP3 by default |
 | 3.1 | July 2026 | Client-side geographic failover; retry categories; the transaction analyzers; tunnel transports |
 | 3.2 | September 2026 | Cluster routing from `CLUSTER SLOTS`; `ExecuteResp`; `BITFIELD`; .NET 6 dropped from the targets |
 | 3.3 | September 2026 | Server maintenance notifications ("smart client handoffs"), opt-in |
 | 3.4 | October 2026 | Maintenance notifications on by default for Redis Enterprise and Azure Managed Redis; a dedicated pub/sub connection under RESP3 |
 | 3.5 | December 2026 | Redis 8.12; `ReauthenticateAsync`; sentinel follows its replicas; many pub/sub fixes |
 | 3.6 | December 2026 | `CommandFlags.PreferAny`; high integrity with sentinel; a fix for a connection that could stop sending |
-| 4.0 | | The RESPite core; command groups; client-side caching; blocking commands; cluster quality of life |
+| 4.0 | | The write half of the new IO core; command groups; client-side caching; blocking commands; cluster quality of life |
 
 The per-release notes are on [GitHub](https://github.com/seredis/StackExchange.Redis/releases).
 
-The core: rewritten twice
+The IO core, in two halves
 ---
 
-### 3.0: the IO core *(3.0)*
+Rewriting the IO core was planned as one piece of work, delivered in two releases: 3.0 did the read (reply) half, and 4.0 does the write (request) half. 3.0's own release notes said so at the time: it was "the first part of a wave of planned IO work".
 
-2.x read and wrote through System.IO.Pipelines, and parsed replies into a tree of objects held in a custom arena. 3.0 took IO and buffer control back into the library, and replaced the parser with a reader that walks the reply in place. It deliberately changed no API: 3.0.0 was 2.13.17's API on the new core.
+### 3.0: reading replies *(3.0)*
+
+2.x read and wrote through System.IO.Pipelines, and parsed replies into a tree of objects held in a custom arena. 3.0 took IO and buffer control back into the library, and replaced the parser with a reader that walks the reply in place. It deliberately changed no API: 3.0.0 was 2.13.17's API on the new read path.
 
 The difference shows most on large, nested replies. Running `redis-benchmark`'s `LRANGE_600` test (600-element list reads) against both:
 
@@ -46,15 +48,15 @@ The difference shows most on large, nested replies. Running `redis-benchmark`'s 
 
 Simple commands such as `INCR` reach over a million requests per second.
 
-### 4.0: the RESPite core *(4.0)*
+### 4.0: writing requests, and finishing the job *(4.0)*
 
-4.0 runs entirely on **RESPite**, the lower-level RESP library that has shipped as [its own package](https://www.nuget.org/packages/RESPite) since 3.0. In 3.x it supplied the reply reader and the buffers; in 4.0 the whole path, from formatting a command to parsing its reply, is built on it. The difference from 3.x is *where* the work happens:
+4.0 completes the work on **RESPite**, the lower-level RESP library that has shipped as [its own package](https://www.nuget.org/packages/RESPite) since 3.0. In 3.x it supplied the reply reader and the buffers; in 4.0 the whole path, from formatting a command to parsing its reply, is built on it. With both halves in place, the work moves off the shared IO loop:
 
 - **Commands are formatted on your thread**, straight into pooled buffers, rather than queued as message objects for the writer to format.
 - **Replies are parsed on your continuation**, rather than by the reader.
 - **The IO loop only moves bytes.** Filling from the socket and parsing are separate, so one large or slow reply no longer holds up everyone else's on the same connection.
 
-The old core (`Message`, `ResultProcessor`, `PhysicalBridge`, `PhysicalConnection`) is gone. Reconnects, the backlog, resubscription, redirects, maintenance events, sentinel and logging were ported to the new core, and checked against the old one before it was deleted. Logging keeps its event ids.
+The 2.x-era machinery that 3.x still wrote through (`Message`, `ResultProcessor`, `PhysicalBridge`, `PhysicalConnection`) is gone. Reconnects, the backlog, resubscription, redirects, maintenance events, sentinel and logging were ported, and checked against the previous implementation before it was deleted. Logging keeps its event ids.
 
 Smaller things in the same area:
 - **Windows:** plain TCP connections get a fixed 1MiB receive buffer by default, which avoids a stall of about 15ms at a time under many large concurrent replies. See [Feature flags](FeatureFlags#largereceivebuffer). *(4.0)*
