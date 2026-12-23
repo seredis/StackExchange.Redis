@@ -368,6 +368,52 @@ public class RespEndpointExecutorTests
     /// A stopwatch rather than <c>Environment.TickCount64</c>, and explicit indexing rather than
     /// <c>[^1]</c>: this project targets net481 too, where neither exists.
     /// </remarks>
+    [Fact]
+    public async Task ABackloggedCommandThatCompletedIsNotActedOnOnceItsInstanceIsReused()
+    {
+        // A command can complete while it waits in the backlog - here, cancelled - and its pooled instance then goes
+        // back to the pool and is rented for somebody else's command, possibly on another multiplexer. The backlog
+        // used to keep only the instance, so draining it acted on whatever life the instance was in by then: the
+        // stranger was written on THIS connection, or failed with THIS endpoint's "no connection" error. CI saw the
+        // second as unrelated tests failing with another multiplexer's error.
+        var endpoint = new Endpoint { Gate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        await using var executor = new RespEndpointExecutor(endpoint.ConnectAsync);
+        var context = Wrap(executor);
+
+        using var cts = new CancellationTokenSource();
+        var cancelled = context.Strings.GetAsync("a", cancellationToken: cts.Token);
+        var kept = context.Strings.GetAsync("b");
+        await WaitFor(() => executor.BacklogCount == 2 && endpoint.Attempts == 1);
+
+        var instance = typeof(ValueTask<RedisValue>)
+            .GetField("_obj", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(cancelled) as RespPayloadOperation<RedisValue>;
+        Assert.NotNull(instance);
+
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await cancelled); // consumed: recycled
+
+        // rent it back, as the next command to come along would; other tests share the pool, so it may be taken first
+        RespPayloadOperation<RedisValue>? stranger = null;
+        for (var i = 0; i < 10_000 && stranger is null; i++)
+        {
+            var rented = RespPayloadOperation<RedisValue>.Rent(Protocol.RespHandlers.Inbuilt<RedisValue>.Require(), executor);
+            if (ReferenceEquals(rented, instance)) stranger = rented;
+        }
+
+        Assert.SkipWhen(stranger is null, "the recycled instance was rented by another test first");
+
+        endpoint.Gate.SetResult(true);
+        await WaitFor(() => endpoint.Ready());
+        endpoint.Latest.Reply("$1\r\nB\r\n");
+        Assert.Equal("B", (string?)await kept);
+
+        // the cancelled command was not written, and its instance's new life was left alone
+        Assert.Equal("*2|$3|GET|$1|b|", endpoint.Latest.Written);
+        Assert.False(((IRespMessage)stranger!).IsFinished, "the backlog acted on a life it did not queue");
+        Assert.Equal(0, executor.BacklogCount);
+    }
+
     private static async Task WaitFor(Func<bool> condition, int millis = 5000)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
