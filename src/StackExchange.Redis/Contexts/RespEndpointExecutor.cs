@@ -2811,7 +2811,17 @@ namespace StackExchange.Redis
             // a source even without a timeout: disposal cancels it, which abandons the attempt rather than leaving it
             // to finish (or not) on its own - and lets the attempt be reported as abandoned (#3257)
             var cancel = new CancellationTokenSource();
-            Volatile.Write(ref _connectCancel, cancel);
+
+            // published under the lock disposal takes, and checked against it: the executor counts as dialling
+            // from the moment the connect is queued, but this only runs once the thread pool gets to it. A
+            // disposal in between found the previous attempt's source (or none), so this dial went ahead
+            // on a disposed executor and ran to its own timeout. Cancelled up front instead, it is reported
+            // as abandoned, and never reaches a socket.
+            lock (_sync)
+            {
+                _connectCancel = cancel;
+                if (_disposed) cancel.Cancel();
+            }
             if (timeoutMilliseconds <= 0) return await _connect(cancel.Token).ConfigureAwait(false);
 
             var pending = _connect(cancel.Token);
