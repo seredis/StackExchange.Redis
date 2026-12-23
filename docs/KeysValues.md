@@ -55,6 +55,8 @@ int i = (int)await db.Strings.GetAsync("mykey");
 
 Note that while the conversions from primitives to `RedisValue` are implicit, many of the conversions from `RedisValue` to primitives are explicit: this is because it is very possible that these conversions will fail if the data does not have an appropriate value.
 
+From 4.0, `decimal` converts too. It is stored as its invariant-culture text, keeping its scale (`1.50m` is stored as `1.50`), and reads back exactly: the text is parsed as a decimal, not by way of a `double`, so no digits are lost.
+
 Note additionally that *when treated numerically*, redis treats a non-existent key as zero; for consistency with this, nil responses are treated as zero:
 
 ```csharp

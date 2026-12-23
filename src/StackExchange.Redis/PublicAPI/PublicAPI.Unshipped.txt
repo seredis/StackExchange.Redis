@@ -947,3 +947,6 @@ static StackExchange.Redis.KeyTimeToLive.operator !=(StackExchange.Redis.KeyTime
 static StackExchange.Redis.KeyTimeToLive.operator ==(StackExchange.Redis.KeyTimeToLive x, StackExchange.Redis.KeyTimeToLive y) -> bool
 static StackExchange.Redis.Keys.ExpireTimeAsync(this StackExchange.Redis.RedisKeys keys, StackExchange.Redis.RedisKey key, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<StackExchange.Redis.KeyExpireTime>
 static StackExchange.Redis.Keys.TimeToLiveAsync(this StackExchange.Redis.RedisKeys keys, StackExchange.Redis.RedisKey key, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<StackExchange.Redis.KeyTimeToLive>
+StackExchange.Redis.RedisValue.TryParse(out decimal val) -> bool
+static StackExchange.Redis.RedisValue.implicit operator StackExchange.Redis.RedisValue(decimal value) -> StackExchange.Redis.RedisValue
+static StackExchange.Redis.RedisValue.implicit operator StackExchange.Redis.RedisValue(decimal? value) -> StackExchange.Redis.RedisValue

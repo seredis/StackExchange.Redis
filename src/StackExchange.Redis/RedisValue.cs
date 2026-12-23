@@ -989,6 +989,7 @@ namespace StackExchange.Redis
                 case long v: return v;
                 case ulong v: return v;
                 case float v: return new(v);
+                case decimal v: return v;
                 case ReadOnlyMemory<byte> v: return new(v);
                 case Memory<byte> v: return new(v);
                 case RedisValue v: return v;
@@ -1061,6 +1062,47 @@ namespace StackExchange.Redis
         /// </summary>
         /// <param name="value">The <see cref="T:Nullable{double}"/> to convert to a <see cref="RedisValue"/>.</param>
         public static implicit operator RedisValue(double? value) => value == null ? Null : (RedisValue)value.GetValueOrDefault();
+
+        /// <summary>
+        /// Creates a new <see cref="RedisValue"/> from a <see cref="decimal"/>.
+        /// </summary>
+        /// <param name="value">The <see cref="decimal"/> to convert to a <see cref="RedisValue"/>.</param>
+        /// <remarks>
+        /// Written as its invariant-culture text, which keeps its scale: <c>1.50m</c> is written as <c>1.50</c>, and reads
+        /// back as exactly <c>1.50m</c>. A whole number with no decimal places (<c>5m</c>) is written as <c>5</c>, which
+        /// <c>INCR</c> accepts; one with decimal places is a valid <c>INCRBYFLOAT</c> operand.
+        /// </remarks>
+        public static implicit operator RedisValue(decimal value)
+        {
+            // a whole number with NO scale, in range: native integer storage, whose text ("5") is exactly the decimal's
+            // own. Not 5.00m, which is also whole: its text is "5.00", and writing "5" would lose the scale.
+            if (HasNoScale(value) && value >= long.MinValue && value <= long.MaxValue) return (long)value;
+
+            // otherwise its UTF-8 text, formatted without going through a string: inline when it fits (most prices do),
+            // otherwise an exact-size byte[]
+            Span<byte> utf8 = stackalloc byte[MaxDecimalTextBytes];
+            if (!Utf8Formatter.TryFormat(value, utf8, out int written)) ThrowDecimalFormat(value);
+            return FromRaw(utf8.Slice(0, written));
+
+            static bool HasNoScale(decimal value)
+#if NET8_0_OR_GREATER
+                => value.Scale == 0;
+#else
+                => (decimal.GetBits(value)[3] & 0x00FF0000) == 0;
+#endif
+
+            static void ThrowDecimalFormat(decimal value)
+                => throw new FormatException($"Unable to format {value.ToString(System.Globalization.CultureInfo.InvariantCulture)} as UTF-8.");
+        }
+
+        // a sign, 29 digits, a decimal point, and a leading "0" when every digit follows the point
+        private const int MaxDecimalTextBytes = 32;
+
+        /// <summary>
+        /// Creates a new <see cref="RedisValue"/> from an <see cref="T:Nullable{decimal}"/>.
+        /// </summary>
+        /// <param name="value">The <see cref="T:Nullable{decimal}"/> to convert to a <see cref="RedisValue"/>.</param>
+        public static implicit operator RedisValue(decimal? value) => value == null ? Null : (RedisValue)value.GetValueOrDefault();
 
         /// <summary>
         /// Creates a new <see cref="RedisValue"/> from a <see cref="T:ReadOnlyMemory{byte}"/>.
@@ -1216,18 +1258,12 @@ namespace StackExchange.Redis
         /// Converts a <see cref="RedisValue"/> to a <see cref="decimal"/>.
         /// </summary>
         /// <param name="value">The <see cref="RedisValue"/> to convert.</param>
+        /// <remarks>
+        /// Text is parsed as a decimal directly, so <c>123456789.123456789</c> reads back exactly rather than by way of
+        /// a <see cref="double"/>. A null value reads as zero.
+        /// </remarks>
         public static explicit operator decimal(RedisValue value)
-        {
-            value = value.Simplify();
-            return value.Type switch
-            {
-                StorageType.Null => 0, // in redis, an arithmetic zero is kinda the same thing as not-exists (think "incr")
-                StorageType.Int64 => value.OverlappedValueInt64,
-                StorageType.UInt64 => value.OverlappedValueUInt64,
-                StorageType.Double => (decimal)value.OverlappedValueDouble,
-                _ => throw new InvalidCastException($"Unable to cast from {value.Type} to decimal: '{value}'"),
-            };
-        }
+            => value.TryParse(out decimal result) ? result : throw new InvalidCastException($"Unable to cast from {value.Type} to decimal: '{value}'");
 
         /// <summary>
         /// Converts a <see cref="RedisValue"/> to a <see cref="float"/>.
@@ -1812,6 +1848,46 @@ namespace StackExchange.Redis
 
             val = (int)l;
             return true;
+        }
+
+        /// <summary>
+        /// Convert to a <see cref="decimal"/> if possible.
+        /// </summary>
+        /// <param name="val">The <see cref="decimal"/> value, if conversion was possible.</param>
+        /// <returns><see langword="true"/> if successfully parsed, <see langword="false"/> otherwise.</returns>
+        /// <remarks>Text is parsed as a decimal directly, never by way of a <see cref="double"/>, which would lose digits.</remarks>
+        public bool TryParse(out decimal val)
+        {
+            switch (Type)
+            {
+                case StorageType.Null:
+                    // in redis-land 0 approx. equal null; so roll with it
+                    val = 0;
+                    return true;
+                case StorageType.Int64:
+                    val = OverlappedValueInt64;
+                    return true;
+                case StorageType.UInt64:
+                    val = OverlappedValueUInt64;
+                    return true;
+                case StorageType.Double:
+                    var d = OverlappedValueDouble;
+                    if (double.IsNaN(d) || double.IsInfinity(d) || Math.Abs(d) > (double)decimal.MaxValue) break;
+                    val = (decimal)d;
+                    return true;
+                case StorageType.String:
+                    // text is parsed as a decimal, never by way of a double, which would lose digits; and exactly as
+                    // permissively as the double conversion parses it: a string as NumberStyles.Any (callers have long
+                    // relied on "1,000" and " 5 "), bytes - what a server returns - strictly
+                    return decimal.TryParse(RawString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out val);
+                default:
+                    const System.Globalization.NumberStyles Strict = System.Globalization.NumberStyles.AllowLeadingSign
+                        | System.Globalization.NumberStyles.AllowDecimalPoint | System.Globalization.NumberStyles.AllowExponent;
+                    return decimal.TryParse((string?)this, Strict, System.Globalization.CultureInfo.InvariantCulture, out val);
+            }
+
+            val = default;
+            return false;
         }
 
         /// <summary>
