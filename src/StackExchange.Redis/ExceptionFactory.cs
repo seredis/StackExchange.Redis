@@ -167,18 +167,19 @@ namespace StackExchange.Redis
                 sb.Append("; ").Append(innermostExceptionstring);
             }
 
-            // Add counters and exception data if we have it
+            // counters and exception data, when detail is wanted: in one parenthesised group, as on a timeout (#3075)
             List<Tuple<string, string>>? data = null;
             if (multiplexer.RawConfig.IncludeDetailInExceptions)
             {
                 data = new List<Tuple<string, string>>();
-                AddCommonDetail(data, sb, message, multiplexer, server);
+                var group = new StringBuilder();
+                AddCommonDetail(data, group, message, multiplexer, server);
+                if (group.Length > 2) sb.Append(" (").Append(group.ToString(2, group.Length - 2)).Append(')');
             }
             var ex = new RedisConnectionException(ConnectionFailureType.UnableToResolvePhysicalConnection, message?.Flags ?? CommandFlags.None, sb.ToString(), innerException, message?.Status ?? CommandStatus.Unknown);
             if (multiplexer.RawConfig.IncludeDetailInExceptions)
             {
                 CopyDataToException(data, ex);
-                sb.Append("; ").Append(PerfCounterHelper.GetThreadPoolAndCPUSummary());
                 AddExceptionDetail(ex, message, server, commandLabel);
             }
             return ex;
@@ -277,10 +278,24 @@ namespace StackExchange.Redis
             RedisConnectionException? lastConnectionFault)
             => Timeout(multiplexer, baseErrorMessage, message, server, WriteResult.TimeoutBeforeWrite, lastConnectionFault);
 
-        internal static Exception Timeout(ConnectionMultiplexer multiplexer, string? baseErrorMessage, IFaultSubject message, ServerEndPoint? server, WriteResult? result = null)
-            => Timeout(multiplexer, baseErrorMessage, message, server, result, null);
+        internal static Exception Timeout(ConnectionMultiplexer multiplexer, string? baseErrorMessage, IFaultSubject message, ServerEndPoint? server, WriteResult? result = null, string? leadingDetail = null)
+            => Timeout(multiplexer, baseErrorMessage, message, server, result, null, leadingDetail);
 
-        private static Exception Timeout(ConnectionMultiplexer multiplexer, string? baseErrorMessage, IFaultSubject message, ServerEndPoint? server, WriteResult? result, RedisConnectionException? lastConnectionFault)
+        /// <remarks>
+        /// <b>One stable prefix, then one group for everything that varies</b> (#3075): what happened and to which
+        /// command, then, inside a single pair of parentheses, the timings, counters, endpoint, client name and
+        /// thread-pool state. Log tools that group exceptions by message treat a bracketed group as parameters, so
+        /// identical timeouts land in one issue rather than one per client name or queue depth. Nothing inside the
+        /// group is itself parenthesised (the thread-pool values use square brackets), so there is no nesting to
+        /// trip them up.
+        /// <para>
+        /// With <see cref="ConfigurationOptions.IncludeDetailInExceptions"/> off, the group keeps only what is needed to
+        /// act on the timeout - the timings, the bytes moved, the endpoint - and drops the counters, client name, key
+        /// slot, thread-pool state and version (#2949). Keys never appear in the message either way unless detail is
+        /// on; they are user data.
+        /// </para>
+        /// </remarks>
+        private static Exception Timeout(ConnectionMultiplexer multiplexer, string? baseErrorMessage, IFaultSubject message, ServerEndPoint? server, WriteResult? result, RedisConnectionException? lastConnectionFault, string? leadingDetail = null)
         {
             List<Tuple<string, string>> data = new List<Tuple<string, string>> { Tuple.Create("Message", message.CommandAndKey) };
             var sb = new StringBuilder();
@@ -317,12 +332,22 @@ namespace StackExchange.Redis
                 sb.Append("Timeout performing ").Append(message.CommandString).Append(" (").Append(Format.ToString(multiplexer.TimeoutMilliseconds)).Append("ms)");
             }
 
-            // Add timeout data, if we have it
+            // everything that varies, in one group (see remarks)
+            var group = new StringBuilder();
+            if (!string.IsNullOrEmpty(leadingDetail)) group.Append(", ").Append(leadingDetail);
             if (result == WriteResult.TimeoutBeforeWrite)
             {
-                Add(data, sb, "Timeout", "timeout", Format.ToString(multiplexer.TimeoutMilliseconds));
+                Add(data, group, "Timeout", "timeout", Format.ToString(multiplexer.TimeoutMilliseconds));
             }
-            AddCommonDetail(data, sb, message, multiplexer, server);
+            if (multiplexer.RawConfig.IncludeDetailInExceptions)
+            {
+                AddCommonDetail(data, group, message, multiplexer, server);
+            }
+            else if (server is not null)
+            {
+                Add(data, group, "Server-Endpoint", "serverEndpoint", (server.EndPoint.ToString() ?? "Unknown").Replace("Unspecified/", ""));
+            }
+            if (group.Length > 2) sb.Append(" (").Append(group.ToString(2, group.Length - 2)).Append(')');
 
             // Keep the URL away from the end of the message and away from punctuation: linkifiers in log
             // viewers, chat and issue trackers greedily swallow a trailing ')' or '"', and the docs site
@@ -444,20 +469,23 @@ namespace StackExchange.Redis
                 // only add keyslot if its a valid cluster key slot
                 if (hashSlot != ServerSelectionStrategy.NoSlot)
                 {
-                    Add(data, sb, "Key-HashSlot", "PerfCounterHelperkeyHashSlot", message.GetHashSlot(multiplexer.ServerSelectionStrategy).ToString());
+                    Add(data, sb, "Key-HashSlot", "keyHashSlot", hashSlot.ToString());
                 }
             }
+            // square brackets in the message, so that the report's one parenthesised group has nothing nested in it
             int busyWorkerCount = PerfCounterHelper.GetThreadPoolStats(out string iocp, out string worker, out string? workItems);
-            Add(data, sb, "ThreadPool-IO-Completion", "IOCP", iocp);
-            Add(data, sb, "ThreadPool-Workers", "WORKER", worker);
+            Add(data, sb, "ThreadPool-IO-Completion", "IOCP", Bracketed(iocp));
+            Add(data, sb, "ThreadPool-Workers", "WORKER", Bracketed(worker));
             if (workItems != null)
             {
-                Add(data, sb, "ThreadPool-Items", "POOL", workItems);
+                Add(data, sb, "ThreadPool-Items", "POOL", Bracketed(workItems));
             }
             data.Add(Tuple.Create("Busy-Workers", busyWorkerCount.ToString()));
 
             Add(data, sb, "Version", "v", Utils.GetLibVersion());
         }
+
+        private static string Bracketed(string value) => value.Replace('(', '[').Replace(')', ']');
 
         private static void AddExceptionDetail(Exception? exception, IFaultSubject? message, ServerEndPoint? server, string? label)
         {

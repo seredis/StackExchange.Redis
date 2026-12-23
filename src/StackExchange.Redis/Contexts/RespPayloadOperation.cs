@@ -451,12 +451,14 @@ namespace StackExchange.Redis
             var configured = IsAwaited ? multiplexer.AsyncTimeoutMilliseconds : multiplexer.TimeoutMilliseconds;
             var timeout = server.GetEffectiveTimeoutMilliseconds(configured);
 
-            return ExceptionFactory.Timeout(multiplexer, DescribeTimeout(elapsed, timeout), this, server);
+            var detail = DescribeTimeout(elapsed, timeout, multiplexer.RawConfig.IncludeDetailInExceptions);
+            return ExceptionFactory.Timeout(multiplexer, "Timeout awaiting response", this, server, leadingDetail: detail);
         }
 
         /// <summary>How the timeout report opens: what moved on the connection while this waited.</summary>
         /// <param name="elapsed">How long the command was outstanding, in milliseconds.</param>
         /// <param name="timeout">The timeout that applied, in milliseconds.</param>
+        /// <param name="includeDetail">Whether user data (the key of the command at the head of the line) may be named.</param>
         /// <remarks>
         /// <b>The deltas are the first question anybody asks of a timeout</b>, and the core was not
         /// answering it. "Nothing arrived on this connection while we waited" and "plenty arrived and none
@@ -465,25 +467,23 @@ namespace StackExchange.Redis
         /// v3 reports them from <c>Message.TryGetPhysicalState</c>; here they come from the
         /// counters the connection stamped on the operation when it took it, which is exactly what
         /// <c>OnEnqueued</c> exists for.
-        /// <para>
-        /// Worded as v3 words it, so that the two read alike: a reader who has been pasting
-        /// <c>outbound=/inbound=</c> into issues for years should not have to learn a second format.
-        /// </para>
         /// </remarks>
-        private string DescribeTimeout(int elapsed, int timeout)
+        private string DescribeTimeout(int elapsed, int timeout, bool includeDetail)
         {
+            // the values only: the report puts them inside the one parenthesised group that holds everything that
+            // varies between occurrences, so that log tools can group identical timeouts (#3075)
             if (Diagnostics.EnqueuedTo is RespConnection connection && Diagnostics.QueuedStampSent >= 0)
             {
                 var sent = connection.BytesSent - Diagnostics.QueuedStampSent;
                 var received = connection.BytesReceived - Diagnostics.QueuedStampReceived;
                 if (sent >= 0 && received >= 0)
                 {
-                    return $"Timeout awaiting response (outbound={sent >> 10}KiB, inbound={received >> 10}KiB, "
-                        + $"{elapsed}ms elapsed, timeout is {timeout}ms{DescribeHeadOfLine(connection)})";
+                    return $"timeout: {timeout}ms, elapsed: {elapsed}ms, outbound: {sent >> 10}KiB, inbound: {received >> 10}KiB"
+                        + DescribeHeadOfLine(connection, includeDetail);
                 }
             }
 
-            return $"Timeout awaiting response ({elapsed}ms elapsed, timeout is {timeout}ms)";
+            return $"timeout: {timeout}ms, elapsed: {elapsed}ms";
         }
 
         /// <summary>What the connection is actually waiting on, when that is not this command.</summary>
@@ -494,11 +494,12 @@ namespace StackExchange.Redis
         /// "this connection stalled" and "this connection is waiting for that". Empty when the head is this
         /// command, or unknown.
         /// </remarks>
-        private string DescribeHeadOfLine(RespConnection connection)
+        private string DescribeHeadOfLine(RespConnection connection, bool includeDetail)
             => connection is RespClientConnection client
                 && client.PendingHead is RespPayloadOperation head
                 && !ReferenceEquals(head, this)
-                    ? $", head-of-line={head.CommandAndKey} ({(int)head.Diagnostics.Age.TotalMilliseconds}ms)"
+                    // the key is user data, so it is named only when detail is wanted (#2949)
+                    ? $", head-of-line: {(includeDetail ? head.CommandAndKey : head.Command.ToString())} [{(int)head.Diagnostics.Age.TotalMilliseconds}ms]"
                     : "";
 
         /// <summary>Which announced disruption, if any, a fault on this command should be blamed on.</summary>
