@@ -187,6 +187,20 @@ Additional code-only options:
 Tokens in the configuration string are comma-separated; any without an `=` sign are assumed to be redis server endpoints. Endpoints without an explicit port will use 6379 if ssl is not enabled, and 6380 if ssl is enabled.
 Tokens starting with `$` are taken to represent command maps, for example: `$config=cfg`.
 
+### Values containing commas, `%`, or spaces at either end
+
+Each token is trimmed, and the string is split on commas, so a plain value can't contain a comma or begin or end with a space. From 4.0, starting the string with `encode=%` means every token after it is percent-encoded, as in a URI:
+
+```
+encode=%,redis0:6380,password=p%2Cssw0rd%25,name=my app
+```
+
+- Write `,` as `%2C`, `%` as `%25`, and a space at either end of a value as `%20`. Any other character may be written as is or encoded; non-ASCII characters are encoded as their UTF-8 bytes (`é` is `%C3%A9`).
+- `+` is a literal plus, not a space.
+- `encode=%` must be the first token, and `%` is the only supported value. A malformed escape (`%zz`, a truncated `%4`, or bytes that are not valid UTF-8) fails the parse.
+- `ConfigurationOptions.ToString()` writes `encode=%` only when a value needs it, and then escapes only what must be escaped, so other strings are written as before.
+- Versions before 4.0 reject `encode` as an unknown keyword, unless the string is parsed with `ignoreUnknown: true`, in which case the encoded values would be read literally.
+
 ## Obsolete Configuration Options
 
 These options are parsed in connection strings for backwards compatibility (meaning they do not error as invalid), but no longer have any effect.

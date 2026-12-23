@@ -1396,33 +1396,52 @@ namespace StackExchange.Redis
         /// <param name="includePassword">Whether to include the password.</param>
         public string ToString(bool includePassword)
         {
-            var sb = new StringBuilder();
+            var shownPassword = (includePassword || string.IsNullOrEmpty(password)) ? password : "*****";
+            var shownSentinelPassword = (includePassword || string.IsNullOrEmpty(sentinelPassword)) ? sentinelPassword : "*****";
+            var tunnelText = Tunnel is { IsInbuilt: true } tunnel ? tunnel.ToString() : null;
+
+            // encode=% (#680) only when some value could not otherwise read back as itself, so that every string that
+            // round-trips today is written exactly as before
+            bool encode = false;
             foreach (var endpoint in EndPoints)
             {
-                Append(sb, Format.ToString(endpoint));
+                encode |= ConnectionStringEncoding.NeedsEncoding(Format.ToString(endpoint), isEndPoint: true);
             }
-            Append(sb, OptionKeys.ClientName, ClientName);
-            Append(sb, OptionKeys.ServiceName, ServiceName);
+            foreach (var text in new[] { ClientName, ServiceName, user, sentinelUser, shownPassword, shownSentinelPassword, tieBreaker, sslHost, configChannel, (string?)ChannelPrefix, (string?)KeyPrefix, tunnelText })
+            {
+                encode |= ConnectionStringEncoding.NeedsEncoding(text);
+            }
+            encode |= commandMap?.NeedsEncoding() == true;
+
+            var sb = new StringBuilder();
+            if (encode) sb.Append(ConnectionStringEncoding.Directive).Append('=').Append(ConnectionStringEncoding.Percent);
+            foreach (var endpoint in EndPoints)
+            {
+                var text = Format.ToString(endpoint);
+                Append(sb, encode ? ConnectionStringEncoding.Encode(text, isEndPoint: true) : text);
+            }
+            AppendText(sb, OptionKeys.ClientName, ClientName, encode);
+            AppendText(sb, OptionKeys.ServiceName, ServiceName, encode);
             Append(sb, OptionKeys.KeepAlive, OptionFlags.KeepAliveHasValue, in keepAlive);
             Append(sb, OptionKeys.SyncTimeout, OptionFlags.SyncTimeoutHasValue, in syncTimeout);
             Append(sb, OptionKeys.AsyncTimeout, OptionFlags.AsyncTimeoutHasValue, in asyncTimeout);
             Append(sb, OptionKeys.AllowAdmin, OptionFlags.AllowAdminHasValue, OptionFlags.AllowAdminValue);
             Append(sb, OptionKeys.Version, defaultVersion);
             Append(sb, OptionKeys.ConnectTimeout, OptionFlags.ConnectTimeoutHasValue, in connectTimeout);
-            Append(sb, OptionKeys.User, user);
-            Append(sb, OptionKeys.SentinelUser, sentinelUser);
-            Append(sb, OptionKeys.Password, (includePassword || string.IsNullOrEmpty(password)) ? password : "*****");
-            Append(sb, OptionKeys.SentinelPassword, (includePassword || string.IsNullOrEmpty(sentinelPassword)) ? sentinelPassword : "*****");
-            Append(sb, OptionKeys.TieBreaker, tieBreaker);
+            AppendText(sb, OptionKeys.User, user, encode);
+            AppendText(sb, OptionKeys.SentinelUser, sentinelUser, encode);
+            AppendText(sb, OptionKeys.Password, shownPassword, encode);
+            AppendText(sb, OptionKeys.SentinelPassword, shownSentinelPassword, encode);
+            AppendText(sb, OptionKeys.TieBreaker, tieBreaker, encode);
             Append(sb, OptionKeys.Ssl, OptionFlags.SslHasValue, OptionFlags.SslValue);
             if (HasValue(OptionFlags.SslProtocolsHasValue)) Append(sb, OptionKeys.SslProtocols, sslProtocols.ToString().Replace(',', '|'));
             Append(sb, OptionKeys.CheckCertificateRevocation, OptionFlags.CheckCertificateRevocationHasValue, OptionFlags.CheckCertificateRevocationValue);
-            Append(sb, OptionKeys.SslHost, sslHost);
-            Append(sb, OptionKeys.ConfigChannel, configChannel);
+            AppendText(sb, OptionKeys.SslHost, sslHost, encode);
+            AppendText(sb, OptionKeys.ConfigChannel, configChannel, encode);
             Append(sb, OptionKeys.AbortOnConnectFail, OptionFlags.AbortOnConnectFailHasValue, OptionFlags.AbortOnConnectFailValue);
             Append(sb, OptionKeys.ResolveDns, OptionFlags.ResolveDnsHasValue, OptionFlags.ResolveDnsValue);
-            Append(sb, OptionKeys.ChannelPrefix, (string?)ChannelPrefix);
-            Append(sb, OptionKeys.KeyPrefix, (string?)KeyPrefix);
+            AppendText(sb, OptionKeys.ChannelPrefix, (string?)ChannelPrefix, encode);
+            AppendText(sb, OptionKeys.KeyPrefix, (string?)KeyPrefix, encode);
             Append(sb, OptionKeys.ConnectRetry, OptionFlags.ConnectRetryHasValue, in connectRetry);
             Append(sb, OptionKeys.Proxy, OptionFlags.ProxyHasValue, in proxy);
             Append(sb, OptionKeys.ConfigCheckSeconds, OptionFlags.ConfigCheckSecondsHasValue, in configCheckSeconds);
@@ -1444,11 +1463,8 @@ namespace StackExchange.Redis
             if (HasValue(OptionFlags.MaintenanceRelaxedWindowMaxHasValue)) Append(sb, OptionKeys.MaintenanceRelaxedWindowMax, FormatMaintenanceSeconds(_maintenanceRelaxedWindowMax));
             if (HasValue(OptionFlags.MaintenancePostEventRelaxedDurationHasValue)) Append(sb, OptionKeys.MaintenancePostEventRelaxedDuration, FormatMaintenanceSeconds(_maintenancePostEventRelaxedDuration));
             Append(sb, OptionKeys.TcpKeepAlive, OptionFlags.TcpKeepAliveHasValue, OptionFlags.TcpKeepAliveValue);
-            if (Tunnel is { IsInbuilt: true } tunnel)
-            {
-                Append(sb, OptionKeys.Tunnel, tunnel.ToString());
-            }
-            commandMap?.AppendDeltas(sb);
+            AppendText(sb, OptionKeys.Tunnel, tunnelText, encode);
+            commandMap?.AppendDeltas(sb, encode);
             return sb.ToString();
 
             static string FormatProtocol(RedisProtocol protocol) => protocol switch
@@ -1474,6 +1490,21 @@ namespace StackExchange.Redis
             {
                 AppendPrefix(sb, prefix);
                 sb.Append(value);
+            }
+        }
+
+        // free text: encoded when the string is (#680); otherwise as Append, which drops a blank value. An encoded
+        // string can carry a value that is all whitespace, so it does.
+        private static void AppendText(StringBuilder sb, string prefix, string? value, bool encode)
+        {
+            if (!encode)
+            {
+                Append(sb, prefix, value);
+            }
+            else if (!string.IsNullOrEmpty(value))
+            {
+                AppendPrefix(sb, prefix);
+                sb.Append(ConnectionStringEncoding.Encode(value!));
             }
         }
 
@@ -1596,6 +1627,7 @@ namespace StackExchange.Redis
             // break it down by commas
             var arr = configuration.Split(StringSplits.Comma);
             Dictionary<string, string?>? map = null;
+            bool encoded = false, first = true;
             foreach (var paddedOption in arr)
             {
                 var option = paddedOption.Trim();
@@ -1604,10 +1636,37 @@ namespace StackExchange.Redis
 
                 // check for special tokens
                 int idx = option.IndexOf('=');
+
+                // encode=% (#680): only as the first token, so that nothing is ever half-decoded; after it, every
+                // token is percent-encoded. The raw token is trimmed and split first, so an encoded space survives.
+                if (idx > 0 && string.Equals(option.Substring(0, idx).Trim(), ConnectionStringEncoding.Directive, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!first)
+                    {
+                        throw new ArgumentException($"'{ConnectionStringEncoding.Directive}=' must be the first token in a configuration string.", nameof(configuration));
+                    }
+
+                    var scheme = option.Substring(idx + 1).Trim();
+                    if (scheme != ConnectionStringEncoding.Percent)
+                    {
+                        throw new ArgumentException($"'{ConnectionStringEncoding.Directive}={scheme}' is not supported; the supported value is '{ConnectionStringEncoding.Directive}={ConnectionStringEncoding.Percent}' (URI-style percent-encoding).", nameof(configuration));
+                    }
+
+                    encoded = true;
+                    first = false;
+                    continue;
+                }
+
+                first = false;
                 if (idx > 0)
                 {
                     var key = option.Substring(0, idx).Trim();
                     var value = option.Substring(idx + 1).Trim();
+                    if (encoded)
+                    {
+                        key = ConnectionStringEncoding.Decode(key);
+                        value = ConnectionStringEncoding.Decode(value);
+                    }
 
                     switch (OptionKeys.TryNormalize(key))
                     {
@@ -1765,7 +1824,7 @@ namespace StackExchange.Redis
                         default:
                             if (!string.IsNullOrEmpty(key) && key[0] == '$')
                             {
-                                var cmdName = option.Substring(1, idx - 1);
+                                var cmdName = key.Substring(1);
                                 if (Enum.TryParse(cmdName, true, out RedisCommand cmd))
                                 {
                                     map ??= new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -1781,6 +1840,7 @@ namespace StackExchange.Redis
                 }
                 else
                 {
+                    if (encoded) option = ConnectionStringEncoding.Decode(option);
                     if (Format.TryParseEndPoint(option, out var ep) && !EndPoints.Contains(ep))
                     {
                         EndPoints.Add(ep);
