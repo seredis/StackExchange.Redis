@@ -13,6 +13,9 @@ namespace StackExchange.Redis.Tests;
 /// </summary>
 public class ProfiledCommandExtensionsTests(ITestOutputHelper log)
 {
+    // which key is "first" for each command shape (bitmaps, past 62 arguments, BITOP, batches) is pinned by
+    // OpenTelemetryContribTests.CommandAndKeyNamesTheFirstKey, which also checks that TryGetCommandAndKey agrees with
+    // the field the contrib reads; these pin what the public API adds on top: a typed key, and channel vs key
     [Fact]
     public async Task KeysCommandsAndChannelsAreReported()
     {
@@ -31,8 +34,6 @@ public class ProfiledCommandExtensionsTests(ITestOutputHelper log)
         IProfiledCommand Find(string name) => Assert.Single(commands, c => c.Command == name);
 
         var set = Find("SET");
-        Assert.True(set.TryGetCommandAndKey(out var commandAndKey));
-        Assert.Equal("SET ext:key", commandAndKey);
         Assert.True(set.TryGetKey(out var key));
         Assert.Equal("ext:key", (string?)key);
         Assert.False(set.TryGetScript(out _));
@@ -42,16 +43,10 @@ public class ProfiledCommandExtensionsTests(ITestOutputHelper log)
         Assert.Equal("p:prefixed", (string?)key);
 
         // a channel is not a key, but it does name the command
-        var publish = Find("PUBLISH");
-        Assert.False(publish.TryGetKey(out _));
-        Assert.True(publish.TryGetCommandAndKey(out commandAndKey));
-        Assert.Equal("PUBLISH news", commandAndKey);
+        Assert.False(Find("PUBLISH").TryGetKey(out _));
 
-        // no key: the command alone
-        var ping = Find("PING");
-        Assert.False(ping.TryGetKey(out _));
-        Assert.True(ping.TryGetCommandAndKey(out commandAndKey));
-        Assert.Equal("PING", commandAndKey);
+        // no key at all
+        Assert.False(Find("PING").TryGetKey(out _));
     }
 
     [Fact]
