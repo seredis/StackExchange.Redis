@@ -241,9 +241,10 @@ namespace StackExchange.Redis
         /// <returns>False if the command is fire-and-forget, and so already answered.</returns>
         private bool Enqueue(RespPayloadOperation operation, in RespRequest request, CancellationToken cancellationToken)
         {
-            // marked as the router marks a single send, so a replica that is still loading can hand it on
+            // marked as the router marks a single send: a replica that is still loading can hand it on, and an
+            // endpoint whose role flipped since routing chose it refuses it as a routing fault, not a caller error
             var flags = request.Flags;
-            if (Preference(request.Command, flags) != CommandFlags.None && _inner.ChoosesEndpoint) flags |= CommandFlagsInternal.RoutedFlag;
+            if (_inner.ChoosesEndpoint) flags |= CommandFlagsInternal.RoutedFlag;
 
             operation.Attach(request.Span, flags, cancellationToken, request.Prefix, RequestBufferPool);
             operation.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;

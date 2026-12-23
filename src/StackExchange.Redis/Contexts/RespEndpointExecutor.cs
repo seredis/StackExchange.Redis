@@ -2225,7 +2225,13 @@ namespace StackExchange.Redis
                 // RespTopology.RoleLearned's remarks describe (stale map + fresh role = refused client-side,
                 // forever) actually being broken.
                 server.Multiplexer.ConnectionsIfCreated?.OnWriteRefusedByRole(server.EndPoint);
-                throw ExceptionFactory.PrimaryOnly(config.IncludeDetailInExceptions, request.Command, null, server);
+
+                // Whose mistake it is decides the exception (#2890, #2935). A caller who pinned the command here
+                // (IServer, a bound connection) asked for a replica to write, which is a command error. A command
+                // routing placed here is routing's stale view of a failover: nothing was sent, so it is a
+                // connection fault that a retry policy can replay once the topology has caught up.
+                var routed = (request.Flags & CommandFlagsInternal.RoutedFlag) != 0 ? request.Flags : (CommandFlags?)null;
+                throw ExceptionFactory.PrimaryOnly(config.IncludeDetailInExceptions, request.Command, null, server, routed);
             }
         }
 

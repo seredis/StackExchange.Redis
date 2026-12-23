@@ -1,5 +1,6 @@
 using System.Net;
 using System.Threading.Tasks;
+using StackExchange.Redis.Availability;
 using StackExchange.Redis.Server;
 using Xunit;
 using static StackExchange.Redis.Server.RedisServer;
@@ -99,12 +100,42 @@ public class ClusterFailoverRolesUnitTests(ITestOutputHelper log)
                     db.StringSet("after", "2");
                     return true;
                 }
-                catch (RedisCommandException)
+                catch (RedisConnectionException)
                 {
                     return false;
                 }
             }));
             Assert.Equal("2", await db.StringGetAsync("after"));
+        }
+    }
+
+    [Fact]
+    public async Task AWriteRoutedToADemotedPrimaryIsARetryableConnectionFault()
+    {
+        // #2890, #2935: routing - not the caller - chose this node, on a view a failover had overtaken (normally the map
+        // repairs first, so this is the race between them). That is not a command error: nothing was sent, so it is
+        // reported as a connection fault that was never sent, which a retry policy may replay once routing catches up
+        var (server, primary, replica) = Create(log);
+        using (server)
+        {
+            await using var conn = await ConnectionMultiplexer.ConnectAsync(server.GetClientConfig(withPubSub: false));
+            server.Failover(replica);
+            conn.ConnectionsIfCreated!.OnRole(primary, isReplica: true);
+            var node = new RespDatabaseContext(new RespContext().WithExecutor(conn.ConnectionsIfCreated!.InteractiveEndpoint(primary)));
+
+            var ex = await Assert.ThrowsAsync<RedisConnectionException>(
+                async () => await node.Strings.SetAsync("k", "v", flags: CommandFlags.CommandRetryWriteLastWins | CommandFlagsInternal.RoutedFlag));
+            Assert.Equal(ConnectionFailureType.UnableToResolvePhysicalConnection, ex.FailureType);
+            Assert.Equal(CommandStatus.WaitingToBeSent, ex.CommandStatus);
+            Assert.Equal("Command cannot be issued to a replica: SET", ex.Message);
+
+            var fault = new FaultContext(ex);
+            Assert.True(fault.NotApplied);
+            Assert.NotEqual(RetryResult.None, RetryPolicy.Default.CanRetry(in fault));
+
+            // the same write, pinned there by the caller, is still the caller's command error
+            var pinned = await Assert.ThrowsAsync<RedisCommandException>(async () => await node.Strings.SetAsync("k", "v"));
+            Assert.Equal("Command cannot be issued to a replica: SET", pinned.Message);
         }
     }
 
