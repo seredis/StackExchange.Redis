@@ -239,6 +239,9 @@ namespace StackExchange.Redis
         /// <inheritdoc/>
         internal override bool SplitsCrossSlot => _topology.RoutesBySlot;
 
+        /// <inheritdoc/>
+        internal override bool ChoosesEndpoint => true;
+
         /// <inheritdoc cref="CanWritePreamble"/>
         public override ValueTask<RespPayload> SendAsync(
             RespRequest preamble,
@@ -392,20 +395,7 @@ namespace StackExchange.Redis
         /// <param name="request">The rendered request, carrying its combined slot.</param>
         private RespExecutorBase Route(in RespRequest request)
         {
-            // A write demanded on a replica is refused rather than routed. The rule about WHICH commands
-            // are primary-only already exists and is shared with the interpolated writer
-            // (CommandFlagsInternal.DemandPrimary), which is why this only has to ask rather than decide: a caller who
-            // DEMANDED a replica for a write asked for something that cannot be honoured, as opposed to
-            // expressing a preference that routing may override.
-            if (CommandFlagsInternal.GetPrimaryReplicaFlags(request.Flags) == CommandFlags.DemandReplica
-                && request.Command.IsPrimaryOnly())
-            {
-                ThrowPrimaryOnly(request.Command);
-            }
-
-            // ...and PreferAny with another primary/replica option is refused outright, as v3 refuses it when the
-            // message is created (main #3390)
-            CommandFlagsInternal.ThrowIfPreferAnyCombined(request.Flags);
+            ThrowIfPreferenceRefused(in request);
 
             // THE fast path, and the reason topology is a volatile bool rather than anything richer.
             // Note the flags still travel: outside cluster there is no slot to resolve, but there may
@@ -429,8 +419,32 @@ namespace StackExchange.Redis
                 : _forSlot(slot, request.Command, request.Flags)) ?? ThrowNoEndpoint();
         }
 
-        private static RespExecutorBase ThrowNoEndpoint()
-            => throw new RedisConnectionException(
+        /// <summary>Refuse a primary/replica option that this command cannot have.</summary>
+        /// <param name="request">The rendered request.</param>
+        /// <remarks>Shared with the batch, which routes a group of commands at once and so has to ask as each is queued.</remarks>
+        internal static void ThrowIfPreferenceRefused(in RespRequest request)
+        {
+            // A write demanded on a replica is refused rather than routed. The rule about WHICH commands
+            // are primary-only already exists and is shared with the interpolated writer
+            // (CommandFlagsInternal.DemandPrimary), which is why this only has to ask rather than decide: a caller who
+            // DEMANDED a replica for a write asked for something that cannot be honoured, as opposed to
+            // expressing a preference that routing may override.
+            if (CommandFlagsInternal.GetPrimaryReplicaFlags(request.Flags) == CommandFlags.DemandReplica
+                && request.Command.IsPrimaryOnly())
+            {
+                ThrowPrimaryOnly(request.Command);
+            }
+
+            // ...and PreferAny with another primary/replica option is refused outright, as v3 refuses it when the
+            // message is created (main #3390)
+            CommandFlagsInternal.ThrowIfPreferAnyCombined(request.Flags);
+        }
+
+        private static RespExecutorBase ThrowNoEndpoint() => throw NoEndpoint();
+
+        /// <summary>The fault for a command that nothing can serve; shared with the batch, which faults a group with it.</summary>
+        internal static RedisConnectionException NoEndpoint()
+            => new(
                 ConnectionFailureType.UnableToResolvePhysicalConnection,
                 CommandFlags.CommandRetryNever,
                 "No endpoint is available to serve this command.",

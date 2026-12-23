@@ -103,6 +103,9 @@ namespace StackExchange.Redis
         internal override bool SplitsCrossSlot => _active() is { SplitsCrossSlot: true };
 
         /// <inheritdoc/>
+        internal override bool ChoosesEndpoint => _active() is { ChoosesEndpoint: true };
+
+        /// <inheritdoc/>
         public override ValueTask<RespPayload> SendAsync(
             RespRequest preamble,
             RespRequest request,

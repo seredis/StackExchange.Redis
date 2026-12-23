@@ -26,6 +26,10 @@ namespace StackExchange.Redis
     /// A slot is a property of the keys themselves and cannot move underneath the grouping; where that
     /// slot currently lives is resolved once, at dispatch.
     /// </para>
+    /// <para>
+    /// <b>...and by primary/replica preference</b>, which is a property of the command in the same way. A read that
+    /// asks for a replica goes to one, as it does outside a batch.
+    /// </para>
     /// </remarks>
     /// <summary>A queued operation, and the token of the life that was queued.</summary>
     /// <remarks>
@@ -149,6 +153,7 @@ namespace StackExchange.Redis
         /// </remarks>
         public override ValueTask<RespPayload> SendAsync(RespRequest request, CancellationToken cancellationToken = default)
         {
+            RespMultiplexerExecutor.ThrowIfPreferenceRefused(in request);
             var operation = RespPayloadOperation.Rent();
             return Enqueue(operation, in request, cancellationToken) ? new ValueTask<RespPayload>(operation, operation.Token) : default;
         }
@@ -177,9 +182,11 @@ namespace StackExchange.Redis
             RespRequest request, IRespHandler<TResult> handler, CancellationToken cancellationToken)
         {
             if (typeof(TResult) == typeof(RespPayload)) return RespExecutor.AwaitUncached(this, request, handler, cancellationToken);
-            var operation = RespPayloadOperation<TResult>.Rent(handler, this);
+            RespPayloadOperation<TResult> operation;
             try
             {
+                RespMultiplexerExecutor.ThrowIfPreferenceRefused(in request);
+                operation = RespPayloadOperation<TResult>.Rent(handler, this);
                 if (!Enqueue(operation, in request, cancellationToken)) return new ValueTask<TResult>(default(TResult)!);
             }
             catch (Exception ex)
@@ -200,9 +207,11 @@ namespace StackExchange.Redis
         /// <inheritdoc/>
         internal override ValueTask SendVoidAsync(RespRequest request, IRespHandler<bool> handler, CancellationToken cancellationToken)
         {
-            var operation = RespPayloadOperation<bool>.Rent(handler, this);
+            RespPayloadOperation<bool> operation;
             try
             {
+                RespMultiplexerExecutor.ThrowIfPreferenceRefused(in request);
+                operation = RespPayloadOperation<bool>.Rent(handler, this);
                 if (!Enqueue(operation, in request, cancellationToken)) return default;
             }
             catch (Exception ex)
@@ -224,10 +233,19 @@ namespace StackExchange.Redis
         internal override bool CopiesRequestOnSend => true;
 
         /// <summary>Attach the request to the operation and queue it for the run.</summary>
+        /// <remarks>
+        /// The caller has already asked <see cref="RespMultiplexerExecutor.ThrowIfPreferenceRefused"/>: before it rented
+        /// the operation, and not at dispatch, because a refusal is that command's own fault and the others in its group
+        /// are still good.
+        /// </remarks>
         /// <returns>False if the command is fire-and-forget, and so already answered.</returns>
         private bool Enqueue(RespPayloadOperation operation, in RespRequest request, CancellationToken cancellationToken)
         {
-            operation.Attach(request.Span, request.Flags, cancellationToken, request.Prefix, RequestBufferPool);
+            // marked as the router marks a single send, so a replica that is still loading can hand it on
+            var flags = request.Flags;
+            if (Preference(request.Command, flags) != CommandFlags.None && _inner.ChoosesEndpoint) flags |= CommandFlagsInternal.RoutedFlag;
+
+            operation.Attach(request.Span, flags, cancellationToken, request.Prefix, RequestBufferPool);
             operation.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;
             operation.Slot = request.Slot;
             operation.KeyMarks = request.RelativeKeyMarks;
@@ -286,10 +304,14 @@ namespace StackExchange.Redis
             IRespPreambleGate? gate,
             CancellationToken cancellationToken = default)
         {
+            RespMultiplexerExecutor.ThrowIfPreferenceRefused(in request);
+
+            // the preamble goes where its command goes, so it is grouped as its command is
             var head = RespPayloadOperation.Rent();
-            head.Attach(preamble.Span, preamble.Flags, default);
+            var headFlags = CommandFlagsInternal.SetPrimaryReplicaFlags(preamble.Flags, Preference(request.Command, request.Flags));
+            head.Attach(preamble.Span, headFlags, default);
             head.Diagnostics.Status = RespCommandStatus.WaitingInBacklog;
-            head.Slot = preamble.Slot;
+            head.Slot = request.Slot;
             head.Database = Database;
 
             var body = RespPayloadOperation.Rent();
@@ -298,6 +320,7 @@ namespace StackExchange.Redis
             body.Slot = request.Slot;
             body.KeyMarks = request.RelativeKeyMarks;
             body.Database = Database;
+            body.Command = request.Command;
 
             lock (_sync)
             {
@@ -319,7 +342,7 @@ namespace StackExchange.Redis
         /// accumulation lock across it would serialise a second batch behind this one for no reason.
         /// </remarks>
         /// <param name="cancellationToken">
-        /// Stops what has not been written yet: checked before anything is done, before each slot's run, and once its
+        /// Stops what has not been written yet: checked before anything is done, before each group's run, and once its
         /// connection is ready. What is stopped is not sent; see <see cref="AbandonCancelled"/>. Runs already written
         /// stay written.
         /// </param>
@@ -339,12 +362,12 @@ namespace StackExchange.Redis
                 return;
             }
 
-            var groups = new List<List<QueuedOperation>>(GroupBySlot(queue));
+            var groups = GroupByRoute(queue);
             for (var i = 0; i < groups.Count; i++)
             {
-                if (cancellationToken.IsCancellationRequested || !await DispatchAsync(groups[i], cancellationToken).ConfigureAwait(false))
+                if (cancellationToken.IsCancellationRequested || !await DispatchAsync(groups[i].Key, groups[i].Value, cancellationToken).ConfigureAwait(false))
                 {
-                    for (var j = i; j < groups.Count; j++) AbandonCancelled(groups[j], cancellationToken);
+                    for (var j = i; j < groups.Count; j++) AbandonCancelled(groups[j].Value, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
                 }
             }
@@ -396,42 +419,71 @@ namespace StackExchange.Redis
             }
         }
 
+        /// <summary>The primary/replica preference a command is routed by, or <c>None</c> when it goes to the primary.</summary>
         /// <remarks>
-        /// Outside cluster every request is <c>NoSlot</c>, so this is one group and the cost is a walk
-        /// comparing ints. The common case does not pay for the uncommon one.
+        /// <c>DemandMaster</c> and a primary-only command are <c>None</c> too, so that everything bound for the primary
+        /// is one group, written in the order it was queued.
         /// </remarks>
-        private static IEnumerable<List<QueuedOperation>> GroupBySlot(List<QueuedOperation> queue)
+        private static CommandFlags Preference(RedisCommand command, CommandFlags flags)
         {
-            var slot = queue[0].Operation.Slot;
-            var single = true;
-            for (var i = 1; i < queue.Count && single; i++) single = queue[i].Operation.Slot == slot;
-            if (single)
-            {
-                yield return queue;
-                yield break;
-            }
+            var preference = CommandFlagsInternal.GetPrimaryReplicaFlags(flags);
+            return preference is CommandFlags.None or CommandFlags.DemandMaster || command.IsPrimaryOnly()
+                ? CommandFlags.None
+                : preference;
+        }
 
-            var bySlot = new Dictionary<int, List<QueuedOperation>>();
+        /// <summary>What an operation is grouped by: its slot in the high half, its <see cref="Preference"/> in the low.</summary>
+        private static long Route(RespPayloadOperation operation)
+            => ((long)operation.Slot << 32) | (uint)Preference(operation.Command, operation.Flags);
+
+        /// <remarks>
+        /// Outside cluster every request is <c>NoSlot</c>, so unless something asked for a replica this is one group
+        /// and the cost is a walk comparing numbers. The common case does not pay for the uncommon one.
+        /// <para>
+        /// The primary's groups come first: each group waits for its own connection, and a replica that is still
+        /// connecting, or down, should not hold up the writes.
+        /// </para>
+        /// </remarks>
+        private static List<KeyValuePair<long, List<QueuedOperation>>> GroupByRoute(List<QueuedOperation> queue)
+        {
+            var route = Route(queue[0].Operation);
+            var single = true;
+            for (var i = 1; i < queue.Count && single; i++) single = Route(queue[i].Operation) == route;
+            if (single) return [new(route, queue)];
+
+            var byRoute = new Dictionary<long, List<QueuedOperation>>();
             foreach (var entry in queue)
             {
-                var entrySlot = entry.Operation.Slot;
-                if (!bySlot.TryGetValue(entrySlot, out var group)) bySlot.Add(entrySlot, group = []);
+                var entryRoute = Route(entry.Operation);
+                if (!byRoute.TryGetValue(entryRoute, out var group)) byRoute.Add(entryRoute, group = []);
                 group.Add(entry);
             }
 
-            foreach (var group in bySlot.Values) yield return group;
+            var groups = new List<KeyValuePair<long, List<QueuedOperation>>>(byRoute.Count);
+            foreach (var pair in byRoute)
+            {
+                if ((CommandFlags)(int)pair.Key == CommandFlags.None) groups.Add(pair);
+            }
+
+            foreach (var pair in byRoute)
+            {
+                if ((CommandFlags)(int)pair.Key != CommandFlags.None) groups.Add(pair);
+            }
+
+            return groups;
         }
 
         /// <returns>False if the execute token fired while the connection was being readied; nothing was written.</returns>
-        private async Task<bool> DispatchAsync(List<QueuedOperation> group, CancellationToken cancellationToken)
+        private async Task<bool> DispatchAsync(long route, List<QueuedOperation> group, CancellationToken cancellationToken)
         {
             // BY SLOT, not by "anywhere": the group was formed by slot precisely so it could be routed to
             // the node that owns it. Resolving with no key sent every group to whichever node answered
-            // first, which in a cluster is a MOVED for any group whose keys live elsewhere.
+            // first, which in a cluster is a MOVED for any group whose keys live elsewhere. And with the
+            // preference it was formed by, or every read that asked for a replica goes to the primary.
             RespExecutorBase? target;
             try
             {
-                target = _inner.ResolveForSlot(group[0].Operation.Slot, RedisCommand.NONE, CommandFlags.None);
+                target = _inner.ResolveForSlot((int)(route >> 32), RedisCommand.NONE, (CommandFlags)(int)route);
             }
             catch (Exception ex)
             {
@@ -441,10 +493,19 @@ namespace StackExchange.Redis
                 return true;
             }
 
+            if (target is null)
+            {
+                // nowhere to send it - a replica was demanded and none is available, say - so the answer is the one a
+                // single send gets. The fault below is for a target that could not take the run
+                var none = RespMultiplexerExecutor.NoEndpoint();
+                foreach (var (operation, token) in group) operation.TrySetException(token, none, definite: true);
+                return true;
+            }
+
             // waits for a connection, and for any write claim to clear, rather than declining. A batch
             // that arrived before the first connect completed is EARLY, not unservable, and failing it
             // was a real defect: the existing BatchTests caught it the moment they ran on the core.
-            if (target is not null && !await target.PrepareRunAsync().ConfigureAwait(false)) target = null;
+            if (!await target.PrepareRunAsync().ConfigureAwait(false)) target = null;
 
             // readying the connection is the one pause between the last check and the write
             if (cancellationToken.IsCancellationRequested)

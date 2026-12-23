@@ -128,6 +128,9 @@ internal sealed class RespRetryExecutor : RespExecutorBase
     internal override bool SplitsCrossSlot => _inner.SplitsCrossSlot;
 
     /// <inheritdoc/>
+    internal override bool ChoosesEndpoint => _inner.ChoosesEndpoint;
+
+    /// <inheritdoc/>
     /// <remarks>Whenever the executor underneath can: the loop itself blocks happily.</remarks>
     internal override bool CanSendBlocking => _inner.CanSendBlocking;
 

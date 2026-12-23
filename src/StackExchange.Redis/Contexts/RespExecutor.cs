@@ -601,6 +601,13 @@ namespace StackExchange.Redis
         /// </remarks>
         internal virtual bool SplitsCrossSlot => false;
 
+        /// <summary>Whether this executor chooses the endpoint for each command, rather than being pinned to one.</summary>
+        /// <remarks>
+        /// What a batch asks before it marks a command as <see cref="CommandFlagsInternal.RoutedFlag"/>, since it writes
+        /// to the endpoint itself and so the router never sees the command to mark it.
+        /// </remarks>
+        internal virtual bool ChoosesEndpoint => false;
+
         /// <summary>
         /// Write a <b>preamble</b> immediately before a request, on the same connection and with nothing
         /// interleaved.

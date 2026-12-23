@@ -34,6 +34,11 @@ namespace StackExchange.Redis
     /// In a cluster the run is split by hash slot, and each slot's commands are written together to the
     /// node that owns it. No ordering is promised <i>between</i> slots.
     /// </para>
+    /// <para>
+    /// Commands that ask for a replica (<see cref="CommandFlags.PreferReplica"/>, <see cref="CommandFlags.DemandReplica"/>
+    /// or <see cref="CommandFlags.PreferAny"/>) are written separately from the rest, which goes to the primary. No
+    /// ordering is promised between those either: such a read may not see a write queued before it.
+    /// </para>
     /// </remarks>
     public readonly struct RespBatch : IRespKeyspaceTarget, IDisposable
     {
