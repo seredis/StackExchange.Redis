@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -181,13 +182,24 @@ namespace StackExchange.Redis
                         await tunnel.BeforeSocketConnectAsync(endpoint, connectionType, socket, cancellationToken).ConfigureAwait(false);
                     }
 
+                    // resolved here rather than inside the connect, so a slow or failed lookup can fall back to the
+                    // address that last worked (#2894); never with a tunnel, which decides for itself what to dial
+                    var addresses = tunnel is null && connectTo is DnsEndPoint name
+                        ? await ResolveAsync(name, config.ConnectTimeout, log, cancellationToken).ConfigureAwait(false)
+                        : null;
+
                     if (blocking)
                     {
-                        await RunBlocking(static state => state.Connect(), new BlockingConnect(socket, connectTo!), socket, cancellationToken).ConfigureAwait(false);
+                        await RunBlocking(static state => state.Connect(), new BlockingConnect(socket, connectTo!, addresses), socket, cancellationToken).ConfigureAwait(false);
                     }
                     else
                     {
-                        await ConnectSocketAsync(socket, connectTo!).ConfigureAwait(false);
+                        await ConnectSocketAsync(socket, connectTo!, addresses).ConfigureAwait(false);
+                    }
+
+                    if (addresses is not null && socket.RemoteEndPoint is IPEndPoint reached)
+                    {
+                        LastGoodAddresses[LastGoodKey((DnsEndPoint)connectTo!)] = reached.Address;
                     }
                 }
 
@@ -515,20 +527,100 @@ namespace StackExchange.Redis
             return tunnel.BeforeAuthenticateAsync(endpoint, connectTo, connectionType, socket, cancellationToken);
         }
 
-        private static Task ConnectSocketAsync(Socket socket, EndPoint endpoint) => endpoint switch
+        private static Task ConnectSocketAsync(Socket socket, EndPoint endpoint, IPAddress[]? addresses) => endpoint switch
         {
+            DnsEndPoint dns when addresses is not null => socket.ConnectAsync(addresses, dns.Port),
             DnsEndPoint dns => socket.ConnectAsync(dns.Host, dns.Port),
             _ => socket.ConnectAsync(endpoint),
         };
 
         /// <summary>The synchronous connect, for <see cref="RunBlocking"/>; a struct, as the library takes no <c>ValueTuple</c>.</summary>
-        private readonly struct BlockingConnect(Socket socket, EndPoint endpoint)
+        private readonly struct BlockingConnect(Socket socket, EndPoint endpoint, IPAddress[]? addresses)
         {
             internal void Connect()
             {
-                if (endpoint is DnsEndPoint dns) socket.Connect(dns.Host, dns.Port);
-                else socket.Connect(endpoint);
+                if (endpoint is DnsEndPoint dns)
+                {
+                    if (addresses is not null) socket.Connect(addresses, dns.Port);
+                    else socket.Connect(dns.Host, dns.Port);
+                }
+                else
+                {
+                    socket.Connect(endpoint);
+                }
             }
+        }
+
+        /// <summary>The address each host name last connected to, by <c>host:port</c>.</summary>
+        /// <remarks>
+        /// Process-wide, as the operating system's own resolver cache is: it records what a lookup answered and a
+        /// connection then reached, which is the same fact whichever multiplexer asked. One entry per distinct
+        /// host and port this process has connected to.
+        /// </remarks>
+        internal static readonly ConcurrentDictionary<string, IPAddress> LastGoodAddresses = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Lookups to answer without DNS, by host name; tests only, and empty otherwise.</summary>
+        internal static readonly ConcurrentDictionary<string, Func<CancellationToken, Task<IPAddress[]>>> TestResolvers = new(StringComparer.OrdinalIgnoreCase);
+
+        internal static string LastGoodKey(DnsEndPoint dns) => dns.Host + ":" + dns.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>Look a host name up, falling back to the address that last worked if the lookup fails or is slow.</summary>
+        /// <param name="dns">The endpoint to resolve.</param>
+        /// <param name="connectTimeoutMilliseconds">The attempt's whole budget; the lookup gets half of it before the fallback is used.</param>
+        /// <param name="log">Where to note a fallback.</param>
+        /// <param name="cancellationToken">The attempt's token.</param>
+        /// <remarks>
+        /// <para>
+        /// <b>Why (#2894).</b> The lookup is part of every connection attempt, inside <c>connectTimeout</c>. When it
+        /// is slow - typically a first DNS server that does not answer, which glibc waits out before trying the next,
+        /// for several seconds per lookup - every reconnect attempt is abandoned during resolution, and the client never
+        /// gets as far as opening a socket, however healthy the server is. The address it was connected to a moment
+        /// ago is almost always still right.
+        /// </para>
+        /// <para>
+        /// <b>Only as a fallback.</b> A lookup that answers in time always wins, so a server that has moved is followed;
+        /// the remembered address is used only when the lookup fails or has not answered by half of
+        /// <c>connectTimeout</c>, leaving the other half to connect. A first connection has nothing to fall back to and
+        /// waits for the lookup, as before. TLS still uses the host name, so a remembered address that now belongs to
+        /// a different server fails certificate validation rather than connecting.
+        /// </para>
+        /// </remarks>
+        internal static async Task<IPAddress[]> ResolveAsync(DnsEndPoint dns, int connectTimeoutMilliseconds, ILogger? log, CancellationToken cancellationToken)
+        {
+            var lookup = LookupAsync(dns.Host, cancellationToken);
+            if (!LastGoodAddresses.TryGetValue(LastGoodKey(dns), out var lastGood))
+            {
+                return await lookup.ConfigureAwait(false);
+            }
+
+            using (var grace = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                var delay = Task.Delay(Math.Max(1, connectTimeoutMilliseconds / 2), grace.Token);
+                if (await Task.WhenAny(lookup, delay).ConfigureAwait(false) == lookup)
+                {
+                    grace.Cancel();
+                    if (lookup.Status == TaskStatus.RanToCompletion && lookup.Result is { Length: > 0 } answered) return answered;
+                }
+                else
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+
+            // failed, empty or slow: the address that last worked, and the lookup left to finish unobserved
+            _ = lookup.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+            log?.LogInformationLastGoodAddress(new(dns), lastGood.ToString(), lookup.IsFaulted ? lookup.Exception!.InnerException?.Message ?? "failed" : lookup.IsCompleted ? "no addresses" : "no answer in time");
+            return [lastGood];
+        }
+
+        private static Task<IPAddress[]> LookupAsync(string host, CancellationToken cancellationToken)
+        {
+            if (!TestResolvers.IsEmpty && TestResolvers.TryGetValue(host, out var resolver)) return resolver(cancellationToken);
+#if NET
+            return Dns.GetHostAddressesAsync(host, cancellationToken);
+#else
+            return Dns.GetHostAddressesAsync(host);
+#endif
         }
 
         /// <summary>The synchronous TLS handshake, with the same choice of overload as the asynchronous one.</summary>
