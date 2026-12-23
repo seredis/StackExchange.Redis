@@ -83,6 +83,18 @@ namespace StackExchange.Redis.Server
         }
 
         /// <summary>
+        /// Point an existing alias at a different node, as a DNS name is moved on a managed service's failover:
+        /// connections already open stay with the old node, and only new ones reach the new one.
+        /// </summary>
+        public void MoveAlias(EndPoint alias, EndPoint node)
+        {
+            if (alias is null) throw new ArgumentNullException(nameof(alias));
+            if (!_nodes.TryGetValue(node, out var target)) throw new KeyNotFoundException($"Node not found: {Format.ToString(node)}");
+            if (!_aliases.ContainsKey(alias)) throw new KeyNotFoundException($"Not an alias: {Format.ToString(alias)}");
+            _aliases[alias] = target;
+        }
+
+        /// <summary>
         /// Announce a hostname for a node, as <c>cluster-announce-hostname</c> does; this is reported by
         /// <c>CLUSTER NODES</c> and registered as an alias, so the node can be reached by that name as
         /// well as by the endpoint it is keyed on.

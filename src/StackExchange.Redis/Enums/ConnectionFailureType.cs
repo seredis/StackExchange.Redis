@@ -96,5 +96,20 @@ namespace StackExchange.Redis
         /// <see cref="ConnectionMultiplexer.ConnectionFailed"/> should filter this out.
         /// </remarks>
         Reauthentication,
+
+        /// <summary>
+        /// The connection was replaced deliberately because the server it reached, configured by host name, has been
+        /// demoted to a replica and no primary is known.
+        /// </summary>
+        /// <remarks>
+        /// A managed service's primary endpoint (ElastiCache's, for example) is a host name that is moved to the new
+        /// primary on failover, while the old primary is demoted in place and keeps the existing connections. Those
+        /// connections stay healthy, so they would never be replaced and the name never looked up again; every write
+        /// would be refused for as long as the process ran. Reconnecting looks the name up again, which finds the new
+        /// primary once the name has moved. Not a fault: consumers alerting on
+        /// <see cref="ConnectionMultiplexer.ConnectionFailed"/> should filter this out, as with
+        /// <see cref="MaintenanceHandoff"/>.
+        /// </remarks>
+        PrimaryDemoted,
     }
 }

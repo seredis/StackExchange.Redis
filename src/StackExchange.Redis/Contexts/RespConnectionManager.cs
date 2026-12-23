@@ -2303,6 +2303,14 @@ namespace StackExchange.Redis
         /// </para>
         /// </remarks>
         internal bool RecycleConnections(EndPoint endpoint)
+            => RecycleConnections(endpoint, ConnectionFailureType.MaintenanceHandoff, "The connection was replaced for a maintenance handoff.");
+
+        /// <summary>Replace the core's connections to an endpoint, reporting why.</summary>
+        /// <param name="endpoint">The endpoint whose connections to replace.</param>
+        /// <param name="reason">The failure type the deliberate replacement is reported as.</param>
+        /// <param name="message">What the report says.</param>
+        /// <returns>Whether there was anything to replace.</returns>
+        internal bool RecycleConnections(EndPoint endpoint, ConnectionFailureType reason, string message)
         {
             if (endpoint is null) return false;
 
@@ -2329,7 +2337,7 @@ namespace StackExchange.Redis
             // than a fault. `MaintenanceNotificationTests.MovingRecyclesTheConnectionBeforeTheServerCloses`
             // asserts exactly that, in those words.
             void Report(EndPoint reported, ConnectionType connectionType)
-                => ReportRecycle(reported, connectionType, ConnectionFailureType.MaintenanceHandoff, "The connection was replaced for a maintenance handoff.");
+                => ReportRecycle(reported, connectionType, reason, message);
         }
 
         /// <summary>Raise <c>ConnectionFailed</c> for a connection this client replaced on purpose.</summary>
@@ -2862,7 +2870,15 @@ namespace StackExchange.Redis
                 server.IsReplica = isReplica;
             }
 
-            if (!isReplica) LeaveReadOnlyMode(endpoint);
+            if (!isReplica)
+            {
+                _seenAsPrimary.TryAdd(endpoint, true);
+                LeaveReadOnlyMode(endpoint);
+            }
+            else if (_seenAsPrimary.TryRemove(endpoint, out _))
+            {
+                OnDemoted(endpoint);
+            }
         }
 
         /// <summary>Take a just-promoted node's connection out of the <c>READONLY</c> mode it was opened in.</summary>
@@ -2903,6 +2919,85 @@ namespace StackExchange.Redis
                     _multiplexer.Logger?.LogInformationLeaveReadOnlyModeFailed(ex, new(endpoint), ex.Message);
                 }
             });
+        }
+
+        // endpoints this core has known as a primary, so a later replica role is a demotion rather than a first sight
+        private readonly ConcurrentDictionary<EndPoint, bool> _seenAsPrimary = new();
+
+        // endpoints with a re-dial loop running, so a second demotion report does not start another
+        private readonly ConcurrentDictionary<EndPoint, bool> _redialing = new();
+
+        /// <summary>A primary configured by host name was demoted in place: look the name up again until a primary is found.</summary>
+        /// <param name="endpoint">The endpoint just learned to be a replica, having been a primary.</param>
+        /// <remarks>
+        /// <para>
+        /// <b>The managed-service failover (#2264).</b> ElastiCache's primary endpoint, and others like it, is a host
+        /// name moved to the new primary on failover, while the old primary is demoted in place and keeps its
+        /// connections. Nothing drops, so nothing re-resolves the name: the client learns the node is a replica (#3384)
+        /// and refuses every write, indefinitely, with no primary to send them to. So, only for exactly that shape - a
+        /// standalone deployment with no sentinel, an endpoint given by host name, and no primary known anywhere -
+        /// replace that endpoint's connections, which looks the name up again.
+        /// </para>
+        /// <para>
+        /// <b>Repeated, with backoff</b>: the name may not have moved yet, in which case the new connection finds the
+        /// same replica, and the next try is after 2, 4, 8 and 16 seconds, then every 30. It stops as soon as any
+        /// primary is known - this endpoint promoted, or another learned by the usual role checks - or the multiplexer
+        /// is disposed. The first try waits a second, so the role re-read that a <c>READONLY</c> reply already triggers
+        /// can find a promoted node the client already knows, with no reconnect at all.
+        /// </para>
+        /// <para>
+        /// Not the demoted node's own report of its new primary (<c>master_host</c>): behind NAT, or on a TLS
+        /// service, that internal address is often unreachable or does not match the certificate. The host name is the
+        /// address the caller chose to trust.
+        /// </para>
+        /// </remarks>
+        private void OnDemoted(EndPoint endpoint)
+        {
+            if (endpoint is not DnsEndPoint
+                || _multiplexer.IsSentinelManaged
+                || _multiplexer.ServerSelectionStrategy.ServerType != ServerType.Standalone
+                || !_redialing.TryAdd(endpoint, true))
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var delay = TimeSpan.FromSeconds(1);
+                    while (true)
+                    {
+                        await Task.Delay(delay).ConfigureAwait(false);
+                        if (_multiplexer.IsDisposed || HasPrimary() || _seenAsPrimary.ContainsKey(endpoint)) return;
+
+                        _multiplexer.Logger?.LogInformationRedialDemotedPrimary(new(endpoint));
+                        RecycleConnections(endpoint, ConnectionFailureType.PrimaryDemoted, "The server was demoted to a replica and no primary is known; reconnecting to look its host name up again.");
+                        delay = NextDelay(delay);
+                    }
+                }
+                finally
+                {
+                    _redialing.TryRemove(endpoint, out _);
+                }
+            });
+
+            // 1s, then 2, 4, 8, 16, then every 30
+            static TimeSpan NextDelay(TimeSpan delay)
+            {
+                if (delay < TimeSpan.FromSeconds(2)) return TimeSpan.FromSeconds(2);
+                if (delay < TimeSpan.FromSeconds(16)) return delay + delay;
+                return TimeSpan.FromSeconds(30);
+            }
+
+            bool HasPrimary()
+            {
+                foreach (var server in _multiplexer.GetServerSnapshot())
+                {
+                    if (server.ServerType == ServerType.Standalone && !server.IsReplica && server.IsConnected) return true;
+                }
+                return false;
+            }
         }
 
         /// <summary>Re-ask the deployment what shape it is, over connections that already exist.</summary>

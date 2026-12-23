@@ -353,6 +353,22 @@ has not answered by half of `connectTimeout`, it connects to that address instea
 TLS. A lookup that answers in time always wins, so a server that has moved is still followed. A first connection
 has nothing to fall back to, and waits for the lookup as before.
 
+## A primary configured by host name and demoted in place
+
+Some managed services, such as ElastiCache with cluster mode disabled, give you a single *primary endpoint*: a
+host name that is moved to the new primary on failover, while the old primary is demoted in place. The existing
+connections to the old primary stay up, so nothing would ever make the client look the name up again; it would
+learn that the node is now a replica, and refuse every write for as long as the process ran.
+
+So when a server you configured **by host name** is demoted, and no primary is known anywhere, the client replaces
+that endpoint's connections, which looks the name up again. If the name has not moved yet, it tries again after 2,
+4, 8 and 16 seconds, then every 30, and stops as soon as any primary is known. This applies only to a standalone
+deployment without sentinel; an endpoint configured as an IP address is left alone, since looking it up again would
+change nothing.
+
+Each replacement raises `ConnectionFailed` with `FailureType == ConnectionFailureType.PrimaryDemoted`. Like
+`MaintenanceHandoff`, it is deliberate rather than a fault; if you alert on `ConnectionFailed`, filter it out.
+
 ## Refreshing the topology after repeated connect failures
 
 An endpoint that refuses every connection is evidence that what the client believes about the deployment may
