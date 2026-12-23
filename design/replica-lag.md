@@ -447,6 +447,17 @@ replicas are almost never equally lagged, so the zone would rarely decide anythi
 `PreferAny` applies the same step across the primary and the in-date replicas: a local primary is as good as
 a local replica. `DemandMaster` and primary-only commands are unaffected; there is one primary per shard.
 
+**Not inferred from the configured endpoint (for now).** It is tempting to take the client's zone from the
+node the configured endpoint reaches. That would be convenient where each application zone is given an
+endpoint in its own zone. But the common single-endpoint cases are a cluster configuration endpoint, a DNS
+name that resolves round-robin to any node, or a sentinel. There the node reached is arbitrary, so the
+inferred zone would be random: every replica read pinned to one arbitrary zone, mostly still cross-zone, and
+with the load concentrated on that zone's replicas. It is also unstable (DNS re-resolves, the seed node fails
+over), so reads would move for no visible reason. Whoever chooses a zonal endpoint already knows its zone, and
+can put `availabilityZone=...` beside it in the same connection string. If inference is asked for, it can be
+added later as an explicit opt-in value (say `availabilityZone=auto`: the zone of the node the first
+configured endpoint reaches), never as the default.
+
 **Prior art.** Valkey's own client, GLIDE, has the same shape: an availability-zone affinity read strategy,
 with the client's zone supplied in its configuration.
 
