@@ -14,6 +14,8 @@
             internal ScriptEvalMessage(RedisCommand command, byte[]? key, string script)
                 : base(command, key) => _script = script;
 
+            internal override string? Script => _script;
+
             /// <inheritdoc/>
             public override string ToString() => CommandAndKey + " " + _script;
         }

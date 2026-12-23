@@ -34,6 +34,22 @@ StackExchange.Redis exposes information about:
 
 `TimeSpan`s are high resolution, if supported by the runtime.  `DateTime`s are only as precise as `DateTime.UtcNow`.
 
+What the command was asked to do
+---
+
+From 4.0, extension methods in `StackExchange.Redis.Profiling` report what each command was asked to do, for naming traces:
+
+```csharp
+foreach (var command in session.FinishProfiling())
+{
+    if (command.TryGetCommandAndKey(out var statement)) { /* "GET mykey", or "PING" */ }
+    if (command.TryGetKey(out RedisKey key)) { /* the first key */ }
+    if (command.TryGetScript(out var script)) { /* the script text, for EVAL/EVALSHA */ }
+}
+```
+
+Keys are reported as sent, so they include any key prefix. Pub/sub commands report their channel in `TryGetCommandAndKey`, and `TryGetKey` returns `false` for them, since a channel is not a key. `TryGetScript` returns the text for `EVALSHA` when this client loaded the script and still knows it.
+
 Example profilers
 ---
 

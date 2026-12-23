@@ -950,3 +950,7 @@ static StackExchange.Redis.Keys.TimeToLiveAsync(this StackExchange.Redis.RedisKe
 StackExchange.Redis.RedisValue.TryParse(out decimal val) -> bool
 static StackExchange.Redis.RedisValue.implicit operator StackExchange.Redis.RedisValue(decimal value) -> StackExchange.Redis.RedisValue
 static StackExchange.Redis.RedisValue.implicit operator StackExchange.Redis.RedisValue(decimal? value) -> StackExchange.Redis.RedisValue
+StackExchange.Redis.Profiling.ProfiledCommandExtensions
+static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetCommandAndKey(this StackExchange.Redis.Profiling.IProfiledCommand! command, out string? commandAndKey) -> bool
+static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetKey(this StackExchange.Redis.Profiling.IProfiledCommand! command, out StackExchange.Redis.RedisKey key) -> bool
+static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetScript(this StackExchange.Redis.Profiling.IProfiledCommand! command, out string? script) -> bool
