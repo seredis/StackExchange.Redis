@@ -72,7 +72,16 @@ namespace StackExchange.Redis
         /// <summary>The live connection, if any, for diagnostics and tests; not for sending.</summary>
         internal RespConnection? ConnectionForDiagnostics => Volatile.Read(ref _connection);
         private Task<RespConnection>? _connecting;
-        private Queue<RespPayloadOperation>? _backlog;
+
+        /// <summary>Commands waiting for a connection, each with the token of the life that was queued.</summary>
+        /// <remarks>
+        /// <b>The token, not just the operation.</b> A queued command can complete while it waits - cancelled through its
+        /// token, timed out, failed by a close - and its pooled instance is then rented for somebody else's command, quite
+        /// possibly on another multiplexer. Acting on the instance's CURRENT life when the queue is drained wrote that
+        /// stranger's request on this connection, or failed it with this endpoint's error; acting through the token captured
+        /// here makes a stale entry a no-op. Batches keep their queues the same way (see <see cref="QueuedOperation"/>).
+        /// </remarks>
+        private Queue<QueuedOperation>? _backlog;
         private bool _disposed;
 
         /// <summary>Cancels the connect in flight, if any; disposal uses it to abandon the attempt.</summary>
@@ -1496,6 +1505,7 @@ namespace StackExchange.Redis
         /// <param name="operation">The operation to write.</param>
         private bool Enqueue(RespPayloadOperation operation)
         {
+            var token = operation.Token; // the redirected life, which the caller is still awaiting
             RespConnection? connection;
             lock (_sync)
             {
@@ -1507,7 +1517,7 @@ namespace StackExchange.Redis
                     if (!_queueWhileDisconnected && !_writeSlotHeld && !NeverConnected && !ShouldHoldForHandoff(operation.Flags)) return false;
 
                     operation.MarkQueued();
-                    (_backlog ??= new()).Enqueue(operation);
+                    (_backlog ??= new()).Enqueue(new(operation, token));
 
                     // ONLY when there is nothing to send on. This branch is shared with "the write slot
                     // is held", where the connection is perfectly good and merely busy - and dialling a
@@ -1520,7 +1530,7 @@ namespace StackExchange.Redis
                 }
             }
 
-            return connection.Send(operation);
+            return connection.Send(operation, token);
         }
 
         /// <summary>Where this endpoint's outcomes are counted; null when nobody is counting.</summary>
@@ -2079,17 +2089,18 @@ namespace StackExchange.Redis
             var timeout = EffectiveTimeout(_backlogTimeoutMilliseconds?.Invoke() ?? 0);
             if (timeout <= 0) return;
 
-            List<RespPayloadOperation>? expired = null;
+            List<QueuedOperation>? expired = null;
             lock (_sync)
             {
                 if (_backlog is not { Count: > 0 } backlog) return;
 
-                var keep = new Queue<RespPayloadOperation>(backlog.Count);
+                var keep = new Queue<QueuedOperation>(backlog.Count);
                 while (backlog.Count != 0)
                 {
-                    var operation = backlog.Dequeue();
-                    if (operation.Diagnostics.Age.TotalMilliseconds >= timeout) (expired ??= new()).Add(operation);
-                    else keep.Enqueue(operation);
+                    var entry = backlog.Dequeue();
+                    if (entry.Operation.Token != entry.Token) continue; // completed and recycled while it waited
+                    if (entry.Operation.Diagnostics.Age.TotalMilliseconds >= timeout) (expired ??= new()).Add(entry);
+                    else keep.Enqueue(entry);
                 }
 
                 _backlog = keep.Count == 0 ? null : keep;
@@ -2105,7 +2116,7 @@ namespace StackExchange.Redis
                 ? $"The message timed out in the backlog attempting to send because no connection became available ({timeout}ms)"
                 : $"The message timed out in the backlog attempting to send because no connection became available ({timeout}ms) - Last Connection Exception: {last.Message}";
 
-            foreach (var operation in expired)
+            foreach (var (operation, token) in expired)
             {
                 // the type follows the v3 rule, which is not cosmetic: a connection exception is
                 // reported only when connecting has actually been FAILING, because then the timeout is a
@@ -2134,7 +2145,7 @@ namespace StackExchange.Redis
                     };
                 }
 
-                Fail(operation, fault);
+                Fail(operation, token, fault);
             }
         }
 
@@ -2257,6 +2268,7 @@ namespace StackExchange.Redis
 
             var operation = rented ?? RespPayloadOperation.Rent();
             operation.Attach(in request, cancellationToken, _requestBufferPool);
+            var token = operation.Token; // this life is ours until it completes; see _backlog
             operation.KeyMarks = request.RelativeKeyMarks;
             operation.Database = database;
             operation.Command = request.Command;
@@ -2312,7 +2324,7 @@ namespace StackExchange.Redis
                     // still in the backlog provably never reached a socket, which is what lets
                     // FaultContext.NotApplied bypass retry's side-effect cap if this ends badly
                     operation.MarkQueued();
-                    (_backlog ??= new()).Enqueue(operation);
+                    (_backlog ??= new()).Enqueue(new(operation, token));
 
                     // ONLY when there is nothing to send on. This branch is shared with "the write slot
                     // is held", where the connection is perfectly good and merely busy - and dialling a
@@ -2327,7 +2339,7 @@ namespace StackExchange.Redis
 
             // OUTSIDE the lock: writing is the slow part, and holding a lock across it would serialise
             // every sender behind one - the exact thing the core exists to avoid
-            if (!Send(connection, operation)) OnSendRefused(connection, operation, request.Flags);
+            if (!Send(connection, operation, token)) OnSendRefused(connection, operation, token, request.Flags);
             return operation;
         }
 
@@ -2350,7 +2362,7 @@ namespace StackExchange.Redis
             }
         }
 
-        private void OnSendRefused(RespConnection connection, RespPayloadOperation operation, CommandFlags flags)
+        private void OnSendRefused(RespConnection connection, RespPayloadOperation operation, short token, CommandFlags flags)
         {
             // the connection died between our reading it and our writing to it. Backlog rather than fail:
             // this command never reached a socket, so it is exactly the case the backlog exists for
@@ -2361,8 +2373,11 @@ namespace StackExchange.Redis
 
                 if (_queueWhileDisconnected && !_disposed)
                 {
+                    // refused because it completed in the meantime (cancelled, say), rather than because the
+                    // connection went: nothing to queue, and the instance may already be somebody else's
+                    if (operation.Token != token) return;
                     operation.MarkQueued();
-                    (_backlog ??= new()).Enqueue(operation);
+                    (_backlog ??= new()).Enqueue(new(operation, token));
 
                     // ONLY when there is nothing to send on. This branch is shared with "the write slot
                     // is held", where the connection is perfectly good and merely busy - and dialling a
@@ -2375,7 +2390,7 @@ namespace StackExchange.Redis
                 }
             }
 
-            operation.EnsureFaulted(flags, NoConnection(operation.Command, operation.CommandAndKey));
+            operation.EnsureFaulted(token, flags, NoConnection(operation.Command, operation.CommandAndKey));
         }
 
         /// <inheritdoc/>
@@ -2393,7 +2408,7 @@ namespace StackExchange.Redis
             // issued AFTER it took the slot had joined the queue, and draining wholesale wrote them out
             // in front of the run. Arrival order at the connection is not the rule - the rule is that
             // whoever holds the slot goes ahead of everything issued after they took it.
-            Queue<RespPayloadOperation>? earlier = null;
+            Queue<QueuedOperation>? earlier = null;
 
             try
             {
@@ -2547,7 +2562,7 @@ namespace StackExchange.Redis
         {
             while (true)
             {
-                Queue<RespPayloadOperation>? waiting;
+                Queue<QueuedOperation>? waiting;
                 lock (_sync)
                 {
                     // only drain what a live connection can take; otherwise leave it for the connect,
@@ -2571,14 +2586,15 @@ namespace StackExchange.Redis
         /// its <c>SELECT</c> would run it against whatever the handshake selected - and only the first one,
         /// which is the kind of bug that looks like a fluke.
         /// </remarks>
-        private void Write(Queue<RespPayloadOperation>? waiting)
+        private void Write(Queue<QueuedOperation>? waiting)
         {
             if (waiting is null) return;
             while (waiting.Count != 0)
             {
-                var operation = waiting.Dequeue();
-                if (_connection is { IsClosed: false } connection && Send(connection, operation)) continue;
-                operation.EnsureFaulted(CommandFlags.None, NoConnection(operation.Command, operation.CommandAndKey));
+                var (operation, token) = waiting.Dequeue();
+                if (operation.Token != token) continue; // completed and recycled while it waited: not ours now
+                if (_connection is { IsClosed: false } connection && Send(connection, operation, token)) continue;
+                operation.EnsureFaulted(token, CommandFlags.None, NoConnection(operation.Command, operation.CommandAndKey));
             }
         }
 
@@ -2587,7 +2603,7 @@ namespace StackExchange.Redis
         /// The database comes from the OPERATION, not from this executor: one connection can be shared by
         /// several databases, and the backlog can hold commands for more than one of them at once.
         /// </remarks>
-        private bool Send(RespConnection connection, RespPayloadOperation operation)
+        private bool Send(RespConnection connection, RespPayloadOperation operation, short token)
         {
             // when this connection last had anything to say, for the keep-alive below. A tick count
             // rather than a timestamp: it is only ever compared against itself.
@@ -2604,7 +2620,7 @@ namespace StackExchange.Redis
                 return true; // somebody else's responsibility now
             }
 
-            if (_select is null || operation.Database < 0) return connection.Send(operation);
+            if (_select is null || operation.Database < 0) return connection.Send(operation, token);
 
             // A SERVER THAT HAS ONLY ONE DATABASE CANNOT BE ASKED FOR ANOTHER, and this said nothing: the
             // SELECT was injected regardless, so a command addressed to database 1 on a cluster - or
@@ -2616,6 +2632,7 @@ namespace StackExchange.Redis
             {
                 Fail(
                     operation,
+                    token,
                     new RedisConnectionException(
                         ConnectionFailureType.ProtocolFailure,
                         operation.Flags,
@@ -2628,7 +2645,7 @@ namespace StackExchange.Redis
             }
 
             var sent = connection.Send(
-                operation, new Selector(connection, _select, operation.Database), static s => s.Preamble(), out var head);
+                operation, token, new Selector(connection, _select, operation.Database), static s => s.Preamble(), out var head);
 
             // the SELECT's own reply is nobody's business: it is +OK or the connection is broken, and the
             // command behind it reports that far better than a reply nobody asked for
@@ -2964,7 +2981,7 @@ namespace StackExchange.Redis
                 // out and putting it back let the counters miss it, let another connect complete and send newer
                 // commands first, and lost it entirely if a dispose came in between.
                 var abandon = _abortPendingOnConnectionFailure?.Invoke() ?? true;
-                Queue<RespPayloadOperation>? stranded = null;
+                Queue<QueuedOperation>? stranded = null;
                 lock (_sync)
                 {
                     _connecting = null;
@@ -2982,8 +2999,9 @@ namespace StackExchange.Redis
                     // timing
                     while (stranded.Count != 0)
                     {
-                        var operation = stranded.Dequeue();
-                        Fail(operation, NoConnection(operation.Command) ?? fault);
+                        var (operation, token) = stranded.Dequeue();
+                        if (operation.Token != token) continue; // completed and recycled while it waited: not ours now
+                        Fail(operation, token, NoConnection(operation.Command) ?? fault);
                     }
                 }
 
@@ -3029,7 +3047,7 @@ namespace StackExchange.Redis
         /// behind it would reorder the caller's commands to no purpose. After a dispose they are failed
         /// instead, since nothing will read the queue again.
         /// </remarks>
-        private void PutBack(Queue<RespPayloadOperation> waiting)
+        private void PutBack(Queue<QueuedOperation> waiting)
         {
             if (waiting.Count == 0) return;
 
@@ -3050,20 +3068,28 @@ namespace StackExchange.Redis
             FailDisposed(waiting);
         }
 
-        private static void FailDisposed(Queue<RespPayloadOperation> waiting)
+        private static void FailDisposed(Queue<QueuedOperation> waiting)
         {
             var ex = new ObjectDisposedException(nameof(RespEndpointExecutor));
-            while (waiting.Count != 0) Fail(waiting.Dequeue(), ex);
+            while (waiting.Count != 0)
+            {
+                var (operation, token) = waiting.Dequeue();
+                Fail(operation, token, ex);
+            }
         }
 
         private static void Fail(RespPayloadOperation operation, Exception exception)
-            => operation.TrySetException(operation.Token, exception, definite: false);
+            => Fail(operation, operation.Token, exception);
+
+        /// <summary>Fail one life of an operation; a no-op if that life has already ended.</summary>
+        private static void Fail(RespPayloadOperation operation, short token, Exception exception)
+            => operation.TrySetException(token, exception, definite: false);
 
         /// <inheritdoc/>
         public async ValueTask DisposeAsync()
         {
             RespConnection? connection;
-            Queue<RespPayloadOperation>? stranded;
+            Queue<QueuedOperation>? stranded;
             lock (_sync)
             {
                 if (_disposed) return;

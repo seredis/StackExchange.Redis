@@ -750,7 +750,16 @@ namespace StackExchange.Redis
         /// answers the same situation with which endpoints were tried, what each of them last failed with,
         /// and how far connecting had got - and callers have been reading that for years.
         /// </param>
-        internal void EnsureFaulted(CommandFlags flags, Exception? fault)
+        internal void EnsureFaulted(CommandFlags flags, Exception? fault) => EnsureFaulted(Token, flags, fault);
+
+        /// <inheritdoc cref="EnsureFaulted(CommandFlags, Exception?)"/>
+        /// <param name="token">
+        /// The life to fail; a no-op if it has already ended. For a caller that held the operation a while (a backlog),
+        /// whose instance may have been recycled for somebody else's command since.
+        /// </param>
+        /// <param name="flags">The command's flags, which the exception carries.</param>
+        /// <param name="fault">The failure to report; see the other overload.</param>
+        internal void EnsureFaulted(short token, CommandFlags flags, Exception? fault)
         {
             fault ??= new RedisConnectionException(
                 ConnectionFailureType.SocketClosed,
@@ -759,7 +768,7 @@ namespace StackExchange.Redis
                 null,
                 (CommandStatus)Diagnostics.Status);
 
-            TrySetException(Token, fault, definite: false);
+            TrySetException(token, fault, definite: false);
         }
 
         /// <summary>Turn a reply frame into a payload, or an error reply into an exception.</summary>

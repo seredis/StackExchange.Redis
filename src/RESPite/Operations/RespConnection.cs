@@ -885,7 +885,17 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
     /// before it is queued can have its reply arrive with nothing to match it against, which desynchronises
     /// every reply after it.
     /// </remarks>
-    public bool Send(IRespMessage message)
+    public bool Send(IRespMessage message) => Send(message, message.Token);
+
+    /// <summary>Write an operation, as the life identified by <paramref name="token"/>, and queue it for its reply.</summary>
+    /// <param name="message">The operation; it completes itself when the reply lands.</param>
+    /// <param name="token">
+    /// The life of <paramref name="message"/> being written. A caller that held the operation for a while (a backlog)
+    /// passes the token it captured then, so that an operation completed and recycled in the meantime is declined
+    /// rather than written as whatever command has since rented it.
+    /// </param>
+    /// <returns>Whether the operation was written.</returns>
+    public bool Send(IRespMessage message, short token)
     {
         if (message is null) throw new ArgumentNullException(nameof(message));
 
@@ -900,7 +910,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             if (!Monitor.TryEnter(_writeLock))
             {
                 // busy: leave it for the holder, and make sure there still is one (see _inbox)
-                _inbox.Enqueue(new(message, message.Token));
+                _inbox.Enqueue(new(message, token));
                 FinishCombining();
                 FlushWritten(alone: false);
                 return true;
@@ -916,7 +926,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         bool alone;
         try
         {
-            if (!message.TryReserveRequest(message.Token, out var payload))
+            if (!message.TryReserveRequest(token, out var payload))
             {
                 // the operation was completed or recycled before we got to it; not ours to write
                 return false;
@@ -925,7 +935,7 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
             try
             {
                 alone = _pending.IsEmpty; // nothing else in flight: the sequential shape; see FlushAlone
-                Stage(message, message.Token, payload.Span, Volatile.Read(ref _bytesReceived));
+                Stage(message, token, payload.Span, Volatile.Read(ref _bytesReceived));
             }
             finally
             {
@@ -982,6 +992,20 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
         TState state,
         Func<TState, IRespMessage?> preamble,
         out IRespMessage? wrotePreamble)
+        => Send(message, message.Token, state, preamble, out wrotePreamble);
+
+    /// <inheritdoc cref="Send{TState}(IRespMessage, TState, Func{TState, IRespMessage?}, out IRespMessage?)"/>
+    /// <param name="message">The operation to write.</param>
+    /// <param name="token">The life of <paramref name="message"/> being written; see <see cref="Send(IRespMessage, short)"/>.</param>
+    /// <param name="state">Passed to the factory.</param>
+    /// <param name="preamble">Asked once, holding the write lock, for the operation to write first.</param>
+    /// <param name="wrotePreamble">What the factory produced.</param>
+    public bool Send<TState>(
+        IRespMessage message,
+        short token,
+        TState state,
+        Func<TState, IRespMessage?> preamble,
+        out IRespMessage? wrotePreamble)
     {
         if (message is null) throw new ArgumentNullException(nameof(message));
         if (preamble is null) throw new ArgumentNullException(nameof(preamble));
@@ -998,10 +1022,10 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
 
             if (head is null)
             {
-                if (!message.TryReserveRequest(message.Token, out var only)) return false;
+                if (!message.TryReserveRequest(token, out var only)) return false;
                 try
                 {
-                    Stage(message, message.Token, only.Span, Volatile.Read(ref _bytesReceived));
+                    Stage(message, token, only.Span, Volatile.Read(ref _bytesReceived));
                 }
                 finally
                 {
@@ -1013,12 +1037,12 @@ internal class RespConnection : TransportReceiver, IAsyncDisposable
                 if (!head.TryReserveRequest(head.Token, out var headPayload)) return false;
                 try
                 {
-                    if (!message.TryReserveRequest(message.Token, out var bodyPayload)) return false;
+                    if (!message.TryReserveRequest(token, out var bodyPayload)) return false;
                     try
                     {
                         var received = Volatile.Read(ref _bytesReceived);
                         Stage(head, head.Token, headPayload.Span, received);
-                        Stage(message, message.Token, bodyPayload.Span, received);
+                        Stage(message, token, bodyPayload.Span, received);
                     }
                     finally
                     {
