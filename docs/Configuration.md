@@ -369,7 +369,7 @@ seconds where this reacts in minutes.
 
 ## ReconnectRetryPolicy
 
-StackExchange.Redis automatically tries to reconnect in the background when the connection is lost for any reason. It keeps retrying  until the connection has been restored. It would use ReconnectRetryPolicy to decide how long it should wait between the retries.
+StackExchange.Redis automatically tries to reconnect in the background when the connection is lost for any reason. The first attempt after a healthy connection is lost is made at once, since there is nothing to back off from yet. After an attempt fails, `ReconnectRetryPolicy` decides when to try again: before each further attempt, its `ShouldRetry` is asked with the number of retries made so far and the milliseconds since the last attempt. Returning `false` means "not yet", and it is asked again later; a policy that always returns `false` stops reconnecting altogether.
 ReconnectRetryPolicy can be exponential (default), linear or a custom retry policy.
 
 
