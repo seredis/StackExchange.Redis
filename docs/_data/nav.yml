@@ -5,6 +5,9 @@
 - title: Overview
   url: /
   section: Getting started
+- title: What's new in 4.0
+  url: /WhatsNew
+  section: Getting started
 - title: Server
   url: /Server
   section: Getting started

@@ -1,6 +1,7 @@
 ﻿StackExchange.Redis
 ===================
 
+- [What's new in 4.0](WhatsNew) - everything since 2.x, grouped, with the release each change arrived in
 - [Release Notes](https://github.com/seredis/StackExchange.Redis/releases) (3.0 onwards; [earlier releases](ReleaseNotes))
 
 ## Overview
@@ -34,6 +35,7 @@ Documentation
 - [Server](Server) - running a redis server
 - [Authentication](Authentication) - connecting to a Redis server with user authentication
 - [Basic Usage](Basics) - getting started and basic usage
+- [What's new in 4.0](WhatsNew) - the 3.x and 4.0 changes, grouped by what they are for
 - [Upgrading to 4.0](Upgrading) - nothing has to change; why, and how, to move to the command groups anyway, and what to check
 - [The original `IDatabase` API](LegacyApi) - what `db.StringGet` became, and why; the old spelling is still supported
 - [Async Timeouts](AsyncTimeouts) - async timeouts and cancellation
