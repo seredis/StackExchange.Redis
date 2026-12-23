@@ -30,6 +30,40 @@ public class RedisValueDecimalTests(ITestOutputHelper log)
         Assert.Equal(text, parsed.ToString(CultureInfo.InvariantCulture)); // scale kept
     }
 
+    [Theory]
+    [InlineData("5", "Int64")] // whole, no scale: native integer storage, same text
+    [InlineData("-42", "Int64")]
+    [InlineData("0", "Int64")]
+    [InlineData("5.00", "ShortBlob")] // whole but scaled: must stay text, or the scale is lost
+    [InlineData("1.50", "ShortBlob")] // fits in 8 bytes: inline
+    [InlineData("-1234.5", "ShortBlob")]
+    [InlineData("12345.678", "ByteArray")] // 9 bytes
+    [InlineData("9223372036854775808", "ByteArray")] // whole, no scale, but past long.MaxValue
+    [InlineData("79228162514264337593543950335", "ByteArray")]
+    public void StoredNativelyInlineOrAsBytes(string text, string expectedKind)
+    {
+        RedisValue value = decimal.Parse(text, CultureInfo.InvariantCulture);
+        Assert.Equal(expectedKind, value.Type.ToString());
+        Assert.Equal(text, (string?)value);
+    }
+
+    [Fact]
+    public void TheTextIsAlwaysTheDecimalsOwn()
+    {
+        // formatted to UTF-8 without a string; it must agree with ToString exactly, scale and sign included
+        decimal[] values =
+        [
+            0m, -0m, 0.0m, -0.00m, 1m, -1m, 1.0m, 0.1m, 0.0000000000000000000000000001m, -0.0000000000000000000000000001m,
+            decimal.MaxValue, decimal.MinValue, long.MaxValue, long.MinValue, (decimal)long.MaxValue + 1, 1234567.890m,
+            3.14159265358979323846264338m, 100m, 100.000m, 1e-10m,
+        ];
+        foreach (var d in values)
+        {
+            Assert.Equal(d.ToString(CultureInfo.InvariantCulture), (string?)(RedisValue)d);
+            Assert.Equal(d, (decimal)(RedisValue)d);
+        }
+    }
+
     [Fact]
     public void TheCultureDoesNotMatter()
     {
