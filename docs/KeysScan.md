@@ -33,10 +33,38 @@ The key word here, oddly enough, is the last one: database. Because StackExchang
 
 Actually, StackExchange.Redis spoofs the `RANDOMKEY` one on the `IDatabase` API by simply selecting a target server at random, but this is not possible for the others.
 
-So how do I use them?
+The whole database: `db.Keys`
 ---
 
-Simple: start from a server, not a database.
+From 4.0, the database's `Keys` group can count, empty and list the whole logical database, so for the common case you do not need to find the servers yourself:
+
+```csharp
+var db = conn.GetDatabase();
+
+long count = await db.Keys.CountAsync();                  // DBSIZE
+await foreach (var key in db.Keys.ScanAsync("*foo*"))     // SCAN, driving the cursor for you
+{
+    Console.WriteLine(key);
+}
+await db.Keys.FlushAsync();                               // FLUSHDB; needs AllowAdmin
+```
+
+On a single server (or a sentinel-managed primary and its replicas) each of these is one command. In a cluster, each is sent to **one node per shard** and the answers are combined: the counts are added up, the scans are run one shard after another, and the flush is sent to every primary. Which node of a shard is asked follows the usual flags, so `CommandFlags.PreferReplica` counts and scans from replicas; a flush always goes to the primaries. Nodes that serve no slots (for example, a node being added or drained for maintenance) are not asked, as they hold no keys.
+
+Things to know:
+
+- **In a cluster this is not one atomic operation.** Each shard answers separately, so a count is not a snapshot, and a key that moves between shards during the call (resharding, or a slot migrating between nodes) may be counted or listed twice, or not at all, and may survive a flush on the node receiving it. If any shard cannot be reached, the call fails rather than giving a partial answer - except that a flush cannot un-empty the shards that already succeeded.
+- **Not in a batch or transaction.** These are several commands to several nodes, which neither can hold, so they are refused there (on every deployment, so code does not work in development and then fail against a cluster).
+- **With a key prefix** (`WithKeyPrefix`), `ScanAsync` lists only the keys under the prefix, and returns them without it; any glob characters in the prefix are matched literally. If the prefix (or the pattern) starts with a whole hash tag, such as `{tenant1}:`, every matching key is in one slot, so only that shard is scanned. `CountAsync` and `FlushAsync` are refused under a prefix, because `DBSIZE` and `FLUSHDB` act on the whole database, not just the prefixed keys.
+- **No page-at-a-time form or resume cursor.** A scan cursor belongs to one node, so a cross-shard scan cannot be resumed. To page through one server with a cursor you can keep, use `server.Keyspace.ScanPageAsync` below.
+- `FlushAsync(lazy: true)` sends `FLUSHDB ASYNC` (free the memory in the background), `lazy: false` sends `FLUSHDB SYNC`; by default neither is sent, and the server's `lazyfree-lazy-user-flush` setting decides (Redis defaults to `SYNC`, Valkey from 8.0 to `ASYNC`).
+
+To work with one particular server instead - a single node's keys, `FLUSHALL`, or a scan you can resume - start from the server, as below.
+
+So how do I use them on one server?
+---
+
+Start from a server, not a database.
 
 ```csharp
 // get the target server

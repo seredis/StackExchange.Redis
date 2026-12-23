@@ -1,6 +1,6 @@
 # Keyspace utilities on the database: count, flush and scan (draft)
 
-Status: draft spec, for discussion. Implementation follows in the same PR once the design is agreed.
+Status: agreed; implemented in the same PR. The open questions at the end are resolved.
 
 ## Goal
 
@@ -15,7 +15,7 @@ This adds them to the database's `Keys` group, where people look for them:
 ```csharp
 var db = muxer.GetDatabase();
 long count = await db.Keys.CountAsync();
-await db.Keys.FlushAsync();
+await db.Keys.FlushAsync(); // or FlushAsync(lazy: true) for FLUSHDB ASYNC
 await foreach (var key in db.Keys.ScanAsync(pattern: "user:*"))
 {
     // ...
@@ -89,7 +89,18 @@ In a cluster each call goes to one node per shard and combines the answers. The 
      `WithServerFor` pins). If that node goes away mid-scan, the enumeration fails rather than moving.
    - **Resharding during a scan** can make keys appear twice or not at all, because they move between
      nodes that are scanned at different times. `SCAN`'s own guarantee (every key present for the whole
-     scan is returned at least once) holds per node, not across a reshard. The remarks say so.
+     scan is returned at least once) holds per node, not across a reshard. Nothing the client can do
+     makes this exact, so it is documented rather than handled: the remarks on all three methods, and
+     `docs/KeysScan.md`, say so.
+   - **One shard when the pattern allows it.** When the `MATCH` pattern, *prefix included*, can only
+     match keys in one slot, only that slot's shard is scanned. The rule: take the pattern's literal
+     start (everything before the first unescaped `*`, `?` or `[`, escapes undone); if it contains a `{`
+     followed by a `}` with something between, every match has that tag's slot. A pattern with no
+     wildcard at all matches one key, so its slot is fixed too. An empty `{}` does not count, and nor
+     does a tag whose `}` would come after a wildcard. The common case this catches is a hash-tag key
+     prefix (`{tenant1}:`), which is how keys under one prefix are kept in one slot so that multi-key
+     commands work. It changes which shards are asked, never which keys are returned; and a gap
+     elsewhere in the slot map no longer blocks a scan that only needs one shard.
 10. **`FLUSHDB` keeps its admin gate.** It is an admin command, and the gate is enforced per endpoint
     (`RespEndpointExecutor`), so it applies to every part of the fan-out with no new code: without
     `AllowAdmin` the call fails before anything is sent.
@@ -101,10 +112,36 @@ In a cluster each call goes to one node per shard and combines the answers. The 
     returns at once, as any fire-and-forget command does.
 13. **No `FLUSHALL`.** It is not a database command: it empties every database on the server. It stays
     on `server.Keyspace`.
-14. **No `ASYNC`/`SYNC` option on `FlushAsync`, for now.** The server method has none either, and adding
-    one means a new public enum. Without it the server's `lazyfree-lazy-user-flush` setting decides.
-    If wanted, it should be added to both methods together, as an optional parameter while unshipped.
+14. **`bool? lazy` on `FlushAsync`.** `null` (the default) sends no argument, so the server's
+    `lazyfree-lazy-user-flush` setting decides; `true` sends `ASYNC` (Redis 4.0+), `false` sends `SYNC`
+    (Redis 6.2+). A nullable bool covers the three states without a new enum, and is named after Redis's
+    lazyfree because `async` would read as being about the `Task`. The servers' defaults differ, which
+    is why "leave it to the server" stays the default rather than either mode:
+
+    | Server | `lazyfree-lazy-user-flush` default | Plain `FLUSHDB` runs as |
+    |---|---|---|
+    | Redis 8.12 | `no` | `SYNC` |
+    | Valkey 7.2 | `no` | `SYNC` |
+    | Valkey 8.0, 8.1, 9.0 | `yes` | `ASYNC` |
+
+    The same parameter is added to the server group's `FlushAsync` and `FlushAllAsync` (still
+    unshipped; a binary change against the release candidates, which is accepted). An older server
+    rejects the argument with its own error; the client does not check versions.
 15. **Group methods only.** No new `IDatabase`/`IDatabaseAsync` members; sync callers use `Blocking()`.
+
+## Several replicas, and nodes with no slots
+
+- **Several replicas in one shard.** Shards are grouped by primary, so a shard is asked once however many
+  replicas it has; the flags choose one of them, as for any keyed command.
+- **Nodes that serve no slots** (a node being added, or drained for maintenance) are not shards: the
+  list comes from the slot map, so they are never asked. They hold no keys of their own. The exception
+  is a slot mid-migration, whose already-moved keys sit on the importing node; that is the reshard
+  caveat above, and documented rather than handled.
+
+Checked on the Valkey cluster below, extended with a second replica on one shard and an empty primary:
+every count (primary, `DemandReplica`, `PreferReplica`) was exact; that shard's replica reads alternated
+between its two replicas (6 `DBSIZE` calls each of 12); and the slotless primary received no `DBSIZE`,
+`SCAN` or `FLUSHDB` at all (`INFO commandstats`).
 
 ## Databases other than 0 in a cluster
 
@@ -144,29 +181,28 @@ public static partial class Keys
 
 ### Internals
 
-- **Finding the shards.** A new internal executor capability, roughly
-  `RespExecutorBase[]? ResolveShards(RedisCommand command, CommandFlags flags)`:
-  - the base returns `null`, meaning "one shard: send as usual";
-  - `RespMultiplexerExecutor` returns `null` when the topology does not route by slot, and otherwise
-    walks the slot map once (`SlotOwners` instances are shared per range, so consecutive repeats are
-    skipped), groups by primary, takes the first slot of each group, and resolves it with the existing
-    `_forSlot(slot, command, flags)`, which applies the routing flags and the database;
-  - the retry, database and group executors forward it, as they do `ResolveForSlot`;
-  - an unowned slot throws (decision 7).
-
-  A cluster whose slot map is not yet known (`State` is `Yes` but no map) must not fall through to a
-  single node, which would answer for one shard and look complete; that case throws too.
-- **Count and flush** send one request per shard through `context.WithExecutor(shard)` (database put
-  back as in `WithServerFor`), then gather with `RespSlotSplit.GatherAsync`.
-- **Scan** is a small async iterator over the shards, each one a `RespScanEnumerable<RedisKey>` pinned
-  to that shard, with the prefix applied to the pattern and stripped from each key.
-- **Prefix escaping** is a small internal helper (`\ * ? [ ]`, byte-wise), unit-tested directly.
+- **Finding the shards** (`RespShards.Resolve`). No new executor capability was needed: a database
+  context already carries the topology and its executor already resolves a slot.
+  - `RespTopology.ShardSlots()` walks the slot map once (`SlotOwners` instances are shared per range,
+    so consecutive repeats are skipped), groups by primary, and returns the first slot of each; null if
+    any slot has no owner (decision 7).
+  - Each slot is resolved with the context's existing `ResolveForSlot(slot, command, flags)`, which
+    applies the routing flags and lands on that endpoint's executor; the database is put back as
+    `WithServerFor` does, and the shard's context is pinned to it with `WithExecutor`.
+  - A topology known not to be a cluster (or no topology) is one shard: the command is sent as usual.
+    A cluster whose slot map is not yet known must not fall through to a single node, which would answer
+    for one shard and look complete; that case throws.
+- **Count and flush** send one request per shard, then gather with `RespSlotSplit.GatherAsync`, so a
+  failure on any part fails the call after every part has been observed.
+- **Scan** is an async iterator over the shards, driving each shard's cursor to zero on its pinned
+  context, with the prefix applied to the pattern and stripped from each key.
+- **Prefix escaping and slot pinning** are small internal helpers (`RespShards.PrefixPattern`,
+  `RespShards.SlotOfPattern`), unit-tested directly.
 
 ### Docs
 
 - `docs/KeysScan.md`: say that `db.Keys` now offers count, flush and scan for the whole database, and
   when to use those versus `server.Keyspace` (one node).
-- `docs/CommandCoverage.md`: note the database-scoped forms.
 - `Keys.cs` remarks: drop "`DBSIZE` is not here".
 
 ## Tests
@@ -179,8 +215,8 @@ public static partial class Keys
   every key once across all shards; flush empties every shard; `PreferReplica`/`DemandReplica` counts
   land on replicas; `DemandReplica` flush refused; `AllowAdmin` off refuses flush.
 - **Standalone:** each method is one command, as today.
-- **Valkey cluster, database 3:** run where a Valkey 9 cluster with `cluster-databases` is configured;
-  skipped otherwise. Not in CI's topology today.
+- **Valkey cluster, database 3, with a two-replica shard and a slotless primary:** checked by hand (see
+  above). Not in CI's topology today, so there is no committed test for it.
 
 ## Out of scope, noted separately
 
@@ -189,11 +225,9 @@ patterns have no escape syntax, and the server substitutes the first `*`, so a p
 breaks `BY`/`GET` and can read keys outside the prefix. The fix is to refuse those patterns when the
 prefix contains `*`; it belongs in its own change.
 
-## Open questions
+## Resolved questions
 
-1. **Scan order.** Shards in slot order, sequentially, as asked. An alternative is to scan shards
-   concurrently and interleave pages; it is faster on large clusters, but the order of keys becomes
-   arbitrary and the work harder to reason about. Proposed: sequential.
-2. **A single-slot shortcut for scan.** When the pattern pins a hash tag before any glob character
-   (`{user:1}:*`), every match is in one slot, so only one shard needs scanning. Proposed: not in this change; easy to add later.
-3. **`ASYNC`/`SYNC` for flush** (decision 14).
+1. **Scan order:** sequential, shards in slot order.
+2. **Scanning one shard when the pattern pins a slot:** done in this change, generalised to the key
+   prefix (decision 9).
+3. **`ASYNC`/`SYNC` for flush:** `bool? lazy` (decision 14).

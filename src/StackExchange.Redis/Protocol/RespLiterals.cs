@@ -885,5 +885,13 @@ namespace StackExchange.Redis
         /// <summary>The <c>NO-EVICT</c> flag of <c>BLESS</c>.</summary>
         [Resp("NO-EVICT")]
         internal static partial RespFragment NoEvict { get; }
+
+        /// <summary>The <c>ASYNC</c> mode of <c>FLUSHDB</c> and <c>FLUSHALL</c>.</summary>
+        [Resp]
+        internal static partial RespFragment Async { get; }
+
+        /// <summary>The <c>SYNC</c> mode of <c>FLUSHDB</c> and <c>FLUSHALL</c>.</summary>
+        [Resp]
+        internal static partial RespFragment Sync { get; }
     }
 }

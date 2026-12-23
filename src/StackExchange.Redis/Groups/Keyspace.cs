@@ -115,6 +115,7 @@ public static partial class Keyspace
     /// <summary>FLUSHDB: remove every key from one database.</summary>
     /// <param name="keyspace">The keyspace command group.</param>
     /// <param name="database">The database to empty; required, for the reason <see cref="CountAsync"/> gives.</param>
+    /// <param name="lazy"><inheritdoc cref="Keys.FlushAsync" path="/param[@name='lazy']"/></param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
@@ -123,26 +124,35 @@ public static partial class Keyspace
     /// <c>IServer</c> spells the same two <c>FlushDatabase</c> and <c>FlushAllDatabases</c> and leaves a
     /// reader to notice that one word is doing all the work.
     /// </remarks>
-    public static ValueTask FlushAsync(this RedisKeyspace keyspace, int database, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+    public static ValueTask FlushAsync(this RedisKeyspace keyspace, int database, bool? lazy = null, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
     {
         if (database < 0) throw new ArgumentOutOfRangeException(nameof(database), "A database is required; a server context has none of its own.");
 
         // as with DBSIZE, the command takes no operand - it empties the connection's CURRENT database -
         // so the database has to move the context rather than be written down as an argument
         return keyspace.Context.WithDatabase(database).SendAsync(
-            $"{RedisCommand.FLUSHDB}", flags, cancellationToken: cancellationToken);
+            $"{RedisCommand.FLUSHDB}{FlushMode(lazy)}", flags, cancellationToken: cancellationToken);
     }
 
     /// <summary>FLUSHALL: remove every key from every database on this server.</summary>
     /// <param name="keyspace">The keyspace command group.</param>
+    /// <param name="lazy"><inheritdoc cref="Keys.FlushAsync" path="/param[@name='lazy']"/></param>
     /// <param name="flags">Command flags.</param>
     /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
     /// <remarks>
     /// No database, and not merely because none is needed: this one is <i>about</i> all of them, so
     /// moving the context to one would be a <c>SELECT</c> that misleads about what is being emptied.
     /// </remarks>
-    public static ValueTask FlushAllAsync(this RedisKeyspace keyspace, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
-        => keyspace.Context.SendAsync($"{RedisCommand.FLUSHALL}", flags, cancellationToken: cancellationToken);
+    public static ValueTask FlushAllAsync(this RedisKeyspace keyspace, bool? lazy = null, CommandFlags flags = CommandFlags.None, CancellationToken cancellationToken = default)
+        => keyspace.Context.SendAsync($"{RedisCommand.FLUSHALL}{FlushMode(lazy)}", flags, cancellationToken: cancellationToken);
+
+    /// <summary>The <c>ASYNC</c> or <c>SYNC</c> argument of a flush; nothing when the server's setting should decide.</summary>
+    internal static RespFragment FlushMode(bool? lazy) => lazy switch
+    {
+        true => RespLiterals.Async,
+        false => RespLiterals.Sync,
+        null => default,
+    };
 
     /// <summary>SWAPDB: exchange the contents of two databases.</summary>
     /// <param name="keyspace">The keyspace command group.</param>

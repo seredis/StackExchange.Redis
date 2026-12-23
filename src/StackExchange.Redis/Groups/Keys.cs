@@ -49,8 +49,10 @@ public static partial class Keys
 /// <c>KeyspaceIsolation</c> namespace, which is about prefixing rather than about key commands.
 /// </para>
 /// <para>
-/// <c>DBSIZE</c> is <b>not</b> here despite looking like it belongs: it is an <c>IServer</c> command,
-/// not a database one, and it lands in that context when it exists. The <c>OBJECT</c> family
+/// <c>DBSIZE</c>, <c>FLUSHDB</c> and <c>SCAN</c> are here as <c>CountAsync</c>, <c>FlushAsync</c> and
+/// <c>ScanAsync</c>, answering for the whole database: in a cluster they are sent to every shard and the
+/// answers combined (<c>Keys.Database.cs</c>). The single-node forms stay on the server's
+/// <see cref="RedisKeyspace"/>. The <c>OBJECT</c> family
 /// (<c>ENCODING</c>, <c>REFCOUNT</c>, <c>FREQ</c>, <c>IDLETIME</c>) is deferred for the same reason
 /// the scan cursors were: a different command shape, better done together.
 /// </para>
