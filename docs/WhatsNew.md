@@ -110,6 +110,15 @@ The library drives tracking itself. Entries are keyed by the request actually se
 
 See [Client-side caching](ClientSideCaching) for enabling it, the policies, and what it does and does not guarantee.
 
+### `HybridCache` on top of it
+
+[StackExchange.Redis.HybridCache](https://github.com/seredis/StackExchange.Redis.HybridCache) is a companion package that ships alongside 4.0. It implements .NET's [`HybridCache`](https://learn.microsoft.com/aspnet/core/performance/caching/hybrid) abstraction directly on the client-side cache, rather than layering the stock implementation over `IDistributedCache`. That gives one near cache instead of two uncoordinated in-memory tiers. Removing a key or a tag also reaches every server's near cache, through Redis's own invalidation; `IDistributedCache` has no way to say that something changed. It keeps the parts of the stock implementation worth keeping, such as stampede protection and the serialization pipeline, and swapping it in is a one-line change to your service registration:
+
+```csharp
+services.AddSingleton<IConnectionMultiplexer>(muxer); // with ClientCache enabled, over RESP3
+services.AddRedisHybridCache();
+```
+
 Extending the client *(3.2 and 4.0)*
 ---
 
