@@ -64,10 +64,20 @@ namespace StackExchange.Redis
             return ex;
         }
 
-        internal static Exception PrimaryOnly(bool includeDetail, RedisCommand command, IFaultSubject? message, ServerEndPoint? server)
+        /// <summary>The refusal of a primary-only command at an endpoint that is a replica.</summary>
+        /// <param name="includeDetail">Whether to add the identifying details.</param>
+        /// <param name="command">The command refused.</param>
+        /// <param name="message">The operation, if there is one, for the details.</param>
+        /// <param name="server">The endpoint that refused it.</param>
+        /// <param name="routed">The command's flags, when routing (not the caller) chose this endpoint; <c>null</c> when
+        /// the caller pinned it. A routed refusal is a <see cref="RedisConnectionException"/> that was never sent, so a
+        /// retry policy may replay it; a pinned one is the caller's <see cref="RedisCommandException"/>.</param>
+        internal static Exception PrimaryOnly(bool includeDetail, RedisCommand command, IFaultSubject? message, ServerEndPoint? server, CommandFlags? routed = null)
         {
             string s = GetLabel(includeDetail, command, message);
-            var ex = new RedisCommandException("Command cannot be issued to a replica: " + s);
+            Exception ex = routed is { } flags
+                ? new RedisConnectionException(ConnectionFailureType.UnableToResolvePhysicalConnection, flags, "Command cannot be issued to a replica: " + s, null, CommandStatus.WaitingToBeSent)
+                : new RedisCommandException("Command cannot be issued to a replica: " + s);
             if (includeDetail) AddExceptionDetail(ex, message, server, s);
             return ex;
         }
