@@ -1,11 +1,17 @@
-# Replica lag: route around replicas that are behind (draft)
+# Replica selection: lag and availability zone (draft)
 
-Status: draft spec, for discussion. Tracks #3470 (OSS replication data, not the Enterprise REST API).
+Status: draft spec, for discussion. Tracks #3470 (replica lag, from OSS replication data, not the Enterprise
+REST API) and #2983 (preferring replicas in the client's availability zone). Both change the same choice,
+which replica a read goes to, so they are designed together and ship together.
 
 ## Goal
 
 Let a caller say "do not serve my replica reads from a replica that is more than *X* behind its primary",
 and have routing honour it without adding work to the command path. Off by default.
+
+And, independently: when the client is told which availability zone it is in, and the servers report
+theirs, prefer replicas in the same zone. Cross-zone traffic is usually billed, and adds latency; replica
+reads are a large share of it. Off unless the client's zone is configured (see "Availability zone").
 
 Targets v4: it is a new feature (at least a minor), and v4 is where the routing code it changes now lives
 (`RespConnectionManager.ChooseByRole` / `PickReplica`, `RespTopology`).
@@ -83,6 +89,20 @@ sections that follow have the detail.
     - Its shard records have no host or port, and reading it needs management credentials.
     - It would mean polling the management plane every heartbeat.
     - Where Enterprise exposes replicas to clients (OSS Cluster API), the data plane already answers.
+
+14. **The zone is configured on the client, not discovered.** `HELLO` tells us each server's zone, but
+    nothing on the wire tells the client its own. The alternatives are the cloud provider's metadata
+    service (different per provider, often blocked, and not something a Redis client should call) or
+    inferring "near" from measured round-trip times. So the setting is the client's zone, a string; there
+    is no separate on/off switch, because supplying the zone *is* the opt-in.
+15. **No latency measurement for locality.** Ranking replicas by heartbeat round-trip time would work on
+    servers that do not report a zone, but it adds sampling, a tolerance band to stop one replica taking all
+    the load, and a second notion of "near" to explain. A declared zone is exact and free. Servers that
+    declare none are simply unaffected.
+16. **The zone is a preference among usable replicas, never a reason to use an unusable one.** Usability
+    (connected, not loading, in date) is decided first; the zone only orders what is left, ahead of the
+    rotation. Otherwise a same-zone replica that is loading, or far behind, would beat a healthy one in
+    another zone, and the zone preference would quietly undo the lag protection.
 
 ## What the server can tell us
 
@@ -388,6 +408,48 @@ alongside the settings:
 Flapping near either threshold is handled internally, with no setting: a replica is flagged above the
 threshold, and the flag clears only once it is back under about 75% of it.
 
+### Availability zone
+
+```csharp
+// ConfigurationOptions
+public string? AvailabilityZone { get; set; } // "availabilityZone=<zone>"; null (default): no zone preference
+```
+
+**Where the servers' zones come from.** Valkey reports a node's `availability-zone` setting as an
+`availability_zone` field in the `HELLO` reply (checked locally):
+
+| Server | `HELLO` reports the zone |
+|---|---|
+| Valkey 8.1, 9.0 | yes, on both `HELLO 2` and `HELLO 3`; the field is absent when no zone is configured |
+| Valkey 8.0 | no: the setting exists, but `HELLO` does not report it |
+| Valkey 7.2 | no: the setting does not exist |
+| Redis | no equivalent |
+
+The handshake already reads `HELLO` (`RespHandshake.HelloHandler`), so this is one more field, stored on
+the node (`ServerEndPoint`) and replaced on every handshake. No extra command is sent, and nothing is added
+to the heartbeat. In a cluster, `CLUSTER SLOTS` carries no zone; each node's own `HELLO` does.
+
+**Matching.** A node is *local* when its reported zone equals `AvailabilityZone`, compared ordinally. A
+node that reports no zone is not local. When the setting is null, or no node is local, routing is exactly as
+it is today: the feature is inert on Redis, on older Valkey, and on Valkey without zones configured.
+
+**Where it sits.** In every replica choice, the order is:
+
+1. **Usable:** connected, selectable, not loading, and (with `MaxReplicaLag` set) in date.
+2. **Local:** of those, the ones in the client's zone, if there are any.
+3. **Rotation**, as today, over what is left.
+
+So the zone narrows the rotation and never widens it. The lag fallbacks in the routing table (least-lagged
+replica; the primary past `MaxReplicaFallbackLag`) are unchanged and take no account of the zone: they are
+only reached when no replica is in date, and at that point freshness matters more than distance. Two
+replicas are almost never equally lagged, so the zone would rarely decide anything there anyway.
+
+`PreferAny` applies the same step across the primary and the in-date replicas: a local primary is as good as
+a local replica. `DemandMaster` and primary-only commands are unaffected; there is one primary per shard.
+
+**Prior art.** Valkey's own client, GLIDE, has the same shape: an availability-zone affinity read strategy,
+with the client's zone supplied in its configuration.
+
 ### Sampling (heartbeat only, never the command path)
 
 **Always ask the replica directly.** We never read the replica list in the primary's `ROLE`, so we never
@@ -644,11 +706,13 @@ phase 1 of it, since both need the same `ROLE` reply.
 
 ## Phasing
 
+Lag and availability zone ship together, as one change. Within it, the order of work is:
+
 0. (Optional, independent) `DiscoverReplicas`.
-1. Measurement and logging, with the routing unchanged. This lets us check the numbers on real
-   deployments.
+1. Measurement and logging, with the routing unchanged: lag sampling, and reading the zone from `HELLO`.
+   This lets us check the numbers on real deployments.
 2. Routing: `DemandReplica`, `PreferReplica` (with `MaxReplicaFallbackLag`), `PreferMaster`, and
-   keyless.
+   keyless, with the zone step in each.
    With a cutoff set, this phase also includes dialling replicas at connect and seeding from the
    handshake, since the cutoff is not safe without them.
 
@@ -670,6 +734,13 @@ Not planned: the health-check probe (decision 11); a separate change if it is wa
   - A `DEBUG SLEEP` on the replica must flip it to lagging within `MaxReplicaLag` plus one heartbeat,
     and back within a heartbeat or two once it recovers.
 - **Cluster:** the same on one shard of the 7000–7005 cluster, if a node there can be given `DEBUG`.
+- **Availability zone:**
+  - unit: `HELLO` replies with and without `availability_zone`, on RESP2 and RESP3;
+  - routing: with two replicas, one local, every replica read goes to the local one; with the local one
+    lagging (or loading), reads go to the other; with no zone configured, or no node reporting one, the
+    rotation is unchanged;
+  - real servers: a Valkey 8.1+ primary with two replicas in different zones (`--availability-zone`), in
+    the compose topology or a dedicated container.
 
 ## To verify on a real Redis Enterprise cluster
 
