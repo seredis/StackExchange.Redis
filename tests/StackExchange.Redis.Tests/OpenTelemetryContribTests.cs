@@ -76,8 +76,16 @@ public class OpenTelemetryContribTests(ITestOutputHelper log)
         batch.Execute();
         await batched;
 
-        var reported = session.FinishProfiling().Select(CommandAndKey).ToList();
+        var profiled = session.FinishProfiling().ToList();
+        var reported = profiled.Select(CommandAndKey).ToList();
         foreach (var line in reported) log.WriteLine(line ?? "(none)");
+
+        // the supported API (TryGetCommandAndKey) reads the same capture, so it must agree on every shape here
+        foreach (var command in profiled)
+        {
+            Assert.True(Profiling.ProfiledCommandExtensions.TryGetCommandAndKey(command, out var viaApi));
+            Assert.Equal(CommandAndKey(command), viaApi);
+        }
 
         Assert.Contains("GET single", reported);
         Assert.Contains("MGET m1", reported);

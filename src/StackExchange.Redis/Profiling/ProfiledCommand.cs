@@ -62,6 +62,9 @@ namespace StackExchange.Redis.Profiling
         // reflection, and then CommandAndKey off it (#2897); see StackExchange.Redis.Message. Do not rename.
         private Message? Message;
 
+        /// <summary>What was requested, when it was recorded.</summary>
+        internal Message? Request => Message;
+
         private ProfiledCommand(ProfilingSession pushTo, ServerEndPoint server, ProfiledCommand? resentFor, RetransmissionReasonType? reason)
         {
             PushToWhenFinished = pushTo;

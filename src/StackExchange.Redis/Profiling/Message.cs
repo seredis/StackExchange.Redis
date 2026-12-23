@@ -28,8 +28,17 @@ namespace StackExchange.Redis
     internal class Message
     {
         private readonly RedisCommand _command;
-        private byte[]? _key;
+        private readonly byte[]? _key;
         private string? _commandAndKey;
+
+        /// <summary>The first key (or, for pub/sub, the channel), as sent; null when there was none.</summary>
+        internal byte[]? Key => _key;
+
+        /// <summary>Whether <see cref="Key"/> is a channel rather than a key.</summary>
+        internal bool KeyIsChannel => IsPubSub(_command);
+
+        /// <summary>The script text, for a script evaluation whose text is known; otherwise null.</summary>
+        internal virtual string? Script => null;
 
         protected Message(RedisCommand command, byte[]? key)
         {
@@ -48,7 +57,6 @@ namespace StackExchange.Redis
                     var command = _command == RedisCommand.NONE ? string.Empty : _command.ToString();
                     var key = _key;
                     _commandAndKey = key is null ? command : command + " " + Encoding.UTF8.GetString(key);
-                    _key = null;
                 }
 
                 return _commandAndKey;
