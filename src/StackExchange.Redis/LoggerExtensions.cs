@@ -723,6 +723,12 @@ internal static partial class LoggerExtensions
     internal static partial void LogInformationLastGoodAddress(this ILogger logger, EndPointLogValue endPoint, string address, string reason);
 
     [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 146,
+        Message = "{EndPoint} could not leave READONLY mode after its promotion: {ErrorMessage}")]
+    internal static partial void LogInformationLeaveReadOnlyModeFailed(this ILogger logger, Exception exception, EndPointLogValue endPoint, string errorMessage);
+
+    [LoggerMessage(
         Level = LogLevel.Error,
         EventId = 93,
         Message = "{BridgeName}: Connect failed: {ErrorMessage}")]

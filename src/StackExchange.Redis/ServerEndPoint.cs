@@ -907,11 +907,17 @@ namespace StackExchange.Redis
         /// presumably promoted, and we already think that one is a replica - a reconfigure does not re-read the role
         /// of a node it is already connected to, so it would find no primary. A role change then triggers the usual
         /// reconfigure. At most once a second per multiplexer, since every refused write reports here.
+        /// <para>
+        /// Cluster mode included. A cluster replica normally redirects with <c>-MOVED</c> instead, but not a command it
+        /// may serve on a connection in <c>READONLY</c> mode - a script, which Redis does not count as a write, runs
+        /// there and fails inside with <c>READONLY</c>, and with no <c>-MOVED</c> nothing else corrects the slot map
+        /// before the periodic check (#3369).
+        /// </para>
         /// </remarks>
         internal void OnReadOnlyReply()
         {
-            // a known replica refusing a write is expected; and cluster replicas answer MOVED, not READONLY
-            if (isReplica || isDisposed || serverType == ServerType.Cluster) return;
+            // a known replica refusing a write is expected
+            if (isReplica || isDisposed) return;
             if (!Multiplexer.TryClaimReadOnlyRoleCheck()) return;
 
             Multiplexer.Logger?.LogInformationReadOnlyFromPrimary(new(this));

@@ -2861,6 +2861,48 @@ namespace StackExchange.Redis
             {
                 server.IsReplica = isReplica;
             }
+
+            if (!isReplica) LeaveReadOnlyMode(endpoint);
+        }
+
+        /// <summary>Take a just-promoted node's connection out of the <c>READONLY</c> mode it was opened in.</summary>
+        /// <param name="endpoint">The node now believed to be a primary.</param>
+        /// <remarks>
+        /// <para>
+        /// Harmless while the node stays a primary, which ignores the mode. The harm comes on a demotion the client has
+        /// not yet heard about: a command a replica would redirect is instead served there, and the ones that matter
+        /// are scripts, which Redis does not count as writes, so the replica runs one and the write inside it fails
+        /// with <c>READONLY</c> - no <c>-MOVED</c> comes back to correct the slot map, and every such write fails until
+        /// the next periodic check (#3369). A connection out of read mode is redirected instead.
+        /// </para>
+        /// <para>
+        /// Off the caller's thread, which may be a read loop. If the connection has been replaced meanwhile, the new
+        /// one decided for itself in its handshake, and <c>READWRITE</c> on a connection not in read mode is a no-op;
+        /// a server or proxy without the command keeps the old behaviour.
+        /// </para>
+        /// </remarks>
+        private void LeaveReadOnlyMode(EndPoint endpoint)
+        {
+            if (!_endpoints.TryGetValue(endpoint, out var executor)
+                || executor.CurrentConnection is not RespClientConnection { InReadOnlyMode: true } connection
+                || !_multiplexer.CommandMap.IsAvailable(RedisCommand.READWRITE))
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var context = new RespDatabaseContext(new RespContext(_multiplexer.CommandMap, database: -1).WithExecutor(executor));
+                    await context.SendAsync($"{RedisCommand.READWRITE}", flags: CommandFlagsInternal.InternalCallFlag).ConfigureAwait(false);
+                    connection.InReadOnlyMode = false;
+                }
+                catch (Exception ex)
+                {
+                    _multiplexer.Logger?.LogInformationLeaveReadOnlyModeFailed(ex, new(endpoint), ex.Message);
+                }
+            });
         }
 
         /// <summary>Re-ask the deployment what shape it is, over connections that already exist.</summary>

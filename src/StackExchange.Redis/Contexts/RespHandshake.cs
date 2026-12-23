@@ -692,6 +692,7 @@ namespace StackExchange.Redis
                 {
                     await context.SendAsync($"{RedisCommand.READONLY}").ConfigureAwait(false);
                     LogResponse(log, server, connectionType, "READONLY", "OK");
+                    if (context.Raw.Executor?.CurrentConnection is RespClientConnection readOnly) readOnly.InReadOnlyMode = true;
                 }
                 catch (RedisServerException)
                 {
