@@ -590,6 +590,43 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task OldPrimaryStillAnsweringMasterIsNotWrittenToOnceSentinelNamesAKnownReplica()
+    {
+        // #2841: B, a replica the client already knows, is promoted. A has not been converted yet, so for a while
+        // both answer role:master. Sentinel has named B, so writes must go to B: anything A acknowledges in that
+        // window is lost when sentinel turns it into B's replica.
+        using var data = new InProcessTestServer(log, PrimaryA);
+        data.AddReplicaNode(ReplicaB, PrimaryA);
+        using var sentinel = new InProcessSentinelServer(data, ServiceName, PrimaryA, SentinelEndPoint, log);
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(CreateConfig(data, sentinel));
+        await UntilAsync(() => conn.GetServer(ReplicaB) is { IsConnected: true, IsReplica: true }, "replica did not join");
+        await UntilAsync(() => conn.sentinelPrimaryReconnectTimer is null, "connect left a timer");
+
+        data.SetReplicaOf(ReplicaB, null!);
+        sentinel.Primary = ReplicaB;
+        Assert.True(sentinel.ForAllClients(client => client.Publish(
+            RedisChannel.Literal("+switch-master"), "mymaster 192.0.2.1 6379 192.0.2.2 6379")) > 0, "no subscriber for +switch-master");
+
+        await UntilAsync(() => conn.GetServer(ReplicaB) is { IsConnected: true, IsReplica: false }, "the promotion was not seen");
+        var db = conn.GetDatabase();
+        await UntilAsync(() => Equals(db.IdentifyEndpoint("k", CommandFlags.DemandMaster), ReplicaB), "writes did not move to the primary sentinel named");
+
+        // and they stay there, through several role checks, while A still claims to be a primary
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < TimeSpan.FromSeconds(3))
+        {
+            Assert.Equal(ReplicaB, db.IdentifyEndpoint("k", CommandFlags.DemandMaster));
+            Assert.True(conn.GetServer(PrimaryA) is { IsConnected: true, IsReplica: false }, "A stopped claiming to be a primary; the window under test is gone");
+            await Task.Delay(100);
+        }
+
+        // once sentinel converts A, the view settles on one primary and recovery stops
+        data.SetReplicaOf(PrimaryA, ReplicaB);
+        await AssertPrimaryBecomesAsync(conn, ReplicaB);
+        await UntilAsync(() => conn.sentinelPrimaryReconnectTimer is null, "recovery did not settle");
+    }
+
+    [Fact]
     public async Task StaleAnswerFromAnErroringSentinelIsCorrectedByTheRoleCheck()
     {
         using var data = new InProcessTestServer(log, PrimaryA);
