@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -94,6 +96,69 @@ public class BacklogTests(ITestOutputHelper output) : TestBase(output)
             // We should see none queued
             Assert.Equal(0, stats.BacklogMessagesPending);
             await lastPing;
+        }
+        finally
+        {
+            ClearAmbientFailures();
+        }
+    }
+
+    // #2645: BacklogPolicy is multiplexer-wide, but each call can bound its own wait with a CancellationToken. That
+    // only helps if cancelling a call that is sitting in the backlog releases it straight away (rather than at the
+    // connect timeout, or when the connection returns), and takes it out of the backlog so it is never sent.
+    [Fact]
+    [Trait(TestCategories.Category, TestCategories.SimulatedConnectionFailure)]
+    public async Task CancellingABackloggedCallReleasesItPromptly()
+    {
+        try
+        {
+            var options = new ConfigurationOptions()
+            {
+                BacklogPolicy = BacklogPolicy.Default,
+                AbortOnConnectFail = false,
+                ConnectTimeout = 1000,
+                ConnectRetry = 2,
+                AsyncTimeout = 30000, // far longer than the test: only the token can end the wait
+                AllowAdmin = true,
+                AllowSimulateConnectionFailure = true,
+            };
+            options.EndPoints.Add(TestConfig.Current.PrimaryServerAndPort);
+
+            await using var conn = await ConnectionMultiplexer.ConnectAsync(options, Writer);
+            Assert.SkipUnless(conn.IsConnected, "no initial connection");
+            var db = conn.GetDatabase();
+            RedisKey key = Me();
+            await db.StringSetAsync(key, "value");
+
+            var server = conn.GetServerSnapshot()[0];
+            Assert.SkipUnless(server.CanSimulateConnectionFailure, "Skipping because server cannot simulate connection failure");
+
+            conn.AllowConnect = false;
+            server.SimulateConnectionFailure(SimulatedFailureType.All);
+            Assert.False(conn.IsConnected);
+
+            using var cts = new CancellationTokenSource();
+            var cancelled = db.Strings.GetAsync(key, cancellationToken: cts.Token).AsTask();
+            var kept = db.Strings.GetAsync(key).AsTask();
+            Assert.True(server.GetBridgeStatus(ConnectionType.Interactive).BacklogMessagesPending >= 2);
+            Assert.False(cancelled.IsCompleted);
+
+            var timer = Stopwatch.StartNew();
+            cts.Cancel();
+            var ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.WaitAsync(TimeSpan.FromSeconds(5)));
+            timer.Stop();
+            Log($"cancelled after {timer.ElapsedMilliseconds}ms: {ex.GetType().Name}");
+            Assert.True(timer.ElapsedMilliseconds < 1000, $"took {timer.ElapsedMilliseconds}ms");
+#if NET // the .NET Framework ValueTask.AsTask polyfill does not carry the token across
+            Assert.Equal(cts.Token, ex.CancellationToken);
+#endif
+            Assert.False(conn.IsConnected); // released while still disconnected, not when the connection came back
+            Assert.False(kept.IsCompleted);
+
+            conn.AllowConnect = true;
+            await UntilConditionAsync(TimeSpan.FromSeconds(5), () => conn.IsConnected).ForAwait();
+            Assert.Equal("value", (string?)await kept.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(0, server.GetBridgeStatus(ConnectionType.Interactive).BacklogMessagesPending);
         }
         finally
         {
