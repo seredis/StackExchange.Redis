@@ -236,7 +236,20 @@ namespace StackExchange.Redis
             return sb.ToString();
         }
 
-        internal void AppendDeltas(StringBuilder sb)
+        /// <summary>Whether a renamed command would need <c>encode=%</c> to be written.</summary>
+        internal bool NeedsEncoding()
+        {
+            var all = AllCommands;
+            for (int i = 0; i < map.Length; i++)
+            {
+                if (all[i] is RedisCommand.UNKNOWN) continue;
+                var valueBytes = map[i].GetCommandBytes(bytes);
+                if (!valueBytes.IsEmpty && Configuration.ConnectionStringEncoding.NeedsEncoding(Encoding.ASCII.GetString(valueBytes))) return true;
+            }
+            return false;
+        }
+
+        internal void AppendDeltas(StringBuilder sb, bool encode = false)
         {
             var all = AllCommands;
             for (int i = 0; i < map.Length; i++)
@@ -252,7 +265,8 @@ namespace StackExchange.Redis
                     sb.Append('$').Append(keyString).Append('=');
                     if (!valueBytes.IsEmpty)
                     {
-                        sb.Append(Encoding.ASCII.GetString(valueBytes));
+                        var text = Encoding.ASCII.GetString(valueBytes);
+                        sb.Append(encode ? Configuration.ConnectionStringEncoding.Encode(text) : text);
                     }
                 }
             }
