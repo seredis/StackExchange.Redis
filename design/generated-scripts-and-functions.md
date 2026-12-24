@@ -1,9 +1,9 @@
 # Generated server-side code: scripts and functions
 
 **Exploratory notes: ideas, not decisions.** Nothing here is agreed or committed to. It sets out a shape,
-the facts it rests on (checked against a real server where marked), and the questions still open. The binding
-layer (§4, and the lexer and resolver of §8) has a first spike, on branch `marc/lua-free-names-spike`; nothing else
-has code yet.
+the facts it rests on (checked against a real server where marked), and the questions still open. Scripts
+(§4, §5 and the lexer and resolver of §8) are implemented on branch `marc/lua-free-names-spike` (#3574), as an
+experimental API behind `SER105`; §11 records what that settled. Functions (§7) have no code yet.
 
 The idea comes from the discussion on #3364. Rather than give callers lower-level knobs for scripts (a
 caller-built request frame, a caller-held hash), let them *declare* a server-side operation as a C#
@@ -538,11 +538,11 @@ are two cases to generalise from, rather than adding a second case to code writt
 
 ## 11. Open questions
 
-1. The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
+1. *(Scripts done in #3574: `RespScript`, `Scripts.EvaluateAsync<T>(RespScript, ..., IRespHandler<T>)` and `ExecuteAsync`, all public and experimental.)* The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
    `RespScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
 2. Lists (§4): `params` on a final list parameter?
 3. `RedisResult` as a supported reply type, or `RespResult` only?
-4. Unused script parameter as error vs warning. And whether `long` / `ulong` parameters should bind as numbers at
+4. *(Unused parameter settled by #3574: an error, SER353; `long` still binds as a number.)* Unused script parameter as error vs warning. And whether `long` / `ulong` parameters should bind as numbers at
    all, given doubles are exact only to 2^53, or as strings unless asked (§4, binding target).
 5. Should `Scripts.EvaluateAsync(string, ...)` move onto the same descriptor internally, so there is one path?
 6. The `IServer` function-administration surface (§7): method names and return shapes (`FUNCTION LIST` and
@@ -550,10 +550,10 @@ are two cases to generalise from, rather than adding a second case to code writt
 7. Functions provisioned by us (§7, mode 2): wanted at all, and if so, the naming scheme and the clean-up call.
 8. Where the reply-shape handlers (§5) live so that a hand-written `SendAsync` can name them: generated per type in
    the caller's assembly, or a small set of generic ones in the library.
-9. Lua syntax errors as build errors or warnings. They agree with `luac5.1` on everything tested (§8), and the
+9. *(Settled by #3574: errors, SER312.)* Lua syntax errors as build errors or warnings. They agree with `luac5.1` on everything tested (§8), and the
    server would refuse the body anyway, so an error seems right: by the rule in `Diagnostics.cs`, an error has to be
    certain, and this is about as certain as a build check gets.
-10. The same check for scripts that aren't generated: a constant string passed to `Scripts.EvaluateAsync`,
+10. *(Settled by #3574: yes, `LuaScriptAnalyzer`, SER312-SER314.)* The same check for scripts that aren't generated: a constant string passed to `Scripts.EvaluateAsync`,
     `ScriptEvaluateAsync` or `LuaScript.Prepare` (after its `@name` tokens are blanked out) could get syntax errors,
     and the typo warning for free names, from an analyzer, with no new API. Worth having on its own, and cheap once
     §4 exists.
@@ -563,10 +563,12 @@ are two cases to generalise from, rather than adding a second case to code writt
 1. The Lua lexer, the scope pass and the bindings, with tests and the `luac` corpus. No runtime dependency, and it
    settles §4. **Spiked** (§8): it works, with the corrections now in §4 (a grammar walk rather than tokens and a
    scope stack, and a `;` after each binding).
-2. The reply-shape handlers (§5), tested against the `CheckLuaResult` matrix on both protocols, usable from a
+2. *(Partly: #3574 uses the library's `RespHandlers` for `long`, `long?`, `double`, `bool`, `string?`, `RedisValue` and `RespResult`, with `Handler = typeof(...)` for anything else; the composite shapes are not done.)* The reply-shape handlers (§5), tested against the `CheckLuaResult` matrix on both protocols, usable from a
    hand-written `SendAsync`.
 3. The runtime descriptor and send path for scripts, reusing the existing gate and #3398's repair, called by hand.
-4. `[RedisScript]`: the generator, against steps 1 to 3.
+   **Done** (#3574).
+4. `[RedisScript]`: the generator, against steps 1 to 3. **Done** (#3574), with the diagnostics SER352-SER356, an
+   end-to-end test against a server, and the docs (`docs/Scripting.md` now leads with it).
 5. `[RedisFunction]`, mode 1 (§7): positional binding, `FCALL` / `FCALL_RO`, `FunctionNotFound` classification. Small
    once step 4 exists.
 6. Independently of the rest: the `IServer` function-administration commands, as ordinary commands (the
