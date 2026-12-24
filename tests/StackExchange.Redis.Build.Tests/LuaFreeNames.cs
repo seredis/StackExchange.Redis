@@ -33,20 +33,52 @@ public class LuaFreeNames
     {
         var expected = File.ReadAllLines(file + ".globals").Where(l => l.Length != 0).ToList();
         var source = File.ReadAllText(file);
-        if (expected.Count == 1 && expected[0].StartsWith("error:", StringComparison.Ordinal))
+        var name = Path.GetFileName(file);
+        // luac loads files with luaL_loadfile, which skips any first line starting '#'; EVAL only accepts a "#!" line
+        Assert.SkipWhen(source.StartsWith("#", StringComparison.Ordinal) && !source.StartsWith("#!", StringComparison.Ordinal), "luac skips a first '#' line; EVAL doesn't");
+        LuaScopeResult result;
+        try
         {
-            Assert.Throws<LuaSyntaxException>(() => LuaScopeResolver.Resolve(source));
+            result = LuaScopeResolver.Resolve(source);
+        }
+        catch (LuaSyntaxException ex)
+        {
+            if (!(expected.Count == 1 && expected[0].StartsWith("error:", StringComparison.Ordinal)))
+            {
+                Assert.Fail($"{name}: rejected (line {ex.Line}: {ex.Message}), but luac accepts it");
+            }
+            // luac: "error: <line>: <message>"; the line a syntax error is reported on should agree too
+            var text = expected[0].Substring("error:".Length).Trim();
+            var line = text.Substring(0, text.IndexOf(':'));
+            // deliberate: an unfinished long string or comment is reported where it starts, not at the end of the file
+            if (line != ex.Line.ToString(System.Globalization.CultureInfo.InvariantCulture) && !text.Contains("unfinished long"))
+            {
+                Assert.Fail($"{name}: rejected on line {ex.Line} ({ex.Message}), luac on line {text}");
+            }
             return;
         }
+        if (expected.Count == 1 && expected[0].StartsWith("error:", StringComparison.Ordinal))
+        {
+            Assert.Fail($"{name}: accepted, but luac rejects it: {expected[0]}");
+        }
 
-        var actual = LuaScopeResolver.Resolve(source).FreeNames
+        var actual = result.FreeNames
             .Select(f => $"{f.Line} {(f.Access == LuaAccess.Read ? "GET" : "SET")} {f.Name}")
             .Distinct().ToList();
 
         // names and access first; then lines, which is stricter (luac's line is where the instruction is emitted)
-        static IEnumerable<string> NoLine(IEnumerable<string> lines) => lines.Select(l => l.Substring(l.IndexOf(' ') + 1)).Distinct().OrderBy(x => x, StringComparer.Ordinal);
-        Assert.Equal(NoLine(expected), NoLine(actual));
-        Assert.Equal(expected.OrderBy(x => x, StringComparer.Ordinal), actual.OrderBy(x => x, StringComparer.Ordinal));
+        static List<string> NoLine(IEnumerable<string> lines) => lines.Select(l => l.Substring(l.IndexOf(' ') + 1)).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
+        if (!NoLine(expected).SequenceEqual(NoLine(actual)))
+        {
+            Assert.Fail($"{name}: free names differ; luac only: [{string.Join(", ", NoLine(expected).Except(NoLine(actual)))}], ours only: [{string.Join(", ", NoLine(actual).Except(NoLine(expected)))}]");
+        }
+        // lines of reads only: luac puts a store on the line of the assignment's last expression, and the target's own
+        // line is the one a diagnostic wants
+        static List<string> Reads(IEnumerable<string> lines) => lines.Where(l => l.Contains(" GET ")).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        if (!Reads(expected).SequenceEqual(Reads(actual)))
+        {
+            Assert.Fail($"{name}: lines differ; luac only: [{string.Join(", ", Reads(expected).Except(actual))}], ours only: [{string.Join(", ", Reads(actual).Except(expected))}]");
+        }
     }
 
     private static LuaBindResult Bind(string body, params (string Name, LuaParameterKind Kind)[] parameters)

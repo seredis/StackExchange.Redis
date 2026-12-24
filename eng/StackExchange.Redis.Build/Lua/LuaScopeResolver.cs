@@ -43,6 +43,8 @@ public sealed class LuaScopeResolver
     private readonly List<LuaFreeName> _free = [];
     private readonly List<LuaDeclaration> _declarations = [];
     private int _pos;
+    private int _loopDepth; // loops enclosing the current point, within the current function
+    private bool _isVararg = true; // the main chunk is vararg
 
     private LuaScopeResolver(List<LuaToken> tokens) => _tokens = tokens;
 
@@ -57,9 +59,13 @@ public sealed class LuaScopeResolver
         return new LuaScopeResult(resolver._free, resolver._declarations);
     }
 
-    private LuaToken Current => _tokens[_pos];
-    private LuaToken Peek(int offset = 1) => _tokens[Math.Min(_pos + offset, _tokens.Count - 1)];
-    private LuaToken Next() => _tokens[_pos++];
+    // reaching a lexical error is when it's reported, as Lua's on-demand lexer would
+    private LuaToken Current => Checked(_tokens[_pos]);
+    private LuaToken Peek(int offset = 1) => Checked(_tokens[Math.Min(_pos + offset, _tokens.Count - 1)]);
+
+    private static LuaToken Checked(LuaToken token)
+        => token.Kind == LuaTokenKind.Error ? throw new LuaSyntaxException(token.Text, token.Line) : token;
+    private LuaToken Next() => Checked(_tokens[_pos++]);
 
     private bool AcceptSymbol(string text)
     {
@@ -93,7 +99,7 @@ public sealed class LuaScopeResolver
     }
 
     private LuaSyntaxException Error(string message)
-        => new($"{message} near '{(Current.Kind == LuaTokenKind.Eof ? "<eof>" : Current.Text)}'", Current.Line);
+        => new($"{message} near '{(Current.Kind == LuaTokenKind.Eof ? "<eof>" : Current.Text)}'", Current.EndLine);
 
     private void Declare(LuaToken name, LuaDeclarationKind kind)
     {
@@ -134,6 +140,7 @@ public sealed class LuaScopeResolver
             if (Current.IsKeyword("break"))
             {
                 _pos++;
+                if (_loopDepth == 0) throw Error("no loop to break");
                 AcceptSymbol(";");
                 return; // must be last
             }
@@ -175,7 +182,9 @@ public sealed class LuaScopeResolver
                     _pos++;
                     Expression();
                     ExpectKeyword("do", t);
+                    _loopDepth++;
                     ScopedBlock();
+                    _loopDepth--;
                     ExpectKeyword("end", t);
                     return;
                 case "do":
@@ -192,7 +201,9 @@ public sealed class LuaScopeResolver
                     _pos++;
                     // the condition is inside the loop body's scope
                     int mark = _active.Count;
+                    _loopDepth++;
                     Block();
+                    _loopDepth--;
                     ExpectKeyword("until", t);
                     Expression();
                     _active.RemoveRange(mark, _active.Count - mark);
@@ -222,15 +233,15 @@ public sealed class LuaScopeResolver
         }
 
         // an expression statement: a call, or an assignment
-        var bare = SuffixedExpression(out bool isCall);
+        var bare = SuffixedExpression(out bool isCall, out bool assignable);
         if (Current.IsSymbol("=") || Current.IsSymbol(","))
         {
             var targets = new List<LuaToken?> { bare };
-            if (bare is null && isCall) throw Error("syntax error");
+            if (!assignable) throw Error("syntax error");
             while (AcceptSymbol(","))
             {
-                targets.Add(SuffixedExpression(out isCall));
-                if (targets[targets.Count - 1] is null && isCall) throw Error("syntax error");
+                targets.Add(SuffixedExpression(out _, out assignable));
+                if (!assignable) throw Error("syntax error");
             }
             ExpectSymbol("=");
             ExpressionList();
@@ -259,7 +270,9 @@ public sealed class LuaScopeResolver
             ExpectKeyword("do", opener);
             int mark = _active.Count;
             Declare(first, LuaDeclarationKind.LoopVariable);
+            _loopDepth++;
             Block();
+            _loopDepth--;
             _active.RemoveRange(mark, _active.Count - mark);
             ExpectKeyword("end", opener);
         }
@@ -272,7 +285,9 @@ public sealed class LuaScopeResolver
             ExpectKeyword("do", opener);
             int mark = _active.Count;
             foreach (var name in names) Declare(name, LuaDeclarationKind.LoopVariable);
+            _loopDepth++;
             Block();
+            _loopDepth--;
             _active.RemoveRange(mark, _active.Count - mark);
             ExpectKeyword("end", opener);
         }
@@ -303,6 +318,10 @@ public sealed class LuaScopeResolver
     private void FunctionBody(bool isMethod, LuaToken opener)
     {
         int mark = _active.Count;
+        int outerLoops = _loopDepth;
+        bool outerVararg = _isVararg;
+        _loopDepth = 0;
+        _isVararg = false;
         var open = Current;
         ExpectSymbol("(");
         if (isMethod) DeclareImplicit("self", LuaDeclarationKind.ImplicitSelf, open);
@@ -314,6 +333,7 @@ public sealed class LuaScopeResolver
                 {
                     // LUA_COMPAT_VARARG (on in 5.1's default luaconf.h, and in Redis): a vararg function has a local "arg"
                     DeclareImplicit("arg", LuaDeclarationKind.ImplicitArg, open);
+                    _isVararg = true;
                     break;
                 }
                 Declare(ExpectName(), LuaDeclarationKind.Parameter);
@@ -324,6 +344,8 @@ public sealed class LuaScopeResolver
         Block();
         ExpectKeyword("end", opener);
         _active.RemoveRange(mark, _active.Count - mark);
+        _loopDepth = outerLoops;
+        _isVararg = outerVararg;
     }
 
     private void ExpressionList()
@@ -370,6 +392,7 @@ public sealed class LuaScopeResolver
                 FunctionBody(isMethod: false, t);
                 return;
             case LuaTokenKind.Symbol when t.Text == "...":
+                if (!_isVararg) throw Error("cannot use '...' outside a vararg function");
                 _pos++;
                 return;
             case LuaTokenKind.Symbol when t.Text == "{":
@@ -381,9 +404,12 @@ public sealed class LuaScopeResolver
 
     // primaryexp { '.' Name | '[' exp ']' | ':' Name funcargs | funcargs }
     // returns the name when the whole expression is a bare name, so the caller decides read vs write
-    private LuaToken? SuffixedExpression(out bool isCall)
+    private LuaToken? SuffixedExpression(out bool isCall) => SuffixedExpression(out isCall, out _);
+
+    private LuaToken? SuffixedExpression(out bool isCall, out bool assignable)
     {
         isCall = false;
+        assignable = true;
         LuaToken? bare = null;
         var t = Current;
         if (t.Kind == LuaTokenKind.Name)
@@ -396,6 +422,7 @@ public sealed class LuaScopeResolver
             _pos++;
             Expression();
             ExpectSymbol(")");
+            assignable = false; // "(a) = 1" is a syntax error; "(a).b = 1" is not
         }
         else
         {
@@ -420,10 +447,12 @@ public sealed class LuaScopeResolver
             {
                 _pos++;
                 ExpectName();
+                CheckAmbiguousCall();
                 CallArguments();
             }
             else if (s.IsSymbol("(") || s.IsSymbol("{") || s.Kind == LuaTokenKind.String)
             {
+                CheckAmbiguousCall();
                 CallArguments();
             }
             else
@@ -437,8 +466,18 @@ public sealed class LuaScopeResolver
                 bare = null;
             }
             isCall = s.IsSymbol(":") || s.IsSymbol("(") || s.IsSymbol("{") || s.Kind == LuaTokenKind.String;
+            assignable = !isCall;
         }
         return bare;
+    }
+
+    // lparser.c funcargs: a '(' on a later line than the token before it could be a new statement, so 5.1 refuses
+    private void CheckAmbiguousCall()
+    {
+        if (Current.IsSymbol("(") && Current.Line != _tokens[_pos - 1].EndLine)
+        {
+            throw new LuaSyntaxException("ambiguous syntax (function call x new statement) near '('", Current.Line);
+        }
     }
 
     private void CallArguments()

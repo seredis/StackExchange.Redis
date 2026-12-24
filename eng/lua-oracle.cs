@@ -20,7 +20,7 @@ if (Run("docker", $"image inspect {Image}", null) != 0)
 
 // one container for the whole directory; luac's listing goes to <file>.luac, removed afterwards
 var mount = dir.Replace('\\', '/');
-if (Run("docker", $"run --rm -v \"{mount}:/c\" {Image} sh -c \"for f in /c/*.lua; do luac5.1 -l -p \\\"$f\\\" > \\\"$f.luac\\\" 2>&1; done\"", null) != 0) return 1;
+if (Run("docker", $"run --rm -v \"{mount}:/c\" {Image} sh -c \"for f in /c/*.lua; do luac5.1 -l -p \\\"$f\\\" > \\\"$f.luac\\\" 2>&1; done; true\"", null) != 0) return 1;
 
 var line = new Regex(@"^\s*\d+\s+\[(\d+)\]\s+(GET|SET)GLOBAL\s.*;\s+(\S+)\s*$");
 int files = 0;
