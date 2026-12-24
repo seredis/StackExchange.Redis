@@ -76,6 +76,32 @@ namespace StackExchange.Redis.Caching
         /// <returns>A request over the cached bytes; it owns nothing poolable, so disposing it is a no-op.</returns>
         internal RespRequest GetPreamble(RespContext context, string script, out string hash, out IRespPreambleGate gate)
         {
+            var entry = GetEntry(context, script);
+            hash = entry.Hash;
+            gate = entry.Gate;
+            return entry.AsRequest();
+        }
+
+        /// <summary>
+        /// As <see cref="GetPreamble(RespContext, string, out string, out IRespPreambleGate)"/>, for a declared script:
+        /// the entry is kept on the <see cref="RespScript"/>, so a call does not hash and compare the whole text.
+        /// </summary>
+        internal RespRequest GetPreamble(RespContext context, RespScript script, out string hash, out IRespPreambleGate gate)
+        {
+            if (script.CachedEntry is not Entry entry || !ReferenceEquals(entry.Owner, this) || entry.Forgotten)
+            {
+                // a script shared by several multiplexers keeps whichever was last; each still finds its own entry here
+                entry = GetEntry(context, script.Script);
+                script.CachedEntry = entry;
+            }
+
+            hash = entry.Hash;
+            gate = entry.Gate;
+            return entry.AsRequest();
+        }
+
+        private Entry GetEntry(RespContext context, string script)
+        {
             if (!_entries.TryGetValue(script, out var entry))
             {
                 entry = Render(context, script);
@@ -85,9 +111,7 @@ namespace StackExchange.Redis.Caching
                 entry = _entries.GetOrAdd(script, entry);
             }
 
-            hash = entry.Hash;
-            gate = entry.Gate;
-            return entry.AsRequest();
+            return entry;
         }
 
         /// <summary>Drop a script's cached rendering, after the server proved the belief wrong.</summary>
@@ -97,7 +121,11 @@ namespace StackExchange.Redis.Caching
         /// a failover to a node that never saw the load. Keeping the entry would have the next caller trust
         /// the same disproved record; dropping it makes them re-load, which is the safe direction and cheap.
         /// </remarks>
-        internal void Forget(string script) => _entries.TryRemove(script, out _);
+        internal void Forget(string script)
+        {
+            // a declared script may still hold the entry: mark it, so the next call renders afresh
+            if (_entries.TryRemove(script, out var entry)) entry.Forgotten = true;
+        }
 
         /// <summary>The script whose hash this is, if it is held; for profiling, which reports the text of an EVALSHA.</summary>
         /// <param name="hash">The SHA1 the request named.</param>
@@ -122,7 +150,7 @@ namespace StackExchange.Redis.Caching
             var frame = context.Render($"{RedisCommand.SCRIPT}{RespLiterals.Load}{script.AsRedisValue()}");
             try
             {
-                return new Entry(script, Scripts.Sha1Hex(script), frame.Span.ToArray(), frame.ArgCount);
+                return new Entry(this, script, Scripts.Sha1Hex(script), frame.Span.ToArray(), frame.ArgCount);
             }
             finally
             {
@@ -131,8 +159,12 @@ namespace StackExchange.Redis.Caching
             }
         }
 
-        private sealed class Entry(string script, string hash, byte[] bytes, int argCount)
+        private sealed class Entry(RespScriptCache owner, string script, string hash, byte[] bytes, int argCount)
         {
+            internal RespScriptCache Owner { get; } = owner;
+
+            internal volatile bool Forgotten;
+
             internal string Hash { get; } = hash;
 
             /// <summary>Whether the endpoint being written to still needs this preamble.</summary>

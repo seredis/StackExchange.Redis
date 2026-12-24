@@ -1,4 +1,4 @@
-using Microsoft.CodeAnalysis;
+﻿using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
 namespace StackExchange.Redis.Build;
@@ -31,4 +31,7 @@ internal static class LanguageVersions
     /// <c>ToDisplayString()</c> on the failure path safe.
     /// </remarks>
     public const LanguageVersion CSharp11 = (LanguageVersion)1100;
+
+    /// <summary>C# 12: collection expressions, which generated <c>[RedisScript]</c> methods use for their key and value spans.</summary>
+    public const LanguageVersion CSharp12 = (LanguageVersion)1200;
 }

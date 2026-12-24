@@ -147,7 +147,9 @@ public class RespResultTests(ITestOutputHelper output, SharedConnectionFixture f
         var db = conn.GetDatabase();
 
         await Assert.ThrowsAsync<RedisServerException>(
+#pragma warning disable SER312 // deliberately invalid: the server's error is what's under test
             async () => await db.ScriptEvaluateRespAsync("this is not valid lua {{{", default, default));
+#pragma warning restore SER312
     }
 
     [Fact]

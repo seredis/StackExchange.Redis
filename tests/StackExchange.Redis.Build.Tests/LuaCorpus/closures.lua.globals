@@ -1,0 +1,7 @@
+7 GET outer_free
+11 GET missing_global
+12 GET upvalue_less
+13 GET fallback
+13 GET rawget
+13 GET setmetatable
+14 GET ipairs

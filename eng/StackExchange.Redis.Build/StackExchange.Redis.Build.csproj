@@ -22,6 +22,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- the Lua lexer and resolver are tested directly; the test project is signed with the repo key for this -->
+    <InternalsVisibleTo Include="StackExchange.Redis.Build.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="..\..\src\RESPite\Shared\AsciiHash.cs">
       <Link>Shared/AsciiHash.cs</Link>
     </Compile>

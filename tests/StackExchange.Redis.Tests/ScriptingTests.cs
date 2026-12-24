@@ -715,7 +715,9 @@ public class ScriptingTests(ITestOutputHelper output, SharedConnectionFixture fi
     public void EscapeReplacement()
     {
         const string Script = "redis.call('set', @key, @@escapeMe)";
+#pragma warning disable SER312 // '@@' escapes to a literal '@', which isn't Lua outside a string; this only checks the text
         var script = LuaScript.Prepare(Script);
+#pragma warning restore SER312
 
         Assert.Equal("redis.call('set', ARGV[1], @escapeMe)", script.ExecutableScript);
     }
