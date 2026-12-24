@@ -105,6 +105,14 @@ public static partial ValueTask<long> CountFnAsync(this SomeContext ctx, RedisKe
   blocking-context mechanism rather than a generated twin.
 - **`CancellationToken` is optional on the generated public method**, following the public surface's
   convention, but always passed through internally.
+- **`CommandFlags` and `CancellationToken` parameters are recognised by type, not bound.** At most one of each, last,
+  in the usual order. They never become `KEYS`/`ARGV` entries and are exempt from the "unused parameter" check (§4).
+  Replica flags (`PreferReplica`, `DemandReplica`) need a read-only declaration: a build error when the flags are a
+  constant, and the usual refusal when they aren't (a non-read-only script can't go to a replica).
+- **The reply handler is chosen by the return type** (§5), or named on the attribute,
+  `[RedisScript("<lua>", Handler = typeof(MyHandler))]`, where `MyHandler` implements `IRespHandler<T>` for the
+  method's `ValueTask<T>`. A mismatched `T` is a build error. The handler is not a parameter: it is fixed by the
+  declaration, like the body.
 - **Read-only** is a named argument on the attribute (`ReadOnly = true`), not
   `System.ComponentModel.ReadOnlyAttribute`, which is about designers and property grids. It selects
   `EVALSHA_RO` / `FCALL_RO` and the read-only retry category, exactly as `Scripts.EvaluateReadOnlyAsync` does
@@ -305,21 +313,50 @@ the descriptor and a builder. It needs to be usable by hand too, rather than `Ed
 and it is the main API-review surface of this work. It reuses what exists internally: the per-endpoint
 `ScriptLoadGate`, the preamble pairing, `ForReadOnlyScript`, and the frame-based repair.
 
-**Reply type to handler**, by `T` in `ValueTask<T>`:
+**Reply types.** What arrives depends on more than the script's `return`. Checked on Redis 7.4 with raw RESP
+bytes; `RespProtocolTests.CheckLuaResult` already pins most of this as an integration test, and should be the
+matrix the typed handlers are tested against too:
 
-| `T` | Handler |
-|---|---|
-| (none, `ValueTask`) | `RespHandlers.Success` |
-| `long`, `long?` | `Int64`, `NullableInt64` |
-| `double` | `Double` |
-| `bool` | `Boolean` |
-| `string?` | `String` |
-| `RedisValue` | `Value` |
-| `RespResult` | `Result` (the caller reads it, and owns disposal) |
-| `RedisResult` | the internal `RedisResultHandler`, which would need exposing; or don't support it |
+| The script returns | RESP2 connection | RESP3 connection |
+|---|---|---|
+| a Lua number, e.g. `1.9` | `:1`, **truncated** | `:1`, truncated |
+| `true` | `:1` | `:1`; `#t` after `redis.setresp(3)` |
+| `false` | **nil**; `:0` after `redis.setresp(3)` | nil; `#f` after `redis.setresp(3)` |
+| `nil` | nil | nil |
+| `{1, 'a', nil, 4}` | a 2-element array: a `nil` ends a Lua array | same |
+| `{map={...}}`, `{set={...}}`, `{double=...}` | flat array, array, bulk string | `%`, `~`, `,` |
+| `{big_number=...}`, `{verbatim_string=...}` | bulk string | `(`, `=` (with its `txt:` prefix) |
+| a `redis.call` reply passed through (`HGETALL`, `ZSCORE`) | its RESP2 shape | its RESP2 shape, unless the script called `redis.setresp(3)`: then a `%` map, a `,` double |
+| `{err=...}` / `{ok=...}` | error / simple string | same |
 
-Anything else is a build error that lists the supported types, unless and until there's a way to name a
-user-supplied `IRespHandler<T>` on the attribute.
+So two things decide the wire type, independently: the connection's protocol (for the `{map=}`-style annotations)
+and the script's own `redis.setresp(3)` (for booleans and pass-through replies). The traps worth documenting:
+doubles must be returned as strings or `{double=...}`, never as Lua numbers; `false` is nil unless `setresp(3)`;
+a `nil` inside an array silently truncates it; and `{set={'a'}}` is a set containing `1`, because set members are
+the table's *keys* (`{set={a=true}}`).
+
+**The shapes the generator handles**, by `T` in `ValueTask<T>`; each handler accepts every wire form the table can
+produce for it:
+
+| Shape | `T` | Accepts |
+|---|---|---|
+| none | `ValueTask` | anything that isn't an error |
+| primitive | `long`, `int`, `double`, `bool`, `string`, `RedisValue`, `byte[]`, `BigInteger`, nullables | `double`: integer, bulk, `,`. `bool`: `:0`/`:1`, `#t`/`#f`, nil as `false`. `string`: bulk, simple, verbatim (prefix stripped), big number. Nil to `null` for nullable and reference types |
+| horizontal | a value tuple, or a type with one positional constructor | an array, read by position, each element converted as its primitive. A `nil` truncates a Lua array, so only **trailing** elements may be nullable, and a missing trailing element reads as `null`; anything else is a reply-shape error |
+| vertical | `T[]`, `List<T>`, `ReadOnlyLease<T>` (and the others the library already returns) | an array or a set, each element converted as its primitive, or as a horizontal shape (a list of tuples, from an array of arrays) |
+| pairs | `Dictionary<K,V>`, `KeyValuePair<K,V>[]` / lease | a flat array of pairs or a map, as the existing hash handlers already accept |
+| anything else | `RedisResult`, or a named `Handler =` (§3) | |
+
+Possible later, but not the default because it only works on RESP3: binding a record's properties **by name**
+from a `{map=...}` reply.
+
+**The shape handlers should be usable without the generator.** A hand-written `SendAsync<(long, string)>(...)`
+benefits from them exactly as much as a script does, so they belong somewhere a caller can name them, not inside
+the script generator only (see §9).
+
+**Build-time return checks** stay to what the build can see: a method returning `double`, `float` or `decimal`
+whose body has a `return` followed directly by a numeric literal or arithmetic is a warning (it will arrive
+truncated). Anything more would be guessing at runtime values.
 
 ## 6. Provisioning: scripts
 
@@ -333,11 +370,16 @@ As today, with the hash now known at build time:
   shift the `EXEC` results.
 - `CommandFlags.NoScriptCache`, or a command map without `SCRIPT`, means `EVAL` every time.
 
-## 7. Functions: called, not provisioned
+## 7. Functions: two ways to use them
 
-**The execution pipeline never loads a function.** A function is an opaque name: the generated method sends
-`FCALL` / `FCALL_RO`, and if the server doesn't have it, that's reported, not repaired. Deploying functions is
-for whoever runs the server.
+1. **Managed outside the application; we only call it.** The default, and everything below until "Provisioned
+   by us" describes it.
+2. **Provisioned by us, for its lifetime, like a script.** An opt-in, discussed at the end of this section.
+
+**By default the execution pipeline never loads a function.** A function is an opaque name: the generated method
+sends `FCALL` / `FCALL_RO`, and if the server doesn't have it, that's reported, not repaired. Deploying functions
+is for whoever runs the server. Binding is positional (§4), and the function receives plain strings, as from any
+client; the reply shapes of §5 apply unchanged.
 
 Why:
 
@@ -367,9 +409,34 @@ behind the same admin-mode guard: `FUNCTION LOAD [REPLACE]`, `DELETE`, `LIST`, `
 This also settles the `FUNCTION *` rows in `docs/CommandCoverage.md`, currently deferred pending exactly this
 design (tracked from #2055).
 
-**Maybe, later: emitting a library from declarations.** If a declaration did carry a body, the generator could
-emit the library payload (using the `function(KEYS, ARGV)` wrapping from §4) as a constant or file for an admin
-to deploy. Tooling only, never loaded at runtime. Parked.
+**Provisioned by us (opt-in).** If the declaration carries the function's body, we own the library text, and
+two things become possible:
+
+- **The same binding as scripts.** The generator emits the library, with the bindings (§4) inside each callback:
+  `redis.register_function{function_name=..., callback=function(KEYS, ARGV) <bindings> <body> end, flags=...}`.
+  Named parameters, conversions and every diagnostic then work as for scripts, and `no-writes` follows from
+  `ReadOnly = true`.
+- **Loading on demand**: on `FunctionNotFound`, `FUNCTION LOAD` on that primary, then retry, much like the
+  `NOSCRIPT` repair (§6).
+
+The costs are the reasons above, which don't go away:
+
+- **Function names are global across libraries** (checked again on 7.4: a second library registering `f` fails with
+  `ERR Function f already exists`). For two versions of an application to run side by side, as they do during a
+  rolling deploy, the content hash has to be in the **function** names as well as the library name, not just the
+  library's.
+- **Functions persist and replicate**, unlike the script cache. That's the attraction (no reload storm after a
+  restart or failover, and replicas get them from their primary), but it also means every old version stays on
+  the server until something removes it. This mode needs a clean-up operation from the start, for example an admin
+  call that deletes libraries carrying our prefix that the current build doesn't declare.
+- **`FUNCTION LOAD` needs permissions** that application users often don't have, so a failed load has to be
+  reported as clearly as `FunctionNotFound` is.
+- Loads go to primaries only (a replica can't take one, and gets it by replication), one per shard in a cluster.
+  A read-only call served by a replica that lacks the library can't be repaired on that replica; it is retried
+  against the primary, or reported.
+
+Suggestion: build mode 1 first. Mode 2 is worth doing only if there's demand that scripts don't meet, since scripts
+already give "the client manages the lifetime" without the persistence and clean-up costs.
 
 Server facts this rests on (from the server docs, and checked against Redis 8.12 where marked):
 
@@ -403,91 +470,30 @@ their own unit tests:
   container and checked in, so the tests need no Lua at build time and the resolver is graded against Lua itself
   rather than against tests written alongside it.
 
-## 9. The general case: declared commands
+## 9. Considered, not proposed: general declared commands
 
-The `marc/respite` branch (the v3 spike that became v4) had a general generator for **every** command, not just
-scripts: `eng/StackExchange.Redis.Build/RespCommandGenerator.cs` (about 1,400 lines), driving about 260 declarations in
-`src/RESPite.StackExchange.Redis`. The declaration model:
+The `marc/respite` spike (the v3 work that became v4) had a generator for **every** command
+(`eng/StackExchange.Redis.Build/RespCommandGenerator.cs` on that branch): `[RespCommand]` partial methods, with
+attributes for keyword clauses (`[RespPrefix("WEIGHTS")]`, a count before a collection, `[RespIgnore(value)]` to
+omit an optional clause). An earlier draft of this note proposed bringing it over, public for consumers, with
+`[RedisScript]` and `[RedisFunction]` as specialisations of it.
 
-```csharp
-[RespCommand]
-public static partial RespOperation<long> HDel(this in HashCommands context, RedisKey key, RedisValue[] fields);
-
-[RespCommand(Parser = "ExpireResultParser.Default")]
-private static partial RespOperation<ExpireResult[]> HExpire(this in HashCommands context,
-    RedisKey key, long seconds,
-    [RespIgnore(ExpireWhen.Always)] ExpireWhen when,      // omitted from the command when it has this value
-    [RespPrefix("FIELDS"), RespPrefix] RedisValue[] fields); // "FIELDS", then the count, then the fields
-```
-
-- the command name comes from the method name, or from `[RespCommand("NAME")]`;
-- a `RedisKey` parameter (or `[RespKey]`) is a key; everything else is an argument;
-- `Parser =` names the reply parser, and `Formatter =` is an escape hatch for shapes the attributes can't express.
-
-**The strongest part is keywords.** Most commands are a key or two plus a collection of keyword clauses, and that
-is exactly where hand-written counting and branching goes wrong. The spike made each clause part of the
-parameter it belongs to:
-
-| Attribute | Writes | Example |
-|---|---|---|
-| `[RespPrefix("TOKEN")]` | a literal before the parameter | `[RespPrefix("WEIGHTS")] double[]? weights` → `WEIGHTS 1 2` |
-| `[RespPrefix]` (no token) | the collection's **count** before it | `[RespPrefix("FIELDS"), RespPrefix] RedisValue[] fields` → `FIELDS 2 f1 f2` |
-| `[RespSuffix("TOKEN")]` | a literal after the parameter | `[RespSuffix("WITHSCORES")] RedisKey[] keys` → `k1 k2 WITHSCORES` |
-| `[RespIgnore(value)]` | nothing, parameter and its literals included, when it has that value | `[RespIgnore(ExpireWhen.Always)] ExpireWhen when` |
-| nullable type / empty collection | nothing, likewise | `[RespPrefix("AGGREGATE")] Aggregate? aggregate = null` |
-
-- the ignore value can be a bool, string, integer or enum value; for `RedisValue` / `RedisKey`, `null` means "has
-  no value";
-- enum values are written as their tokens (`AGGREGATE SUM`);
-- several literals can stack on one parameter (`FIELDS`, then the count);
-- the argument count follows automatically: constants, plus each optional parameter's contribution only when it
-  is present, including its literals.
-
-So an optional clause is declared once, next to its value, instead of being an `if` in the method body plus a
-matching adjustment to the argument count.
-
-What it emitted: one formatter per distinct parameter shape (shared across methods with the same shape), which
-computes the argument count as constants plus each optional or collection parameter's contribution, writes literals
-and parameters in order, and honours the command map.
-
-**This is the same binding layer this note needs (§2, §4), already worked out for the general case.** A function
-call is just a declared command:
+**Not proposed.** For an ordinary command, a declaration adds little over a hand-written method using the
+interpolated `SendAsync`, which is one line and already gets the key prefix, slot, client-side-cache marks, command
+map and a typed reply:
 
 ```csharp
-// what [RedisFunction("count")] would mean, spelled as a declared command
-[RespCommand("FCALL")]
-partial ValueTask<long> CountAsync(this SomeContext ctx,
-    [RespPrefix("count"), RespPrefix] ReadOnlySpan<RedisKey> keys, long max);
+public static ValueTask<long> FooAsync(this RespDatabaseContext ctx, RedisKey key, long n, CancellationToken ct = default)
+    => ctx.SendAsync<long>($"FOO {key} {n}", cancellationToken: ct);
 ```
 
-`EVALSHA` is the same shape, plus the script-only provisioning and repair (§6). So the suggestion is to **build
-one generator for declared commands, and make `[RedisScript]` and `[RedisFunction]` specialisations of it**: the
-function attribute supplies the command and the leading literal; the script attribute adds the body, the
-name binding and the provisioning. Lists (§4), key handling, reply handlers and the generated method shape are
-then defined once.
+Scripts and functions are different, because there the generator does real work the caller can't do inline:
+build-time hashing, binding and rewriting the Lua, provisioning, and the `NOSCRIPT` repair. So `[RedisScript]` and
+`[RedisFunction]` are built directly, sharing code internally where it helps, and there is no public
+`[RespCommand]`.
 
-**For external callers** this is the bigger prize. Today an ad-hoc or module command is `Execute(string, ...)`
-returning `RedisResult`, or a hand-written call through the interpolated builder (`docs/Execute.md`). A public
-`[RespCommand]` gives a third option: declare the command once, as a typed method, and get correct framing, key
-handling (prefix, slot, cache invalidation marks), command-map handling and typed replies without touching the
-protocol. That covers module commands as well as functions, and it targets the same public builder the library
-itself uses.
-
-**What to bring over, and what not to:**
-
-- *Bring:* the declaration model and its attributes (renamed to fit v4), above all the keyword rules (prefix,
-  suffix, count, ignore-when, nullable-means-optional), the shared-formatter idea, and their diagnostics.
-- *Retarget:* emit calls through v4's `RespRequestBuilder` (the interpolated writer that replaced the spike's manual
-  `RespWriter`), returning `ValueTask<T>` with `IRespHandler<T>` handlers, rather than `RespOperation<T>` and
-  parsers. The retry category and cache flags already follow from the command, as they do for hand-written
-  methods.
-- *Reconsider:* the spike's attributes are `[Conditional("DEBUG")]`, which suited a library generating its own
-  code. For consumers they need to be ordinary public attributes, part of the API review.
-- *Don't* mass-convert v4's hand-written group methods. They are already one-liners through the builder
-  (`$"{RedisCommand.HDEL}{key}{fields}"`), they carry documentation and edge cases (empty-list short-circuits,
-  command-map fallbacks, version gates), and they are tested. The generator earns its place on new commands with
-  option-heavy shapes, where hand-written counting is where mistakes happen, and on everything external.
-  Converting a sample of the existing methods is still worth doing as a test of the model's coverage.
+What survives from the idea is the reply side: the shape handlers of §5 (tuples, lists, lists of tuples, pairs)
+are as useful to a hand-written `SendAsync` as to a script, so they should be reachable from it.
 
 ## 10. Further engines
 
@@ -507,18 +513,19 @@ are two cases to generalise from, rather than adding a second case to code writt
 5. Should `Scripts.EvaluateAsync(string, ...)` move onto the same descriptor internally, so there is one path?
 6. The `IServer` function-administration surface (§7): method names and return shapes (`FUNCTION LIST` and
    `STATS` replies want types of their own), and the v4 context-surface equivalent.
-7. A general `[RespCommand]` generator (§9): agreed as the base for scripts and functions? Public for consumers
-   from the start, or internal first?
+7. Functions provisioned by us (§7, mode 2): wanted at all, and if so, the naming scheme and the clean-up call.
+8. Where the reply-shape handlers (§5) live so that a hand-written `SendAsync` can name them: generated per type in
+   the caller's assembly, or a small set of generic ones in the library.
 
 ## 12. Suggested spike order
 
-1. The declared-command generator (§9), retargeted at v4's builder, proven on a sample of existing commands and on
-   `FCALL`.
-2. The Lua lexer, the scope pass and the bindings, with tests and the `luac` corpus. No runtime dependency, and it
+1. The Lua lexer, the scope pass and the bindings, with tests and the `luac` corpus. No runtime dependency, and it
    settles §4.
+2. The reply-shape handlers (§5), tested against the `CheckLuaResult` matrix on both protocols, usable from a
+   hand-written `SendAsync`.
 3. The runtime descriptor and send path for scripts, reusing the existing gate and #3398's repair, called by hand.
-4. `[RedisScript]`, as a specialisation of step 1, against step 3.
-5. `[RedisFunction]`, as a specialisation of step 1: positional binding, `FCALL` / `FCALL_RO`, `FunctionNotFound`
-   classification. Small once step 1 exists.
+4. `[RedisScript]`: the generator, against steps 1 to 3.
+5. `[RedisFunction]`, mode 1 (§7): positional binding, `FCALL` / `FCALL_RO`, `FunctionNotFound` classification. Small
+   once step 4 exists.
 6. Independently of the rest: the `IServer` function-administration commands, as ordinary commands (the
    `implement-resp-command` skill), and the coverage-ledger update.
