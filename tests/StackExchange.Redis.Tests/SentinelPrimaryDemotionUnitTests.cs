@@ -826,10 +826,11 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
         }
     }
 
-    // a standalone connection re-reads roles on READONLY instead (see ReadOnlyReplyUnitTests); a cluster's replicas
-    // answer MOVED, so READONLY there is left as an ordinary error
+    // cluster mode re-reads roles on READONLY too, as standalone does (see ReadOnlyReplyUnitTests): a cluster replica
+    // usually answers MOVED, but a script on a READONLY-mode connection runs there and fails with READONLY instead,
+    // so nothing else would correct the topology before the periodic check (#3369)
     [Fact]
-    public async Task ReadOnlyDoesNotChangeClusterTopology()
+    public async Task ReadOnlyReReadsClusterRoles()
     {
         using var data = new ReadOnlyReplicaTestServer(log, PrimaryA) { ServerType = ServerType.Cluster };
         data.AddReplicaNode(ReplicaB, PrimaryA);
@@ -839,7 +840,7 @@ public class SentinelPrimaryDemotionUnitTests(ITestOutputHelper log)
         data.Failover(ReplicaB);
         Assert.False(conn.GetServer(PrimaryA).IsReplica);
         await Assert.ThrowsAsync<RedisServerException>(() => conn.GetServer(PrimaryA).ExecuteAsync("SET", "key", "value"));
-        Assert.False(conn.GetServer(PrimaryA).IsReplica);
+        Assert.True(await Poll.UntilAsync(() => conn.GetServer(PrimaryA).IsReplica && !conn.GetServer(ReplicaB).IsReplica), "the roles were not re-read");
     }
 
     [Fact]
