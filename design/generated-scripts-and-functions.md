@@ -222,31 +222,29 @@ where the loop copied 49,999 elements without complaint (checked). The bindings 
 it is in the hash; it costs a copy proportional to the list, in a script that is about to touch every element
 anyway.
 
-**Where each list starts** is the real design question. Two layouts:
+**The list rule.** At most **one key list and one value list**, and each must be the **last parameter of its kind**
+(the key list after every scalar key, the value list after every scalar value). Anything else is a build error.
+So with keys `a, b` and then a key list, the list is `KEYS[3..#KEYS]`, and every position, including where each
+list starts, is a constant known at build time. Nothing hidden is added to the command: `KEYS` and `ARGV` hold
+exactly what the method declared, which is also what `MONITOR` and the slow log show.
 
-1. **One list per kind, after that kind's fixed parameters.** Every fixed position stays a compile-time constant,
-   and the list's start is too: with keys `a, b` then a key list, the list is `KEYS[3..#KEYS]`. Nothing is added
-   to the command. `KEYS` and `ARGV` hold exactly what the method declared, which is also what `MONITOR` and the
-   slow log show.
-2. **Any number of lists, in any order.** The generator adds each list's length as a hidden leading argument
-   (`ARGV[1]` = length of the first list, and so on), and the bindings slice with them. All fixed positions are
-   still constants, just shifted by the number of hidden counts. It costs one small argument per list, and makes
-   `ARGV` include values the caller didn't write.
-
-Suggestion: **layout 1 whenever it fits, layout 2 only when the declaration needs it.** The common case (one list,
-or one of each kind) pays nothing and stays readable on the wire; a declaration with two key lists, or a list ahead
-of a fixed parameter, gets the counts automatically. The generator knows which applies from the signature alone,
-so it is never a runtime decision.
+An earlier draft allowed any number of lists in any order, sending each list's length as an extra leading
+argument. That's dropped: it put values in `ARGV` the caller never wrote, and it couldn't work for functions (below)
+at all. A declaration that genuinely needs two lists of one kind can declare the lengths as ordinary parameters and
+slice for itself.
 
 **Not proposed: encoding a list into one argument** (`cjson.encode` on our side, `cjson.decode(items)` in the
 script). It can't work for keys, which have to be real keys to route and to be invalidated, and for arguments it
 adds an encoding step for no gain over the flat form. A caller who wants structured data can pass a JSON string
 explicitly.
 
-**Functions** get the flattening but no bindings and no hidden counts, because the body isn't ours: lists are
-appended in declaration order, and the deployed function has to know how to split them. More than one list of the
-same kind is a warning on a function declaration (the callee can't tell where one ends), unless the method also
-declares the lengths as ordinary parameters itself.
+**Functions** follow the same list rule, which is what makes lists usable there: because each list is last of its
+kind, the function knows where it starts (`for i = nFixedKeys + 1, #keys do ...`) without being told. What
+functions can't have is bindings. The body isn't ours (the function is deployed separately, and we only call it
+with `FCALL`), so there is no first line to add locals to: no names are checked, nothing is converted, and the
+function receives strings, as it would from any client. If the library is ever generated from C# too (§7's aside),
+the bindings can go inside the callback, `function(KEYS, ARGV) <bindings> <body> end`, but only for functions we
+provision ourselves.
 
 `params` on the last list parameter: probably yes, for `params ReadOnlySpan<T>` (C# 13), since it reads well at
 call sites (`SumAsync(key, 1, 2, 3)`). Open.
@@ -261,7 +259,7 @@ call sites (`SumAsync(key, 1, 2, 3)`). Open.
 | free name that is neither a parameter nor a known global (warning) | `cuont`. A warning, not an error, because the set of globals varies a little by server and version (`bit`, `struct`, `cmsgpack`, Valkey additions) |
 | `@name` in the body | the old syntax; a code fix removes the `@`. `@` isn't Lua, so the server would reject it anyway |
 | a list parameter of a type without a known count | `IEnumerable<RedisKey>`: materialise it first |
-| more than one list of the same kind on a **function** (warning) | the callee can't split them |
+| more than one list of the same kind, or a list that isn't last of its kind | the list rule: positions must be constants |
 | unterminated string or long bracket | the lexer can't tell code from text, so it refuses rather than guesses |
 | unbalanced block (`end` / `until` without an opener, or missing at the end) | the resolver can't place scopes, so it refuses rather than guesses |
 | `[RedisKey]` on a type that can't be a key | |
@@ -502,7 +500,7 @@ are two cases to generalise from, rather than adding a second case to code writt
 
 1. The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
    `RespScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
-2. Lists (§4): layout 1 by default with hidden counts only when needed, or always one layout? `params`?
+2. Lists (§4): `params` on a final list parameter?
 3. `RedisResult` as a supported reply type, or `RespResult` only?
 4. Unused script parameter as error vs warning. And whether `long` / `ulong` parameters should bind as numbers at
    all, given doubles are exact only to 2^53, or as strings unless asked (§4, binding target).
