@@ -271,6 +271,12 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
+        EventId = 149,
+        Message = "  {Server}: Not connected yet; it will be when a command needs it (connectMode=onDemand)")]
+    internal static partial void LogInformationServerDeferred(this ILogger logger, ServerEndPointLogValue server);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
         EventId = 32,
         Message = "{EndPoint}: Clearing as RedundantPrimary")]
     internal static partial void LogInformationClearingAsRedundantPrimary(this ILogger logger, ServerEndPointLogValue endPoint);

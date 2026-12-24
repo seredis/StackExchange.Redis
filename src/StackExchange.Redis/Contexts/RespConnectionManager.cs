@@ -165,6 +165,16 @@ namespace StackExchange.Redis
 
         internal bool IsSelectableForTest(EndPoint endpoint) => _topology.IsSelectable(endpoint);
 
+        /// <summary>Whether nothing has ever needed this endpoint, so it has never been dialled.</summary>
+        /// <remarks>
+        /// <b>Not a fault, and must never be reported as one.</b> Under <see cref="ConnectMode.OnDemand"/> this is
+        /// the ordinary state of most of a cluster; an endpoint that was dialled and then lost is not deferred,
+        /// and is reported as down.
+        /// </remarks>
+        internal bool IsDeferred(EndPoint endpoint)
+            => !_endpoints.TryGetValue(endpoint, out var executor)
+            || executor.ConnectionStateNow(default, CommandFlags.None) is RespConnectionState.Deferred;
+
         internal int ConnectedEndpointCountForTest
         {
             get
@@ -329,7 +339,7 @@ namespace StackExchange.Redis
             // Still the selector when our map cannot answer, and the reason is now down to ONE thing: the
             // map is empty until the core has dialled something, because CLUSTER SLOTS is read by its own
             // handshake. Measured - with the fallback removed, every cluster-routing casualty disappears
-            // under ConnectMode.Discover, which opens one socket at connect and fills the map from it. See
+            // under ConnectMode.OnDemand, which opens one socket at connect and fills the map from it. See
             // section 9d, D2.3: what is left is the mode default, and that waits on D2.8.
             var server = _multiplexer.ServerSelectionStrategy.Select(slot, command, flags, allowDisconnected: true);
             if (server is not null) return server.EndPoint;
@@ -2041,12 +2051,12 @@ namespace StackExchange.Redis
         }
 
         /// <summary>Bring connections up, so the deployment has described itself before anybody asks.</summary>
-        /// <param name="mode">How much to open; <see cref="ConnectMode.Lazy"/> opens nothing.</param>
+        /// <param name="mode">How much to open.</param>
         /// <param name="cancellationToken">Abandons the wait.</param>
         /// <returns>Whether an endpoint came up.</returns>
         /// <remarks>
         /// <para>
-        /// <b>Under <see cref="ConnectMode.Discover"/>: one, not all.</b> The configured endpoints are dial
+        /// <b>Under <see cref="ConnectMode.OnDemand"/>: one, not all.</b> The configured endpoints are dial
         /// targets and need no discovering; what needs discovering is where the slots live and which
         /// servers are replicas, and a single connection's handshake answers both for the WHOLE deployment
         /// (<c>CLUSTER SLOTS</c> names every node, <c>ROLE</c> names the other side of a pair). So a
@@ -2067,10 +2077,8 @@ namespace StackExchange.Redis
         /// </para>
         /// </remarks>
         internal async Task<bool> ConnectEagerlyAsync(
-            ConnectMode mode = ConnectMode.Discover, CancellationToken cancellationToken = default)
+            ConnectMode mode = ConnectMode.OnDemand, CancellationToken cancellationToken = default)
         {
-            if (mode == ConnectMode.Lazy) return false;
-
             var any = false;
             foreach (var endpoint in _multiplexer.GetEndPoints())
             {
@@ -2081,7 +2089,7 @@ namespace StackExchange.Redis
                 // ClusterTopologyUnitTests.SlotLessNodesAreKnownButNotConnected caught as a node that was
                 // connected without anyone having asked for it. A configured endpoint is always dialled,
                 // whatever it serves: it is a seed the caller named.
-                if (mode == ConnectMode.Eager
+                if (mode is ConnectMode.Eager
                     && _multiplexer.TryResolveServerEndPoint(endpoint) is { Provenance: ServerProvenance.ClusterTopology }
                     && !_topology.ServesAnySlot(endpoint))
                 {
@@ -2095,9 +2103,9 @@ namespace StackExchange.Redis
                     {
                         any = true;
 
-                        // Discover stops at the first success, because that connection's handshake has
+                        // OnDemand stops at the first success, because that connection's handshake has
                         // already described the whole deployment; Eager goes on to open the rest
-                        if (mode == ConnectMode.Discover) return true;
+                        if (mode is ConnectMode.OnDemand) return true;
                     }
                 }
                 catch (Exception ex)
