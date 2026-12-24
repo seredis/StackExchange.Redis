@@ -104,6 +104,7 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | checkCertificateRevocation={bool} | `CheckCertificateRevocation` | (see description)            | Whether the certificate revocation list is checked during authentication. Left unset, revocation is checked only when `sslProtocols` is also set, as in every earlier version; set explicitly, it applies either way. |
 | connectRetry={int}     | `ConnectRetry`         | `3`                          | The number of times to repeat connect attempts during initial `Connect`                                   |
 | connectTimeout={int}   | `ConnectTimeout`       | `5000`                       | Timeout (ms) for connect operations                                                                       |
+| connectMode={mode}     | `ConnectMode`          | `Eager`                      | `eager` connects to every server while connecting; `onDemand` connects to one, and to the others when a command first needs them; see [Connecting on demand](#connecting-on-demand) |
 | configChannel={string} | `ConfigurationChannel` | `__Booksleeve_MasterChanged` | Broadcast channel name for communicating configuration changes                                            |
 | configCheckSeconds={int} | `ConfigCheckSeconds` | `60`                         | Time (seconds) between re-checks of each connected server's replication role, via `INFO replication`; also acts as a keep-alive for interactive sockets. Without sentinel, a `READONLY` reply from a server treated as a primary prompts an immediate re-check of every server's role (at most once a second); for sentinel, see above. Not a topology re-read: see `topologyRefreshSeconds` |
 | topologyRefreshSeconds={int} | `TopologyRefreshSeconds` | `1800`                   | Time (seconds) between unprompted topology re-reads, or `0` to never do so. Jittered by up to 30 seconds.          |
@@ -341,6 +342,40 @@ The configuration channel is subscribed to on every server, under both RESP2 and
 - If you use ACLs that restrict channels, the user needs access to the *prefixed* channel (for example `&app1-__Booksleeve_MasterChanged`), in addition to any channels the application itself uses.
 
 The configuration channel is a convenience for prompt notification. Where the server can report the change itself (for example the `-MOVED` responses from a redis cluster), the library will refresh without it.
+
+## Connecting on demand
+
+By default, connecting opens a connection to every server: in a cluster, every primary and replica. That suits an
+application that uses the whole keyspace, since it will need every server anyway. It does not suit one that only
+ever touches a small part of a large cluster, which then holds connections to nodes it never uses.
+
+With `connectMode=onDemand` (`ConnectMode.OnDemand`), connecting opens **one** connection, and each other server is
+connected to the first time a command needs it.
+
+- **Connecting still checks that a connection works.** The configured endpoints are tried in order until one
+  answers, so an unreachable server, a bad password or a TLS problem fails the connect, exactly as before. Each
+  endpoint that fails is reported as usual.
+- **That one connection describes the whole deployment**: the cluster's slot map, and which servers are replicas.
+  So the first command for any key goes straight to the right server.
+- **The first command to each server waits for its connection to open.** Later commands do not.
+- **A connection, once opened, stays open.** If the application's traffic moves elsewhere, the old connection is
+  kept.
+
+It works best when the cluster is partitioned with **hash tags**. Keys that share a hash tag, such as
+`{tenant1}:orders` and `{tenant1}:users`, are all in the same slot, and so on the same shard. An application that
+works with one tenant then connects only to that shard's primary, and to its replicas if it reads from them,
+however large the cluster is. Without hash tags, keys are spread over every shard, and the application ends up
+connected to every server anyway, just later.
+
+A server that has not been connected to yet **has not failed**:
+
+- `IServer.IsConnected` is `false` for it, since nothing is connected, but it raises no `ConnectionFailed` event.
+- [Health checks](Failover) skip it: it counts as neither healthy nor unhealthy, and is not connected to for the
+  check. Once connected, it is checked like any other server.
+- The [configuration channel](#tiebreakers-and-configuration-change-announcements) is subscribed on one server,
+  not on every server. The channel is not sharded, so one subscriber anywhere in the deployment hears it.
+
+Once a server has been connected to, losing that connection is a failure like any other, and is reported as one.
 
 ## Host names and slow DNS
 

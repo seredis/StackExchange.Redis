@@ -165,7 +165,24 @@ namespace StackExchange.Redis
         /// or subscriptions that already exist (and may need to move to this endpoint).
         /// </summary>
         internal bool RequiresEagerSubscriptionConnection => SupportsSubscriptions && !SharesSubscriptionConnection()
-            && (Multiplexer.ConfigurationChangedChannel is not null || Multiplexer.AnySubscribed());
+            && (Multiplexer.ConfigurationChangedChannel is not null || Multiplexer.AnySubscribed())
+            // ...and only a server we are already using, under OnDemand: the configuration channel is not sharded,
+            // so one subscriber anywhere in the deployment hears it, and dialling every node's subscription socket
+            // for it would undo the mode. The dialled server is the one that subscribes; if it is lost, the
+            // reconfigure that follows dials another, which then subscribes in its place.
+            && !IsDeferred;
+
+        /// <summary>
+        /// Whether this server has been left undialled because nothing has needed it yet, under
+        /// <see cref="ConnectMode.OnDemand"/>.
+        /// </summary>
+        /// <remarks>
+        /// <b>Not a failure</b>, and never reported as one: connect waits, connection-failed events and health checks
+        /// all skip it. A server that was dialled and then lost is not deferred.
+        /// </remarks>
+        internal bool IsDeferred
+            => Multiplexer.RawConfig.ConnectMode is ConnectMode.OnDemand
+            && (Multiplexer.ConnectionsIfCreated is not { } core || core.IsDeferred(EndPoint));
 
         /// <summary>
         /// Whether the subscription side of this endpoint is as connected as it needs to be: subscriptions are not
@@ -544,6 +561,16 @@ namespace StackExchange.Redis
                 }
                 Primary = primary;
                 Replicas = replicas?.ToArray() ?? Array.Empty<ServerEndPoint>();
+
+                // a node we have not dialled has not described itself, so its type and role would otherwise
+                // stay at their defaults (standalone, primary); the cluster's own view of it is the best we have.
+                // Written to the fields directly: the setters would ask for a reconfigure, and this runs inside one
+                if (IsDeferred)
+                {
+                    serverType = ServerType.Cluster;
+                    isReplica = thisNode.IsReplica;
+                    ClearMemoized();
+                }
             }
         }
 

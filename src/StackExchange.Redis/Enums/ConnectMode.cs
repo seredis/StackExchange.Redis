@@ -1,49 +1,40 @@
-namespace StackExchange.Redis
+﻿namespace StackExchange.Redis
 {
     /// <summary>
-    /// How eagerly connections to the configured endpoints are opened.
+    /// Which servers are dialled while connecting, and which are left until a command needs them.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// <b>This is a genuine trade rather than a default with a workaround.</b> A caller who places keys
-    /// deliberately - hash tags, a shard per tenant, a keyspace partitioned on purpose - touches a small
-    /// and known part of a large deployment, and opening a socket to every node of it is cost with no
-    /// return. A caller treating the keyspace as opaque reaches everything eventually, so opening
-    /// everything up front costs them nothing and answers every question immediately.
-    /// </para>
-    /// <para>
-    /// The questions in play are the ones answered WITHOUT sending a command: whether the client is
-    /// connected, and which endpoint serves a given key. A client that has not dialled cannot answer them
-    /// from observation, only from configuration.
-    /// </para>
+    /// Set through <see cref="ConfigurationOptions.ConnectMode"/>, or <c>connectMode=</c> in a configuration string.
     /// </remarks>
-    internal enum ConnectMode
+    public enum ConnectMode
     {
         /// <summary>
-        /// Open nothing until a command needs it.
+        /// Connect to every server while connecting. The default, and the historical behaviour.
         /// </summary>
-        /// <remarks>
-        /// Cheapest for a deployment far larger than the part of it this client uses; in exchange,
-        /// questions asked before the first command are answered from configuration rather than from a
-        /// connection.
-        /// </remarks>
-        Lazy = 0,
+        Eager = 0,
 
         /// <summary>
-        /// Open one connection while connecting, and the rest on demand.
+        /// Connect to one configured server while connecting, and to any other server the first time a command
+        /// needs it.
         /// </summary>
         /// <remarks>
-        /// The middle, and usually the right one: the configured endpoints need no discovering, and a
-        /// single handshake describes the whole deployment - <c>CLUSTER SLOTS</c> names every node,
-        /// <c>ROLE</c> names the other side of a replication pair. So the topology is fully known having
-        /// opened one socket, and a hundred-node cluster still opens one.
+        /// <para>
+        /// Connecting still requires a working connection: the configured endpoints are tried in order until one
+        /// answers, so an unreachable server, a bad password or a TLS problem fails the connect as it does under
+        /// <see cref="Eager"/>. That one connection also describes the whole deployment, such as the cluster's
+        /// slot map and which servers are replicas, so commands are routed correctly from the first one.
+        /// </para>
+        /// <para>
+        /// This suits a client that only ever uses a small part of a large cluster, which is usually because
+        /// its keys share a hash tag (such as <c>{tenant}:orders</c>), placing them all in one slot. That
+        /// client connects only to the servers for that slot, instead of to every node of the cluster.
+        /// </para>
+        /// <para>
+        /// A server that has not been needed yet is not a failure: <see cref="IServer.IsConnected"/> reports
+        /// <see langword="false"/> for it, but it raises no connection-failed event and does not make a health
+        /// check unhealthy. The first command to each server waits for its connection to open.
+        /// </para>
         /// </remarks>
-        Discover = 1,
-
-        /// <summary>
-        /// Open a connection to every configured endpoint while connecting.
-        /// </summary>
-        /// <remarks>The historical behaviour, and the one a keyspace-opaque caller wants.</remarks>
-        Eager = 2,
+        OnDemand = 1,
     }
 }

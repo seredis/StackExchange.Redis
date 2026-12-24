@@ -955,3 +955,8 @@ static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetCommandAndK
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetKey(this StackExchange.Redis.Profiling.IProfiledCommand! command, out StackExchange.Redis.RedisKey key) -> bool
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetScript(this StackExchange.Redis.Profiling.IProfiledCommand! command, out string? script) -> bool
 StackExchange.Redis.ConnectionFailureType.PrimaryDemoted = 14 -> StackExchange.Redis.ConnectionFailureType
+StackExchange.Redis.ConfigurationOptions.ConnectMode.get -> StackExchange.Redis.ConnectMode
+StackExchange.Redis.ConfigurationOptions.ConnectMode.set -> void
+StackExchange.Redis.ConnectMode
+StackExchange.Redis.ConnectMode.Eager = 0 -> StackExchange.Redis.ConnectMode
+StackExchange.Redis.ConnectMode.OnDemand = 1 -> StackExchange.Redis.ConnectMode
