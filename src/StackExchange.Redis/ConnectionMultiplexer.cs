@@ -2290,7 +2290,7 @@ namespace StackExchange.Redis
                         // ...for those cases, we want to allow sending to any primary endpoint.
                         if (ServerSelectionStrategy.ServerType.HasSinglePrimary())
                         {
-                            var preferred = NominatePreferredPrimary(log, servers!, useTieBreakers, primaries);
+                            var preferred = NominatePreferredPrimary(log, servers!, useTieBreakers, primaries, RawConfig.ServiceName is null ? null : currentSentinelPrimaryEndPoint);
                             foreach (var primary in primaries)
                             {
                                 if (primary == preferred || primary.IsReplica)
@@ -2645,9 +2645,36 @@ namespace StackExchange.Redis
             }
         }
 
-        private static ServerEndPoint? NominatePreferredPrimary(ILogger? log, ServerEndPoint[] servers, bool useTieBreakers, List<ServerEndPoint> primaries)
+        /// <summary>
+        /// Chooses the one primary to write to when more than one node reports itself as a primary.
+        /// </summary>
+        /// <param name="log">The log to write the election to, if any.</param>
+        /// <param name="servers">Every server, for the tie-breaker votes.</param>
+        /// <param name="useTieBreakers">Whether the tie-breaker key was read.</param>
+        /// <param name="primaries">The servers that report themselves as primaries.</param>
+        /// <param name="sentinelPrimary">The primary sentinel last named, for a sentinel-managed connection.</param>
+        /// <remarks>
+        /// Sentinel's choice wins when it is one of the candidates. During a failover the old primary keeps answering
+        /// <c>role:master</c> until sentinel converts it, which can take several seconds after the new primary is named;
+        /// anything it acknowledges in that time is discarded when it becomes a replica (#2841). Sentinel is the
+        /// authority on which node that is, and the node's own claim is not. The node named must still report itself as
+        /// a primary, though: a stale answer naming a node that is now a replica is not followed.
+        /// </remarks>
+        private static ServerEndPoint? NominatePreferredPrimary(ILogger? log, ServerEndPoint[] servers, bool useTieBreakers, List<ServerEndPoint> primaries, EndPoint? sentinelPrimary = null)
         {
             log?.LogInformationElectionSummary();
+
+            if (primaries.Count > 1 && sentinelPrimary is not null)
+            {
+                foreach (var primary in primaries)
+                {
+                    if (Equals(primary.EndPoint, sentinelPrimary))
+                    {
+                        log?.LogInformationElectionElected(new(primary.EndPoint));
+                        return primary;
+                    }
+                }
+            }
 
             Dictionary<string, int>? uniques = null;
             if (useTieBreakers)

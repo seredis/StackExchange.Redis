@@ -19,7 +19,11 @@ var db = conn.GetDatabase();
 
 ## Failover
 
-You don't need to do anything when the primary changes. The client learns about a failover from sentinel's `+switch-master` announcement, from a reconnect poll when the connection to the primary drops, and from a periodic role check, which catches a primary demoted in place. It then moves writes to the new primary. Commands issued while it does so wait in the backlog and run once the new primary is connected (see `BacklogPolicy`). The [sentinel section of the configuration docs](Configuration#basic-configuration-strings) describes each signal in detail.
+You don't need to do anything when the primary changes. The client learns about a failover from sentinel's `+switch-master` announcement, from a reconnect poll when the connection to the primary drops, and from a periodic role check, which catches a primary demoted in place. It then moves writes to the new primary. Commands issued while it does so wait in the backlog and run once the new primary is connected (see `BacklogPolicy`).
+
+For a few seconds after a failover, the old primary can still report itself as a primary, until sentinel turns it into a replica of the new one. Writes go to the node sentinel named, not to whichever node claims the role: anything the old primary accepted in that window would be discarded when it is converted. A node sentinel names that already reports itself as a replica is not followed, so a stale answer from one sentinel cannot move writes onto a replica.
+
+The [sentinel section of the configuration docs](Configuration#basic-configuration-strings) describes each signal in detail.
 
 ## Reading from replicas
 
