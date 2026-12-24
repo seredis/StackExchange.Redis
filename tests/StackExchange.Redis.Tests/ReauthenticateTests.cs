@@ -48,14 +48,15 @@ public class ReauthenticateTests(ITestOutputHelper log)
         {
             if (request.Count > 0 && string.Equals(request.GetString(0), "auth", StringComparison.OrdinalIgnoreCase))
             {
-                Interlocked.Increment(ref _authCommands);
+                // the total LAST: tests wait for it and then read the others, so each of them must already be
+                // counted by the time the total moves (Interlocked is a full fence, so this order is what they see)
+                var isSubscriber = client.IsSubscriber;
                 _authsByClient.AddOrUpdate(client.Id, 1, static (_, n) => n + 1);
+                if (isSubscriber && !RejectAllAuth) Interlocked.Increment(ref _subscriberAuthCommands); // as before: not when refused outright
+                Interlocked.Increment(ref _authCommands);
+
                 if (RejectAllAuth) return TypedRedisValue.Error("ERR simulated AUTH failure");
-                if (client.IsSubscriber)
-                {
-                    Interlocked.Increment(ref _subscriberAuthCommands);
-                    if (RejectSubscriberAuth) return TypedRedisValue.Error("ERR simulated AUTH failure");
-                }
+                if (isSubscriber && RejectSubscriberAuth) return TypedRedisValue.Error("ERR simulated AUTH failure");
             }
             return base.Execute(client, in request);
         }
