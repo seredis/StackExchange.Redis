@@ -36,16 +36,15 @@ internal enum SubscriptionSharing : byte
 /// <item><description>full reply: Garnet 1.0.50 through 2.2 (no output-buffer limits at all), Dragonfly v1.15 through v2.1.</description></item>
 /// </list>
 /// <para>
-/// Redis changes this in redis/redis#16390, expected in Redis 9: for RESP3 clients only unsent push data counts against
-/// the <c>pubsub</c> limit, and replies count against <c>normal</c>. Unstable builds report <c>255.255.255</c> whether or
-/// not they include that change, so they do not qualify: an unstable server without it closes a shared connection on the
-/// first large reply (seen locally, against the test topology).
+/// Redis proposes changing this in redis/redis#16390: for RESP3 clients, only unsent push data would count against the
+/// <c>pubsub</c> limit, and replies against <c>normal</c>. That is not in any release yet, and the version it will ship in
+/// is not known, so no Redis version qualifies; once it ships, that version goes here. Guessing a version instead would
+/// share with a server that closes the connection on the first large reply.
 /// </para>
 /// </remarks>
 internal static class SubscriptionSharingPolicy
 {
-    private static readonly Version RedisMin = new(9, 0), DragonflyMin = new(1, 15);
-    private const int UnstableMajor = 255; // "255.255.255": a dev build, which may or may not have #16390
+    private static readonly Version DragonflyMin = new(1, 15);
 
     /// <summary>
     /// Whether the server identified by a RESP3 <c>HELLO</c> reply can share the interactive connection with pub/sub.
@@ -59,8 +58,8 @@ internal static class SubscriptionSharingPolicy
         if (!serverIsRedis) return false; // valkey, redict, etc: all still apply pubsub limits to replies
         switch (vendor)
         {
-            case null: // genuine Redis
-                return redisVersion is not null && redisVersion >= RedisMin && redisVersion.Major != UnstableMajor;
+            case null: // genuine Redis: no released version has redis/redis#16390 yet
+                return false;
             case ProductVariant.Garnet:
                 return true;
             case ProductVariant.Dragonfly:

@@ -14,7 +14,7 @@ namespace StackExchange.Redis.Tests;
 /// </summary>
 /// <remarks>
 /// Hence a dedicated subscription connection by default, even under RESP3, except with servers known to limit only push
-/// data (Redis 9+, per redis/redis#16390; Garnet; Dragonfly); sharing the interactive connection with any other server
+/// data (Garnet; Dragonfly; Redis once redis/redis#16390 ships); sharing the interactive connection with any other server
 /// is opt-in via <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>, and these tests pin both sides of that
 /// trade, plus whatever the default decides for the server under test. The oversized reply is an <c>MGET</c> of the same small value many times over: the
 /// whole reply is buffered (and checked against the limit) before any of it is written, so this needs only a
@@ -29,7 +29,7 @@ public class PubSubOutputBufferTests(ITestOutputHelper output) : TestBase(output
     public Task LargeReplyWithDedicatedSubscriptionConnection() => LargeReplyAsync(sharedSubscriptionConnection: false);
 
     [Fact]
-    public Task LargeReplyWithSharedSubscriptionConnection() => LargeReplyAsync(sharedSubscriptionConnection: true); // fatal under RESP3, before Redis 9
+    public Task LargeReplyWithSharedSubscriptionConnection() => LargeReplyAsync(sharedSubscriptionConnection: true); // fatal under RESP3 on every released Redis
 
     [Fact]
     public Task LargeReplyWithDefaultSubscriptionConnection() => LargeReplyAsync(sharedSubscriptionConnection: null); // decided by the server's HELLO
@@ -62,7 +62,7 @@ public class PubSubOutputBufferTests(ITestOutputHelper output) : TestBase(output
             var interactiveId = mux.GetConnectionId(server.EndPoint, ConnectionType.Interactive);
             Assert.NotNull(interactiveId);
 
-            // a shared connection is killed, unless the server limits only push data (Redis 9+, Garnet, Dragonfly)
+            // a shared connection is killed, unless the server limits only push data (Garnet, Dragonfly)
             if (endpoint.SharesSubscriptionConnection() && endpoint.ServerAllowsSharedSubscriptions != true)
             {
                 SetExpectedAmbientFailureCount(-1);
