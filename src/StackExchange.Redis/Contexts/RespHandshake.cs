@@ -20,6 +20,7 @@ namespace StackExchange.Redis
     /// <param name="roleFromHello">What <c>HELLO</c> said this server's role is, when it said.</param>
     /// <param name="clusterNodes">This node's own <c>CLUSTER NODES</c> text, when it answered one.</param>
     /// <param name="clusterSlots">The <c>CLUSTER SLOTS</c> view, when this connection asked for one.</param>
+    /// <param name="subscriptionSharingAllowed">Whether <c>HELLO</c> identified a server that can share this RESP3 connection with pub/sub; null when not RESP3, or no <c>HELLO</c>.</param>
     internal readonly struct RespHandshakeResult(
         RedisProtocol protocol,
         ServerType serverType,
@@ -28,8 +29,17 @@ namespace StackExchange.Redis
         long? connectionId = null,
         bool? roleFromHello = null,
         string? clusterNodes = null,
-        ClusterSlotsResult? clusterSlots = null)
+        ClusterSlotsResult? clusterSlots = null,
+        bool? subscriptionSharingAllowed = null)
     {
+        /// <summary>
+        /// Whether the server, as <c>HELLO</c> identified it, can carry pub/sub on this RESP3 connection without its
+        /// replies counting against the pub/sub output-buffer limit; null when the connection is not RESP3, or the
+        /// server did not answer <c>HELLO</c>. Only consulted when <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>
+        /// is not set; see <see cref="SubscriptionSharingPolicy"/>.
+        /// </summary>
+        internal bool? SubscriptionSharingAllowed { get; } = subscriptionSharingAllowed;
+
         /// <summary>The <c>CLUSTER SLOTS</c> view, when this connection was the one that asked.</summary>
         /// <remarks>
         /// <b>Carried out so <c>ServerEndPoint.ClusterTopology</c> can be set from it</b>, which
@@ -339,6 +349,7 @@ namespace StackExchange.Redis
 
             var protocol = RedisProtocol.Resp2;
             bool? roleFromHello = null;
+            bool? subscriptionSharingAllowed = null;
             var serverType = ServerType.Standalone;
             var knowServerType = false;
             var clusterInfoDeclined = false;
@@ -384,6 +395,15 @@ namespace StackExchange.Redis
 
                     version = hello.Version;
                     roleFromHello = hello.IsReplica;
+                    if (protocol >= RedisProtocol.Resp3)
+                    {
+                        subscriptionSharingAllowed = SubscriptionSharingPolicy.AllowsSharedConnection(
+                            hello.ServerIsRedis, hello.ServerIsRedis ? hello.Variant : null, hello.ProductVersion, hello.Version);
+                        if (server is not null && connectionType != ConnectionType.Subscription)
+                        {
+                            log?.LogInformationAutoConfiguredHelloSubscriptionSharing(new(server), subscriptionSharingAllowed.GetValueOrDefault());
+                        }
+                    }
 
                     // what HELLO said the product is, when it named a vendor (main #3279): "server" for a server that
                     // is not Redis, or a "{vendor}_version" field beside a Redis-compatible "version"
@@ -704,7 +724,7 @@ namespace StackExchange.Redis
             // ...and "cluster" is always known, whoever said it: it is only ever concluded from a server saying so or
             // from a slot map. "Standalone" is also the default, so that one needs HELLO behind it.
             knowServerType |= serverType == ServerType.Cluster;
-            return new RespHandshakeResult(protocol, serverType, version, knowServerType && discovers, connectionId, discovers ? roleFromHello : null, clusterNodes, slots);
+            return new RespHandshakeResult(protocol, serverType, version, knowServerType && discovers, connectionId, discovers ? roleFromHello : null, clusterNodes, slots, subscriptionSharingAllowed);
         }
 
         /// <summary>Whether the node this connection reaches is known to be a replica: what it said itself, else the topology.</summary>
@@ -1613,6 +1633,7 @@ namespace StackExchange.Redis
         /// <param name="variant">The product the reply named, when it named one other than plain Redis.</param>
         /// <param name="productVersion">That product's own version, when <paramref name="variant"/> is set.</param>
         /// <param name="unknownServer">A "server" value this library does not know, for logging; null otherwise.</param>
+        /// <param name="serverIsRedis">Whether "server" was "redis", or absent.</param>
         /// <remarks>
         /// A struct rather than a tuple: the library must not reference <c>System.ValueTuple</c>, which
         /// would add a facade dependency on the down-level targets - asserted by
@@ -1626,8 +1647,12 @@ namespace StackExchange.Redis
             long? connectionId = null,
             ProductVariant? variant = null,
             string? productVersion = null,
-            string? unknownServer = null)
+            string? unknownServer = null,
+            bool serverIsRedis = true)
         {
+            /// <summary>Whether <c>"server"</c> was <c>"redis"</c> (or absent): then <see cref="Version"/> is the Redis API version, and <see cref="Variant"/> came from a <c>{vendor}_version</c> field.</summary>
+            internal bool ServerIsRedis { get; } = serverIsRedis;
+
             /// <summary>What the reply said this connection's id is, when it said.</summary>
             internal long? ConnectionId { get; } = connectionId;
 
@@ -1807,7 +1832,7 @@ namespace StackExchange.Redis
                     productVersion = !string.IsNullOrWhiteSpace(vendorVersion) ? vendorVersion : versionText;
                 }
 
-                return new HelloReply(proto, mode, version, isReplica, connectionId, variant, productVersion, unknownServer);
+                return new HelloReply(proto, mode, version, isReplica, connectionId, variant, productVersion, unknownServer, serverIsRedis);
             }
         }
 

@@ -141,12 +141,29 @@ namespace StackExchange.Redis
         public bool IsSubscriberConnected => IsConnected && (SharesSubscriptionConnection() || SupportsSubscriptions);
 
         /// <summary>
-        /// Whether pub/sub shares the interactive connection: only under RESP3, and only when opted into via
-        /// <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>. Otherwise subscriptions get a dedicated
-        /// connection, as they always do under RESP2 - because the server classifies any connection with a live
-        /// subscription as a pub/sub client, applying the (much tighter) pub/sub output-buffer limits to it; see #3263.
+        /// Whether pub/sub shares the interactive connection: only under RESP3, and then by
+        /// <see cref="ConfigurationOptions.SubscriptionSharing"/> - explicitly, or (when
+        /// <see cref="ConfigurationOptions.SharedSubscriptionConnection"/> isn't set) by what the server's <c>HELLO</c> said it
+        /// is. Otherwise subscriptions get a dedicated connection, as they always do under RESP2, because most servers apply
+        /// the (much tighter) pub/sub output-buffer limits to everything sent on a subscribed connection; see #3263.
         /// </summary>
-        public bool SharesSubscriptionConnection() => Multiplexer.RawConfig.SharedSubscriptionConnection && KnowOrAssumeResp3();
+        /// <remarks>
+        /// Before the handshake has answered, this is the <em>expectation</em>, as <see cref="KnowOrAssumeResp3"/> is: left to
+        /// the server, it expects to share, so nothing dials a dedicated connection early; if <c>HELLO</c> then says no,
+        /// the handshake dials one, as it does for a RESP2 downgrade.
+        /// </remarks>
+        public bool SharesSubscriptionConnection() => Multiplexer.RawConfig.SubscriptionSharing switch
+        {
+            SubscriptionSharing.Always => KnowOrAssumeResp3(),
+            SubscriptionSharing.Auto => Multiplexer.ConnectionsIfCreated?.KnownToShareSubscriptions(EndPoint) ?? KnowOrAssumeResp3(),
+            _ => false,
+        };
+
+        /// <summary>
+        /// Whether this server, as its <c>HELLO</c> identified it, limits only push data on a subscribed connection, so can
+        /// share it with pub/sub (<see cref="SubscriptionSharingPolicy"/>); null until the handshake has answered.
+        /// </summary>
+        internal bool? ServerAllowsSharedSubscriptions => Multiplexer.ConnectionsIfCreated?.ServerAllowsSharedSubscriptions(EndPoint);
 
         public bool KnowOrAssumeResp3()
         {
