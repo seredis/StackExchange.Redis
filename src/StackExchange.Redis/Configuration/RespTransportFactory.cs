@@ -596,14 +596,20 @@ namespace StackExchange.Redis
             using (var grace = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 var delay = Task.Delay(Math.Max(1, connectTimeoutMilliseconds / 2), grace.Token);
-                if (await Task.WhenAny(lookup, delay).ConfigureAwait(false) == lookup)
+                var first = await Task.WhenAny(lookup, delay).ConfigureAwait(false);
+
+                // cancelled is cancelled, whichever finished first: a lookup that observes the token can complete
+                // (cancelled, or with an answer) at the same moment, and neither its answer nor a fallback should win
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    _ = lookup.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                if (first == lookup)
                 {
                     grace.Cancel();
                     if (lookup.Status == TaskStatus.RanToCompletion && lookup.Result is { Length: > 0 } answered) return answered;
-                }
-                else
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
                 }
             }
 

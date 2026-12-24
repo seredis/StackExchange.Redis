@@ -92,14 +92,22 @@ public class LastGoodAddressTests(ITestOutputHelper output) : TestBase(output)
         await Assert.ThrowsAsync<SocketException>(() => RespTransportFactory.ResolveAsync(name, 5000, null, CancellationToken.None));
     }
 
-    [Fact]
-    public async Task ACancelledAttemptIsCancelledNotFallenBack()
+    // both shapes of lookup: one that throws when cancelled (as Dns does), and one that completes with an answer at
+    // the moment of cancellation; either way the attempt reports cancellation, never the answer or the fallback
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelledAttemptIsCancelledNotFallenBack(bool lookupThrows)
     {
-        var name = Remember(nameof(ACancelledAttemptIsCancelledNotFallenBack));
-        using var _ = Resolve(name, ct => Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => new[] { Moved }));
-        using var cts = new CancellationTokenSource(100);
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RespTransportFactory.ResolveAsync(name, 10000, null, cts.Token));
+        var name = Remember(nameof(ACancelledAttemptIsCancelledNotFallenBack) + lookupThrows);
+        using var _ = Resolve(name, lookupThrows
+            ? async ct => { await Task.Delay(Timeout.Infinite, ct); return [Moved]; }
+            : ct => Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => new[] { Moved }, TaskScheduler.Default));
+        for (int i = 0; i < 20; i++)
+        {
+            using var cts = new CancellationTokenSource(10);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RespTransportFactory.ResolveAsync(name, 10000, null, cts.Token));
+        }
     }
 
     // end to end, against the real server: connected by name, then the name goes dark and the connection drops
