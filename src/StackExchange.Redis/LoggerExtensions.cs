@@ -729,6 +729,12 @@ internal static partial class LoggerExtensions
     internal static partial void LogInformationLeaveReadOnlyModeFailed(this ILogger logger, Exception exception, EndPointLogValue endPoint, string errorMessage);
 
     [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 147,
+        Message = "{EndPoint} was demoted to a replica and no primary is known; reconnecting to look its host name up again")]
+    internal static partial void LogInformationRedialDemotedPrimary(this ILogger logger, EndPointLogValue endPoint);
+
+    [LoggerMessage(
         Level = LogLevel.Error,
         EventId = 93,
         Message = "{BridgeName}: Connect failed: {ErrorMessage}")]

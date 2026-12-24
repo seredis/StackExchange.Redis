@@ -954,3 +954,4 @@ StackExchange.Redis.Profiling.ProfiledCommandExtensions
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetCommandAndKey(this StackExchange.Redis.Profiling.IProfiledCommand! command, out string? commandAndKey) -> bool
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetKey(this StackExchange.Redis.Profiling.IProfiledCommand! command, out StackExchange.Redis.RedisKey key) -> bool
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetScript(this StackExchange.Redis.Profiling.IProfiledCommand! command, out string? script) -> bool
+StackExchange.Redis.ConnectionFailureType.PrimaryDemoted = 14 -> StackExchange.Redis.ConnectionFailureType
