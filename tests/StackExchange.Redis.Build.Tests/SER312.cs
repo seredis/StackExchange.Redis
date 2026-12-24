@@ -15,7 +15,7 @@ namespace StackExchange.Redis.Build.Tests;
 public class SER312 : Verifier<LuaScriptAnalyzer>
 {
     [Fact]
-    public Task ASyntaxErrorInScriptEvaluate_IsAnError() => VerifyAsync(
+    public Task ASyntaxErrorInScriptEvaluate_IsAWarning() => VerifyAsync(
         """
         using StackExchange.Redis;
         class C
@@ -23,7 +23,7 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
             public void M(IDatabase db) => db.ScriptEvaluate({|#0:"return redis.call('get', KEYS[1]"|});
         }
         """,
-        Diagnostic("SER312", DiagnosticSeverity.Error).WithLocation(0).WithArguments(1, "')' expected near '<eof>'"));
+        Diagnostic("SER312", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(1, "')' expected near '<eof>'"));
 
     [Fact]
     public Task AValidScript_IsNotFlagged() => VerifyAsync(
@@ -47,7 +47,7 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
         """);
 
     [Fact]
-    public Task ATypo_IsAWarning() => VerifyAsync(
+    public Task ATypo_IsASuggestion() => VerifyAsync(
         """
         using StackExchange.Redis;
         class C
@@ -55,10 +55,10 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
             public void M(IDatabase db) => db.ScriptEvaluate({|#0:"return reids.call('get', KEYS[1])"|});
         }
         """,
-        Diagnostic("SER313").WithLocation(0).WithArguments("reids", 1));
+        Diagnostic("SER313", DiagnosticSeverity.Info).WithLocation(0).WithArguments("reids", 1));
 
     [Fact]
-    public Task AnAssignmentWithoutLocal_IsAWarning() => VerifyAsync(
+    public Task AnAssignmentWithoutLocal_IsASuggestion() => VerifyAsync(
         """
         using StackExchange.Redis;
         class C
@@ -66,7 +66,7 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
             public void M(IDatabase db) => db.ScriptEvaluate({|#0:"total = 0 return total"|});
         }
         """,
-        Diagnostic("SER314").WithLocation(0).WithArguments("total", 1));
+        Diagnostic("SER314", DiagnosticSeverity.Info).WithLocation(0).WithArguments("total", 1));
 
     [Fact]
     public Task TheErrorLandsOnItsLine_InARawString() => VerifyAsync(
@@ -80,7 +80,7 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
                 """);
         }
         """",
-        Diagnostic("SER312", DiagnosticSeverity.Error).WithLocation(0).WithArguments(2, "'end' expected near '<eof>'"));
+        Diagnostic("SER312", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(2, "'end' expected near '<eof>'"));
 
     [Fact]
     public Task PrepareUnderstandsAtNames() => VerifyAsync(
@@ -101,7 +101,7 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
             public LuaScript M() => LuaScript.Prepare({|#0:"redis.call('set', @key, @value"|});
         }
         """,
-        Diagnostic("SER312", DiagnosticSeverity.Error).WithLocation(0).WithArguments(1, "')' expected near '<eof>'"));
+        Diagnostic("SER312", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(1, "')' expected near '<eof>'"));
 
     [Fact]
     public Task AtNamesOutsidePrepare_AreSyntaxErrors() => VerifyAsync(
@@ -112,7 +112,7 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
             public void M(IDatabase db) => db.ScriptEvaluate({|#0:"return @value"|});
         }
         """,
-        Diagnostic("SER312", DiagnosticSeverity.Error).WithLocation(0).WithArguments(1, "unexpected symbol '@'"));
+        Diagnostic("SER312", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(1, "unexpected symbol '@'"));
 
     [Fact]
     public Task ScriptLoadIsChecked() => VerifyAsync(
@@ -123,7 +123,7 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
             public byte[] M(IServer server) => server.ScriptLoad({|#0:"return 1 +"|});
         }
         """,
-        Diagnostic("SER312", DiagnosticSeverity.Error).WithLocation(0).WithArguments(1, "unexpected symbol near '<eof>'"));
+        Diagnostic("SER312", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(1, "unexpected symbol near '<eof>'"));
 
     [Fact]
     public Task TheCommandGroupIsChecked() => VerifyAsync(
@@ -135,7 +135,7 @@ public class SER312 : Verifier<LuaScriptAnalyzer>
             public async Task M(IDatabase db) => await db.Scripts.EvaluateReadOnlyAsync({|#0:"return redis.call('get', KEYS[1]"|}, default, default);
         }
         """,
-        Diagnostic("SER312", DiagnosticSeverity.Error).WithLocation(0).WithArguments(1, "')' expected near '<eof>'"));
+        Diagnostic("SER312", DiagnosticSeverity.Warning).WithLocation(0).WithArguments(1, "')' expected near '<eof>'"));
 
     [Fact]
     public Task WithoutTheLibrary_NothingHappens() => VerifyWithoutLibraryAsync(

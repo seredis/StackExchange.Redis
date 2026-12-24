@@ -150,6 +150,13 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
             if (named.Key == "Handler") handlerType = named.Value.Value as ITypeSymbol;
         }
 
+        // a script with a "#!lua" line is treated as writing unless it says otherwise, and the server refuses to run
+        // it with EVAL_RO / EVALSHA_RO: every call would fail
+        if (readOnly && script.StartsWith("#!", StringComparison.Ordinal) && !DeclaresNoWrites(script))
+        {
+            return Reject("it is ReadOnly, but its '#!lua' line does not declare 'flags=no-writes', so the server would refuse every call; add 'flags=no-writes' to that line");
+        }
+
         // the receiver
         var receiver = method.Parameters[0];
         ReceiverKind receiverKind;
@@ -291,6 +298,24 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
         return null;
     }
 
+    private const string TooLarge = "throw new global::System.ArgumentOutOfRangeException(nameof({0}), {0}, \"A script receives numbers as Lua numbers, which are doubles: integers beyond 2^53 would be rounded. Pass a value this large as a string or RedisValue, and use it as a string in the script.\")";
+
+    private static bool DeclaresNoWrites(string script)
+    {
+        int end = script.IndexOf('\n');
+        var shebang = end < 0 ? script : script.Substring(0, end);
+        foreach (var token in shebang.Split([' ', '\t', '\r'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.StartsWith("flags=", StringComparison.Ordinal)
+                && token.Substring("flags=".Length).Split(',').Contains("no-writes"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static (LuaParameterKind Kind, string Conversion)? Classify(ITypeSymbol type)
     {
         const string Value = "(" + Ns + "RedisValue)";
@@ -302,11 +327,16 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
             case SpecialType.System_String: return (LuaParameterKind.Value, "({0} is null ? " + Ns + "RedisValue.Null : new " + Ns + "RedisValue({0}))");
             case SpecialType.System_Boolean: return (LuaParameterKind.Boolean, Value + "({0} ? 1 : 0)");
             case SpecialType.System_Int32:
-            case SpecialType.System_Int64:
             case SpecialType.System_UInt32:
-            case SpecialType.System_UInt64:
             case SpecialType.System_Double:
                 return (LuaParameterKind.Number, Value + "{0}");
+
+            // a Lua 5.1 number is a double, exact for integers only up to 2^53: refuse a larger value rather than
+            // let tonumber round it (a snowflake id or a tick count would arrive as a different number)
+            case SpecialType.System_Int64:
+                return (LuaParameterKind.Number, Value + "({0} is >= -9007199254740992L and <= 9007199254740992L ? {0} : " + TooLarge + ")");
+            case SpecialType.System_UInt64:
+                return (LuaParameterKind.Number, Value + "({0} <= 9007199254740992UL ? {0} : " + TooLarge + ")");
             case SpecialType.System_Int16:
             case SpecialType.System_SByte:
             case SpecialType.System_Byte:
@@ -374,9 +404,9 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
         {
             var p = method.Parameters[i];
             if (i != 0) writer.Append(", ");
-            if (i == 0) writer.Append("this ");
-            if (p.IsParams) writer.Append("params ");
-            if (p.RefKind == RefKind.In) writer.Append("in ");
+
+            // the modifiers as written: this, params, in, scoped
+            foreach (var modifier in syntax.ParameterList.Parameters[i].Modifiers) writer.Append(modifier.Text).Append(' ');
             writer.Append(p.Type.ToDisplayString(fq)).Append(' ').Append(Identifier(p.Name));
         }
 

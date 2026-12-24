@@ -35,27 +35,31 @@ The script is plain Lua, with no `KEYS[1]` and no `@` placeholders. A name the s
 | Parameter type | Arrives in the script as |
 |---|---|
 | `RedisKey` | the key (sent in `KEYS`, so it routes the command and gets any key prefix) |
-| `string`, `RedisValue`, `byte[]` | a string |
-| `int`, `long`, `double` and the other numeric types | a number (`tonumber` is done for you) |
+| `string`, `RedisValue`, `byte[]` | a string; a `null` string arrives as `""`, not `nil` |
+| `int`, `long`, `double` and the other numeric types | a number (`tonumber` is done for you); see below for `long` and `ulong` |
 | `bool` | `true` or `false` |
 | `ReadOnlySpan<RedisKey>`, `RedisKey[]` | a Lua table of keys; at most one, and after any single keys |
-| `ReadOnlySpan<RedisValue>`, `RedisValue[]` | a Lua table of values; at most one, and after any single values |
+| `ReadOnlySpan<RedisValue>`, `RedisValue[]` | a Lua table of strings; at most one, and after any single values |
 | `CommandFlags`, `CancellationToken` | not sent: they apply to the call |
+
+Nullable value types (`int?`, `bool?`, ...) have no binding: there is no `nil` in `ARGV`, so decide in C# what a missing value means.
+
+**Lua numbers are doubles.** Lua 5.1 holds integers exactly only up to 2<sup>53</sup>, so `tonumber` would round a larger `long`, such as a snowflake id or a tick count, to a different number without saying so. A `long` or `ulong` parameter is checked instead: a value beyond ±2<sup>53</sup> throws `ArgumentOutOfRangeException` before anything is sent. To pass such a value exactly, declare the parameter as `string` or `RedisValue` and use it as a string in the script: `redis.call` accepts it as it is.
 
 The `this` parameter is what the script runs against: `IDatabase`, any other database target (`RespDatabaseContext`, `RespBatch`, `RespTransaction`), or `RedisScripts` itself (`db.Scripts`). The return type is `ValueTask` for a script whose reply you don't need, or `ValueTask<T>` for `long`, `long?`, `double`, `bool`, `string?`, `RedisValue` or `RespResult`. For anything else, write an `IRespHandler<T>` and name it with `Handler = typeof(...)`.
 
-`ReadOnly = true` sends the script as `EVALSHA_RO` (Redis 7.0 and later), which may run on a replica and is retried as a read.
+`ReadOnly = true` sends the script as `EVALSHA_RO` (Redis 7.0 and later), which may run on a replica and is retried as a read. A script that starts with a `#!lua` line must then declare `flags=no-writes` on it, because the server treats a script with that line as writing unless it says otherwise, and refuses it as `EVALSHA_RO`; the build reports the missing flag ([SER352](rules/SER352)).
 
 What the build checks, so that these are compile errors rather than run-time ones:
 
 - the script's Lua syntax ([SER312](rules/SER312)), against the same Lua 5.1 grammar the server uses, reported on the script's own line;
-- a parameter the script never reads ([SER353](rules/SER353)), which is almost always a misspelling on one side;
+- a parameter the script never reads ([SER353](rules/SER353), a warning), which is almost always a misspelling on one side;
 - a name that is neither a local, a parameter nor something the server provides ([SER313](rules/SER313)), and an assignment that would create a global ([SER314](rules/SER314));
 - the declaration itself: a parameter or return type with no binding, the shape of the method, or a parameter that would hide a Lua global ([SER352](rules/SER352)).
 
 The script is sent the same way as the text form below: `EVALSHA`, with a `SCRIPT LOAD` in the same write the first time an endpoint sees it, and repaired transparently after `NOSCRIPT`. Binding adds one line of `local` declarations at the start of the script's first line, so line numbers in a server error still match the declaration. Generated methods need C# 12 or later.
 
-The same syntax and name checks ([SER312](rules/SER312), [SER313](rules/SER313), [SER314](rules/SER314)) also run on a script passed as a constant string to `ScriptEvaluate`, `ScriptLoad`, `LuaScript.Prepare` or `db.Scripts.EvaluateAsync`.
+The same syntax and name checks ([SER312](rules/SER312), [SER313](rules/SER313), [SER314](rules/SER314)) also run on a script passed as a constant string to `ScriptEvaluate`, `ScriptLoad`, `LuaScript.Prepare` or `db.Scripts.EvaluateAsync`, a step lower: a syntax error is a warning, and the name checks are suggestions. Those APIs built without them before 4.0, and a server whose Lua isn't 5.1, such as Garnet's, shouldn't break the build.
 
 Scripts as text
 ---

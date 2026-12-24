@@ -58,7 +58,8 @@ public static partial class Scripts
         CommandFlags flags,
         bool readOnly,
         IRespHandler<TResult> handler,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RespScript? declared = null)
     {
         if (script is null) throw new ArgumentNullException(nameof(script));
 
@@ -101,7 +102,7 @@ public static partial class Scripts
         if (registry is null)
         {
             // no registry: render the preamble afresh, which is correct and wasteful
-            var hash = Sha1Hex(script);
+            var hash = declared?.Hash ?? Sha1Hex(script);
             var fresh = context.Render($"{RedisCommand.SCRIPT}{RespLiterals.Load}{script.AsRedisValue()}");
             try
             {
@@ -122,7 +123,9 @@ public static partial class Scripts
             }
         }
 
-        var preamble = registry.GetPreamble(context, script, out var known, out var gate);
+        var preamble = declared is null
+            ? registry.GetPreamble(context, script, out var known, out var gate)
+            : registry.GetPreamble(context, declared, out known, out gate);
         var pending = SendPair(context, preamble, known, keys, args, flags, readOnly, gate, handler, out var request, cancellationToken);
         return Repairable(pending, request, context, script, keys.Length, flags, readOnly, handler, cancellationToken);
     }

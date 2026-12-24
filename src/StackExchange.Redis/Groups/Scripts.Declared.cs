@@ -91,6 +91,9 @@ namespace StackExchange.Redis
 
         /// <inheritdoc/>
         public override string ToString() => Hash;
+
+        /// <summary>The multiplexer's script-cache entry for this script, so a call skips looking the text up.</summary>
+        internal object? CachedEntry;
     }
 
     /// <content>
@@ -123,7 +126,7 @@ namespace StackExchange.Redis
         {
             if (script is null) throw new ArgumentNullException(nameof(script));
             if (handler is null) throw new ArgumentNullException(nameof(handler));
-            return Evaluate(scripts, script.Script, keys, args, flags, script.IsReadOnly, handler, cancellationToken);
+            return Evaluate(scripts, script.Script, keys, args, flags, script.IsReadOnly, handler, cancellationToken, script);
         }
 
         /// <summary>Run a script for its effect, discarding its reply.</summary>
@@ -144,7 +147,7 @@ namespace StackExchange.Redis
             CancellationToken cancellationToken = default)
         {
             if (script is null) throw new ArgumentNullException(nameof(script));
-            var pending = Evaluate(scripts, script.Script, keys, args, flags, script.IsReadOnly, IgnoreReply.Instance, cancellationToken);
+            var pending = Evaluate(scripts, script.Script, keys, args, flags, script.IsReadOnly, IgnoreReply.Instance, cancellationToken, script);
             if (pending.IsCompletedSuccessfully)
             {
                 _ = pending.Result;

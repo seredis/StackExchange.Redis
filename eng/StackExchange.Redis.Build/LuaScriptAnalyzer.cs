@@ -61,19 +61,23 @@ public sealed class LuaScriptAnalyzer : DiagnosticAnalyzer
             if (argument.Value.Syntax is not ExpressionSyntax expression) continue;
 
             bool atParameters = method.Name == "Prepare" && SymbolEqualityComparer.Default.Equals(method.ContainingType, luaScript);
+            // These APIs worked without any of this on 3.x, so a finding here is reported a step below the severity a
+            // [RedisScript] declaration gets: a false positive, or a server whose Lua is not 5.1 (Garnet), should not
+            // break a build on upgrading. A syntax error is a warning, and a name the server may not provide is a
+            // suggestion.
             foreach (var d in LuaBinder.Check(script, atParameters))
             {
                 var location = LuaLocations.Locate(expression, d.Line);
                 switch (d.Kind)
                 {
                     case LuaDiagnosticKind.SyntaxError:
-                        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.LuaSyntaxError, location, d.Line, d.Message));
+                        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.LuaSyntaxError, location, DiagnosticSeverity.Warning, null, null, d.Line, d.Message));
                         break;
                     case LuaDiagnosticKind.UnknownFreeName:
-                        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.LuaUnknownGlobal, location, d.Name, d.Line));
+                        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.LuaUnknownGlobal, location, DiagnosticSeverity.Info, null, null, d.Name, d.Line));
                         break;
                     case LuaDiagnosticKind.AssignsGlobal:
-                        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.LuaAssignsGlobal, location, d.Name, d.Line));
+                        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.LuaAssignsGlobal, location, DiagnosticSeverity.Info, null, null, d.Name, d.Line));
                         break;
                 }
             }

@@ -485,9 +485,9 @@ internal static class Diagnostics
         title: "Script parameter is never read",
         messageFormat: "Parameter '{0}' is never read by the script; a parameter binds to the name the script reads",
         category: BuildCategory,
-        defaultSeverity: DiagnosticSeverity.Error,
+        defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A [RedisScript] method's parameters bind to the names the script reads without declaring them. A parameter no such name matches would be sent and ignored, which usually means one of the two is misspelt.",
+        description: "A [RedisScript] method's parameters bind to the names the script reads without declaring them. A parameter no such name matches is sent and ignored, which usually means one of the two is misspelt. A key passed only to route the call to the right cluster node is the legitimate exception: suppress the warning for it.",
         helpLinkUri: HelpLink("SER353"));
 
     /// <summary>A <c>[RedisScript]</c> parameter that the script also declares.</summary>

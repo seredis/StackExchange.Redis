@@ -64,7 +64,8 @@ public class RedisScriptGenerator
         Assert.Contains("new(\"local key=KEYS[1]; local windowSeconds=tonumber(ARGV[1]); local limit=tonumber(ARGV[2]); local count = redis.call('INCR', key)\\n", generated);
 
         // the call: keys and values from the stack, the token passed through
-        Assert.Contains("[key], [(global::StackExchange.Redis.RedisValue)windowSeconds, (global::StackExchange.Redis.RedisValue)limit], global::StackExchange.Redis.Protocol.RespHandlers.Boolean, global::StackExchange.Redis.CommandFlags.None, cancellationToken);", generated);
+        Assert.Contains("[key], [(global::StackExchange.Redis.RedisValue)windowSeconds, (global::StackExchange.Redis.RedisValue)(limit is >= -9007199254740992L and <= 9007199254740992L ? limit : throw new global::System.ArgumentOutOfRangeException(nameof(limit), limit, ", generated);
+        Assert.Contains("], global::StackExchange.Redis.Protocol.RespHandlers.Boolean, global::StackExchange.Redis.CommandFlags.None, cancellationToken);", generated);
         Compiles(output);
     }
 
@@ -133,7 +134,7 @@ public class RedisScriptGenerator
     }
 
     [Fact]
-    public void AnUnreadParameterIsAnError()
+    public void AnUnreadParameterIsAWarning()
     {
         var (result, output) = Run(Usings + """
             public static partial class S
@@ -145,9 +146,93 @@ public class RedisScriptGenerator
 
         var d = Assert.Single(result.Diagnostics);
         Assert.Equal("SER353", d.Id);
-        Assert.Equal(DiagnosticSeverity.Error, d.Severity);
+        Assert.Equal(DiagnosticSeverity.Warning, d.Severity);
         Assert.Contains("'kee'", d.GetMessage());
-        Assert.Empty(result.GeneratedTrees);
+
+        // a warning, so the method is still implemented: a key passed only to route the call is legitimate
+        Assert.Single(result.GeneratedTrees);
+        Compiles(output);
+    }
+
+    [Theory]
+    [InlineData("#!lua\nreturn redis.call('GET', key)", true)]
+    [InlineData("#!lua flags=allow-oom\nreturn redis.call('GET', key)", true)]
+    [InlineData("#!lua flags=no-writes\nreturn redis.call('GET', key)", false)]
+    [InlineData("#!lua flags=allow-stale,no-writes\nreturn redis.call('GET', key)", false)]
+    [InlineData("return redis.call('GET', key)", false)]
+    public void ReadOnlyNeedsNoWritesInTheShebang(string script, bool refused)
+    {
+        var (result, output) = Run(Usings + $$""""
+            public static partial class S
+            {
+                [RedisScript("""
+                {{script.Replace("\n", "\n    ")}}
+                """, ReadOnly = true)]
+                public static partial ValueTask<RedisValue> Get(this IDatabase db, RedisKey key);
+            }
+            """");
+
+        if (refused)
+        {
+            var d = Assert.Single(result.Diagnostics);
+            Assert.Equal("SER352", d.Id);
+            Assert.Contains("flags=no-writes", d.GetMessage());
+        }
+        else
+        {
+            Assert.Empty(result.Diagnostics);
+            Compiles(output);
+        }
+    }
+
+    [Fact]
+    public void ValkeysServerAliasIsKnown()
+    {
+        var (result, output) = Run(Usings + """
+            public static partial class S
+            {
+                [RedisScript("return server.call('GET', key)")]
+                public static partial ValueTask<RedisValue> Get(this IDatabase db, RedisKey key);
+            }
+            """);
+
+        Assert.Empty(result.Diagnostics);
+        Compiles(output);
+    }
+
+    [Fact]
+    public void WideIntegersAreRangeChecked()
+    {
+        var (result, output) = Run(Usings + """
+            public static partial class S
+            {
+                [RedisScript("return a + b + c")]
+                public static partial ValueTask<long> Add(this IDatabase db, long a, ulong b, int c);
+            }
+            """);
+
+        Assert.Empty(result.Diagnostics);
+        Compiles(output);
+        var generated = Assert.Single(result.GeneratedTrees).ToString();
+        Assert.Contains("(a is >= -9007199254740992L and <= 9007199254740992L ? a : throw ", generated);
+        Assert.Contains("(b <= 9007199254740992UL ? b : throw ", generated);
+        Assert.Contains("(global::StackExchange.Redis.RedisValue)c", generated);
+    }
+
+    [Fact]
+    public void ParameterModifiersAreKept()
+    {
+        var (result, output) = Run(Usings + """
+            public static partial class S
+            {
+                [RedisScript("return #keys + n")]
+                public static partial ValueTask<long> Count(this IDatabase db, in int n, scoped ReadOnlySpan<RedisKey> keys);
+            }
+            """);
+
+        Assert.Empty(result.Diagnostics);
+        Compiles(output);
+        Assert.Contains("in int n, scoped global::System.ReadOnlySpan<global::StackExchange.Redis.RedisKey> keys)", Assert.Single(result.GeneratedTrees).ToString());
     }
 
     [Theory]
@@ -157,6 +242,7 @@ public class RedisScriptGenerator
     [InlineData("return redis.call('GET', KEYS[1]) .. tostring(key)", "SER356")]
     [InlineData("return reids.call('GET', key)", "SER313")]
     [InlineData("seen = 1 return redis.call('GET', key)", "SER314")]
+    [InlineData("print(key) return 1", "SER313")]
     public void ScriptProblemsAreReported(string script, string id)
     {
         var (result, _) = Run(Usings + $$""""

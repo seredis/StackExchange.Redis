@@ -23,7 +23,7 @@ SER312  | Usage    | Error    | LuaScriptAnalyzer, RedisScriptGenerator: a Lua s
 SER313  | Usage    | Warning  | LuaScriptAnalyzer, RedisScriptGenerator: a script reads a name that is not a local, a parameter or a server global
 SER314  | Usage    | Warning  | LuaScriptAnalyzer, RedisScriptGenerator: a script assigns to an undeclared name, which Redis refuses at run time
 SER352  | Build    | Error    | RedisScriptGenerator: a [RedisScript] declaration that cannot be implemented
-SER353  | Build    | Error    | RedisScriptGenerator: a [RedisScript] parameter the script never reads
+SER353  | Build    | Warning  | RedisScriptGenerator: a [RedisScript] parameter the script never reads
 SER354  | Build    | Error    | RedisScriptGenerator: a [RedisScript] parameter the script redeclares
 SER355  | Build    | Error    | RedisScriptGenerator: @name, LuaScript.Prepare's syntax, in a [RedisScript] body
 SER356  | Build    | Warning  | RedisScriptGenerator: a [RedisScript] body that reads KEYS or ARGV as well as bound parameters

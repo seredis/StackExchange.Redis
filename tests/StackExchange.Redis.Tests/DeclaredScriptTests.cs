@@ -82,6 +82,26 @@ public class DeclaredScriptTests(ITestOutputHelper output, SharedConnectionFixtu
         foreach (var server in conn.GetServers()) await server.ScriptFlushAsync();
         await db.PutAsync(key, "two", expire: true);
         Assert.Equal("two", await db.ReadAsync(key));
+
+        // the repair dropped the cached entry; the next call renders and loads afresh
+        await db.PutAsync(key, "three", expire: false);
+        Assert.Equal("three", await db.ReadAsync(key));
+    }
+
+    [Fact]
+    public async Task WideIntegersArriveExactlyOrNotAtAll()
+    {
+        await using var conn = Create(require: RedisFeatures.v7_0_0_rc1);
+        var db = conn.GetDatabase();
+
+        // a Lua number is a double: 2^53 is the largest integer every smaller one of which it holds exactly
+        const long Limit = 9007199254740992L;
+        Assert.Equal(Limit, await db.EchoAsync(Limit));
+        Assert.Equal(-Limit, await db.EchoAsync(-Limit));
+
+        // one more would be rounded by tonumber; it is refused before anything is sent
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => { _ = db.EchoAsync(Limit + 1); });
+        Assert.Equal("n", ex.ParamName);
     }
 }
 
@@ -109,6 +129,9 @@ internal static partial class DeclaredScripts
 
     [RedisScript("return redis.call('INCRBYFLOAT', key, by)")]
     public static partial ValueTask<double> AddFloatAsync(this RedisScripts scripts, RedisKey key, double by);
+
+    [RedisScript("return n", ReadOnly = true)]
+    public static partial ValueTask<long> EchoAsync(this IDatabase db, long n);
 
     [RedisScript("return redis.call('STRLEN', key) * factor", ReadOnly = true)]
     public static partial ValueTask<long> LengthTimesAsync(this IDatabase db, RedisKey key, int factor);

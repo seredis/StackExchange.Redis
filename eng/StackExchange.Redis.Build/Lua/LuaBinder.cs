@@ -23,13 +23,13 @@ internal enum LuaDiagnosticKind
     // errors
     SyntaxError,                // the lexer or parser refuses the body: SER312
     AtSyntax,                   // "@name", LuaScript.Prepare's syntax: SER355
-    ParameterNeverRead,         // SER353
     ParameterRedeclared,        // SER354
     ParameterNamedAfterGlobal,  // SER352
     ListNotLastOfKind,          // SER352
 
     // warnings
     UnknownFreeName,            // almost always a typo: SER313
+    ParameterNeverRead,         // SER353: usually a misspelling, but a key passed only to route the call is legitimate
     AssignsGlobal,              // Redis refuses to create globals at run time: SER314
     MixesKeysOrArgv,            // reads KEYS/ARGV directly as well as having bound parameters: SER356
 }
@@ -55,14 +55,18 @@ internal sealed class LuaBindResult(string? body, List<LuaDiagnostic> diagnostic
 /// </summary>
 internal static class LuaBinder
 {
-    /// <summary>The globals a Redis script sees (identical on Redis 7.4 and 8.12), plus older servers' extras.</summary>
+    /// <summary>
+    /// The globals a script sees: <c>_G</c> on Redis 7.4 and 8.12, plus <c>server</c>, Valkey's alias for <c>redis</c>
+    /// (Valkey 8 and later). Names some older servers exposed (<c>print</c>, <c>require</c>, ...) are left out: they
+    /// fail at run time on every current server.
+    /// </summary>
     public static readonly HashSet<string> KnownGlobals =
     [
         "ARGV", "KEYS", "_G", "_VERSION", "assert", "bit", "cjson", "cmsgpack", "collectgarbage", "coroutine", "error",
         "gcinfo", "getmetatable", "ipairs", "load", "loadstring", "math", "next", "os", "pairs", "pcall", "rawequal",
         "rawget", "rawset", "redis", "select", "setmetatable", "string", "struct", "table", "tonumber", "tostring",
         "type", "unpack", "xpcall",
-        "print", "dofile", "loadfile", "module", "require", "package", "debug", // older servers, or stripped since
+        "server",
     ];
 
     /// <summary>
