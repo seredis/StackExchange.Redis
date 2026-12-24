@@ -3019,6 +3019,9 @@ namespace StackExchange.Redis
             }
             DisposeAndClearServers();
 
+            // ...and let go of declared scripts: one may still hold this multiplexer's entry, from a static field
+            ScriptCache.Retire();
+
             // the core's connections are its own; nothing above closes them
             Interlocked.Exchange(ref _newCore, null)?.DisposeAsync().AsTask().ObserveErrors();
 
@@ -3059,6 +3062,9 @@ namespace StackExchange.Redis
             }
 
             DisposeAndClearServers();
+
+            // ...and let go of declared scripts: one may still hold this multiplexer's entry, from a static field
+            ScriptCache.Retire();
 
             // the core's connections are its own; nothing above closes them. Also missing here, which left
             // an asynchronously-disposed multiplexer holding its sockets open.

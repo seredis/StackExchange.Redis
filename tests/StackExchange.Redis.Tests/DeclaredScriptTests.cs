@@ -96,6 +96,47 @@ public class DeclaredScriptTests(ITestOutputHelper output, SharedConnectionFixtu
         => Assert.Throws<ArgumentOutOfRangeException>(() => new RespScript("return 1", declared));
 
     [Fact]
+    public async Task MultiplexersSharingAScriptEachLookItsTextUpOnce()
+    {
+        // the members of a connection group share the static RespScript; calling them alternately used to have each
+        // replace the other's entry on the script, so every call fell back to looking the text up
+        await using var a = Create(require: RedisFeatures.v7_0_0_rc1, shared: false);
+        await using var b = Create(require: RedisFeatures.v7_0_0_rc1, shared: false);
+        RedisKey key = Me();
+        var cacheA = ((ConnectionMultiplexer)a).ScriptCache;
+        var cacheB = ((ConnectionMultiplexer)b).ScriptCache;
+        long beforeA = cacheA.TextLookups, beforeB = cacheB.TextLookups;
+
+        for (int i = 0; i < 10; i++)
+        {
+            await a.GetDatabase().OverwriteAsync(key, i);
+            await b.GetDatabase().OverwriteAsync(key, i);
+        }
+
+        Assert.Equal(1, cacheA.TextLookups - beforeA);
+        Assert.Equal(1, cacheB.TextLookups - beforeB);
+        Assert.Equal("9", await a.GetDatabase().StringGetAsync(key));
+    }
+
+    [Fact]
+    public async Task AScriptOutlivesTheMultiplexerThatFirstRanIt()
+    {
+        RedisKey key = Me();
+        await using (var first = Create(require: RedisFeatures.v7_0_0_rc1, shared: false))
+        {
+            await first.GetDatabase().OverwriteAsync(key, "first");
+        }
+
+        // the first multiplexer is gone; the next one runs the script normally, and claims it in turn
+        await using var next = Create(require: RedisFeatures.v7_0_0_rc1, shared: false);
+        var cache = ((ConnectionMultiplexer)next).ScriptCache;
+        var before = cache.TextLookups;
+        for (int i = 0; i < 5; i++) await next.GetDatabase().OverwriteAsync(key, "next");
+        Assert.Equal(1, cache.TextLookups - before);
+        Assert.Equal("next", await next.GetDatabase().StringGetAsync(key));
+    }
+
+    [Fact]
     public async Task AReadOnlyScriptRuns()
     {
         await using var conn = Create(require: RedisFeatures.v7_0_0_rc1);

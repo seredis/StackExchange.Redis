@@ -80,6 +80,11 @@ namespace StackExchange.Redis
     /// <c>SCRIPT LOAD</c> on an endpoint not yet known to have the script, and repaired with <c>EVAL</c> if the
     /// server has forgotten it.
     /// </para>
+    /// <para>
+    /// <b>Create one per script, once</b>, typically in a static field, and share it: each multiplexer remembers the
+    /// instance, so after the first call it doesn't look the text up again. A new instance per call works, but is
+    /// looked up by text every time, and each instance is remembered.
+    /// </para>
     /// </remarks>
     [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
     public sealed class RespScript
@@ -118,7 +123,10 @@ namespace StackExchange.Redis
         /// <inheritdoc/>
         public override string ToString() => Hash;
 
-        /// <summary>The multiplexer's script-cache entry for this script, so a call skips looking the text up.</summary>
+        /// <summary>
+        /// The script-cache entry of the first multiplexer to run this script, so its calls skip looking the text up;
+        /// any other multiplexer keeps its entry in its own cache. See <c>RespScriptCache.Find</c>.
+        /// </summary>
         internal object? CachedEntry;
     }
 

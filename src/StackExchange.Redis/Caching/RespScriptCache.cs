@@ -39,11 +39,23 @@ namespace StackExchange.Redis.Caching
     {
         private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
+        /// <summary>
+        /// This cache's entries for declared scripts, keyed by the <see cref="RespScript"/> object rather than its text,
+        /// so finding one costs a reference hash however long the script is. Only for scripts whose own slot
+        /// (<see cref="RespScript.CachedEntry"/>) another cache claimed first.
+        /// </summary>
+        private readonly ConcurrentDictionary<RespScript, Entry> _declared = new(ByReference.Instance);
+
         /// <summary>The number of scripts whose rendering is held.</summary>
         public int Count => _entries.Count;
 
         /// <summary>Scripts rendered for the first time; compare with <see cref="Count"/> to see churn.</summary>
         public long Rendered => Volatile.Read(ref _rendered);
+
+        /// <summary>Lookups by script text: every call of the text API, and the first call of a declared script.</summary>
+        public long TextLookups => Volatile.Read(ref _textLookups);
+
+        private long _textLookups;
 
         /// <summary>
         /// The bytes held by cached renderings - exactly, because the arrays are exactly sized.
@@ -88,20 +100,62 @@ namespace StackExchange.Redis.Caching
         /// </summary>
         internal RespRequest GetPreamble(RespContext context, RespScript script, out string hash, out IRespPreambleGate gate)
         {
-            if (script.CachedEntry is not Entry entry || !ReferenceEquals(entry.Owner, this) || entry.Forgotten)
-            {
-                // a script shared by several multiplexers keeps whichever was last; each still finds its own entry here
-                entry = GetEntry(context, script.Script);
-                script.CachedEntry = entry;
-            }
-
+            var entry = Find(context, script);
             hash = entry.Hash;
             gate = entry.Gate;
             return entry.AsRequest();
         }
 
+        /// <summary>This cache's entry for a declared script, without hashing its text after the first call.</summary>
+        /// <remarks>
+        /// <para>
+        /// <b>Two levels, so that multiplexers sharing a script don't take turns.</b> The script's own slot holds the
+        /// entry of whichever cache claimed it first, and that cache finds it with a field read. It is not replaced
+        /// while its entry is live: replacing it on every miss meant two multiplexers calling alternately - the members
+        /// of a connection group - each missed every time and fell back to the text. Every other cache keeps its entry
+        /// in <see cref="_declared"/>, keyed by the script object.
+        /// </para>
+        /// <para>
+        /// The entries are per cache, not shared: the rendering depends on the command map, and being forgotten after a
+        /// <c>NOSCRIPT</c> is one multiplexer's business. A forgotten entry is found again by text, once.
+        /// </para>
+        /// </remarks>
+        private Entry Find(RespContext context, RespScript script)
+        {
+            var claimed = script.CachedEntry as Entry;
+            if (claimed is not null && ReferenceEquals(claimed.Owner, this) && !claimed.Forgotten) return claimed;
+
+            if (!_declared.TryGetValue(script, out var entry) || entry.Forgotten)
+            {
+                entry = GetEntry(context, script.Script);
+                _declared[script] = entry;
+            }
+
+            // the slot is free if nobody holds it, or its holder's entry is forgotten (or its multiplexer has gone,
+            // which forgets them all); a lost race just leaves this cache on the second level
+            if (claimed is null || claimed.Forgotten)
+            {
+                Interlocked.CompareExchange(ref script.CachedEntry, entry, claimed);
+            }
+
+            return entry;
+        }
+
+        /// <summary>Forget every entry, because the multiplexer has been disposed.</summary>
+        /// <remarks>
+        /// A declared script lives in a static field, so its slot would otherwise keep this cache, and everything it
+        /// rendered, alive for the life of the process; forgotten, the slot is free for the next cache to claim.
+        /// </remarks>
+        internal void Retire()
+        {
+            foreach (var pair in _entries) pair.Value.Forgotten = true;
+            _entries.Clear();
+            _declared.Clear();
+        }
+
         private Entry GetEntry(RespContext context, string script)
         {
+            Interlocked.Increment(ref _textLookups);
             if (!_entries.TryGetValue(script, out var entry))
             {
                 entry = Render(context, script);
@@ -157,6 +211,16 @@ namespace StackExchange.Redis.Caching
                 // the rent goes back immediately; what we keep is the copy
                 frame.Dispose();
             }
+        }
+
+        /// <summary>Reference identity, whatever the type says equality is; for keying by the script object.</summary>
+        private sealed class ByReference : System.Collections.Generic.IEqualityComparer<RespScript>
+        {
+            public static readonly ByReference Instance = new();
+
+            public bool Equals(RespScript? x, RespScript? y) => ReferenceEquals(x, y);
+
+            public int GetHashCode(RespScript obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
         }
 
         private sealed class Entry(RespScriptCache owner, string script, string hash, byte[] bytes, int argCount)
