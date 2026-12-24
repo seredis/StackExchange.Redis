@@ -10,11 +10,11 @@ method, and have a source generator write the other half:
 
 ```csharp
 [RedisScript("""
-    local i = tonumber(@count)
+    local i = count
     local res
-    math.randomseed(tonumber(@seed))
+    math.randomseed(seed)
     while (i > 0) do
-        res = redis.call('LPUSH', @key, math.random())
+        res = redis.call('LPUSH', key, math.random())
         i = i-1
     end
     return res
@@ -26,6 +26,10 @@ public static partial ValueTask<long> RandomPushAsync(this SomeContext ctx,
 The caller never sees `EVAL`, `EVALSHA`, `SCRIPT LOAD`, `NOSCRIPT`, `KEYS[n]` or `ARGV[n]`, and the
 generated code can do things a hand-written call can't, such as hashing at build time.
 
+The body is **plain Lua**: `count`, `seed` and `key` are ordinary free variables that the generator binds to the
+method's parameters. There is no `@` syntax; the script can be pasted into `redis-cli` or a Lua linter as it is,
+given the bindings.
+
 ---
 
 ## 1. Goals and non-goals
@@ -34,7 +38,9 @@ generated code can do things a hand-written call can't, such as hashing at build
 
 - One declaration gives a strongly-typed method that is correct by construction: argument order, key/arg
   split, `numkeys`, routing, read-only command choice and reply parsing are all derived, not hand-written.
-- Script parameters bound **by name**, checked at build time: an unknown or unused name is a build error.
+- Script parameters bound **by name, in plain Lua**, checked at build time: a parameter the body never reads, or
+  one the body redeclares, is a build error, and a free name that is neither a parameter nor a known global is a
+  warning.
 - The send path does no more work than a hand-written `EVALSHA`: no argument arrays, hash computed at build
   time, no per-call allocation beyond what the frame itself needs.
 - Keys always go through the same path as every other command (`AppendFormatted(RedisKey)`), so the
@@ -48,7 +54,8 @@ generated code can do things a hand-written call can't, such as hashing at build
 
 **Non-goals**
 
-- Parsing or validating Lua beyond what binding needs (§4). The server compiles it; we report its errors.
+- Parsing or validating Lua beyond what binding needs (§4): tokens plus scopes, enough to find free names, but no
+  expression tree and no type checking. The server compiles it; we report its errors.
 - Replacing the string-based `Scripts.EvaluateAsync`. That stays for dynamic scripts.
 - Managing server-side code outside the generated methods (a "functions admin" API is a separate topic).
 
@@ -112,23 +119,67 @@ parameters, in declaration order, are the keys; the rest, in order, are the argu
 check that against the deployed function; a mismatch shows up when it runs, as with any stored-procedure client.
 The variable-length list rules below apply to functions too. Everything else in this section is about scripts.
 
-**For scripts, `@name` in the body refers to the parameter `name`.** `@` is not a token in Lua, so outside string literals
-and comments an `@identifier` can't be anything else. The generator needs a minimal lexer, not a parser: it must
-skip
+**For scripts, a parameter is a free variable of the same name.** The body is plain Lua 5.1, the version both
+Redis and Valkey embed. A name the body reads without declaring it (no `local`, not a function parameter, not a
+loop variable) is *free*; a free name that matches a method parameter is that parameter. The generator binds it by
+adding a local at the start of the body:
 
-- short strings `'...'` and `"..."`, with backslash escapes;
-- long strings `[[...]]`, `[==[...]==]` (any level);
-- comments `--...` and long comments `--[[...]]` / `--[==[...]==]`.
+```lua
+local count=tonumber(ARGV[1]) local seed=tonumber(ARGV[2]) local key=KEYS[1] local i = count
+```
 
-Everything else is copied through; `@name` is rewritten. The rewrite is done at build time, so the hash of the
-rewritten body is a compile-time constant.
+That is, the bindings go **on the body's first line, with no newline after them**, so the line numbers in the
+server's error messages (`user_script:2: ...`) still match the declaration. If the body starts with a `#!lua`
+shebang, the bindings go at the start of line 2 instead: the shebang must be line 1, and anything before it is a
+compile error (both checked against Redis 7.4).
+
+Binding at the start is safe for the replication rules. `redis.replicate_commands()` (Redis 3.2 to 4.x, where
+effects replication was opt-in) must run before the script's first *write*, not on its first line: checked on 3.2
+and 4.0, a read before it is fine, and only a write before it makes it return `false` (silently, with verbatim
+replication). The bindings make no `redis.call` at all. On 5.0 and later effects replication is the default, and
+on 7.x the call is a no-op that returns `true`.
+
+**Why plain Lua rather than `@name`.** An earlier draft rewrote `@name` tokens, because `@` isn't Lua and a lexer
+alone can find them. But a body full of `@name` isn't Lua: editors, linters and `redis-cli` can't take it as it is,
+and the reader has to know a dialect. Free-name binding costs a scope-aware pass (below) instead of a lexer, and
+buys more than validity: a free name that is neither a parameter nor a global is almost certainly a typo, which
+`@name` could never report. Since everything happens at build time, there are no runtime surprises either way: a
+body that still contains `@name` is reported, with a code fix that removes the `@` (§4, diagnostics). The
+runtime `LuaScript.Prepare` keeps its `@name` syntax unchanged for existing callers.
+
+**How free names are found.** Tokens first (the lexer, §8), then a single pass over statements with a stack of
+scopes: `do`, `function`, `if`, `while`, `for` and `repeat` open one, `end` / `until` close it, and each `local`,
+function parameter and loop variable declares into the innermost. Every other name is resolved against the stack.
+No expression tree is built. The rules that matter, all standard Lua 5.1 scoping:
+
+- `local x = x`: the right-hand `x` is the outer one; a local is visible only after its statement. Likewise
+  `local a, b = b, a`.
+- `local function f` is visible inside its own body; `local f = function` is not.
+- In `repeat ... until cond`, `cond` sees the loop body's locals.
+- A `for` loop's variables are scoped to its body; its limits and iterator expressions are evaluated outside it.
+- Not variables: a name after `.` or `:`, and a key in a table constructor (`{abc = 1}`). But `{[abc] = 1}`,
+  `t[abc]` and `abc.x` all read `abc`.
+- `...` is not a name.
+
+This has an exact oracle for tests: `luac5.1 -l` lists every free-variable access as a `GETGLOBAL` / `SETGLOBAL`
+instruction, so the resolver can be checked against real Lua over a corpus (§8).
 
 **Which parameters are keys.** A `RedisKey` parameter is a key: it goes into `KEYS`, routes the command and is
 marked for cache invalidation. Everything else is an argument. A parameter of another type that is really a key
 (`string`, `byte[]`) is marked with an attribute, for example `[RedisKey] string name`, and converted.
 
-**Rewrite target.** For a fixed parameter list the positions are constants: the *i*-th key is `KEYS[i]` and the
-*j*-th argument is `ARGV[j]`, so `@key` becomes `KEYS[1]`, and so on.
+**Binding target.** For a fixed parameter list the positions are constants: the *i*-th key is `KEYS[i]` and the
+*j*-th argument is `ARGV[j]`. Each binding converts by the parameter's C# type, so the body sees a Lua value of the
+matching kind, not a string it must remember to convert:
+
+| C# type | Binding |
+|---|---|
+| `RedisKey` (or `[RedisKey]`) | `local key=KEYS[i]` |
+| `string`, `RedisValue`, `byte[]` | `local v=ARGV[j]` |
+| integer types, `double`, `float` | `local n=tonumber(ARGV[j])` (Lua 5.1 numbers are doubles: exact only up to 2^53) |
+| `bool` | `local b=ARGV[j]=='1'` |
+
+A body that needs the original text of a number can declare the parameter as `string`, or `RedisValue`, instead.
 
 ### Lists
 
@@ -155,21 +206,19 @@ only holds because nothing captures the arguments for later; the `NOSCRIPT` repa
   routes to any primary (or any node, when read-only), as `EVAL` does today.
 
 **On the Lua side**, the problem is that `KEYS` and `ARGV` are flat. A list has to become something the body can
-iterate, without the body knowing where it starts. `@items` for a list parameter rewrites to a local table, built
-in a generated prologue:
+iterate, without the body knowing where it starts. A list parameter binds to a local table of its own name, built
+by the bindings (shown on separate lines here for reading; generated, they share the first line):
 
 ```lua
--- generated prologue, ahead of the user's body
-local __items = {}
-for __i = 3, #ARGV do __items[#__items + 1] = ARGV[__i] end
+local items={} for __i=3,#ARGV do items[#items+1]=ARGV[__i] end
 -- the body then reads naturally
-for _, v in ipairs(@items) do ... end   -- @items is rewritten to __items
-local n = #@items
+for _, v in ipairs(items) do ... end
+local n = #items
 ```
 
 A loop, not `{ unpack(ARGV, 3) }`. `unpack` pushes every element onto the Lua stack, and on Redis 8.12
 `return #{unpack(ARGV, 2)}` fails with `too many results to unpack` somewhere between 100 and 8,000 elements,
-where the loop copied 49,999 elements without complaint (checked). The prologue is part of the rewritten body, so
+where the loop copied 49,999 elements without complaint (checked). The bindings are part of the rewritten body, so
 it is in the hash; it costs a copy proportional to the list, in a script that is about to touch every element
 anyway.
 
@@ -180,7 +229,7 @@ anyway.
    to the command. `KEYS` and `ARGV` hold exactly what the method declared, which is also what `MONITOR` and the
    slow log show.
 2. **Any number of lists, in any order.** The generator adds each list's length as a hidden leading argument
-   (`ARGV[1]` = length of the first list, and so on), and the prologue slices with them. All fixed positions are
+   (`ARGV[1]` = length of the first list, and so on), and the bindings slice with them. All fixed positions are
    still constants, just shifted by the number of hidden counts. It costs one small argument per list, and makes
    `ARGV` include values the caller didn't write.
 
@@ -189,12 +238,12 @@ or one of each kind) pays nothing and stays readable on the wire; a declaration 
 of a fixed parameter, gets the counts automatically. The generator knows which applies from the signature alone,
 so it is never a runtime decision.
 
-**Not proposed: encoding a list into one argument** (`cjson.encode` on our side, `cjson.decode(@items)` in the
+**Not proposed: encoding a list into one argument** (`cjson.encode` on our side, `cjson.decode(items)` in the
 script). It can't work for keys, which have to be real keys to route and to be invalidated, and for arguments it
 adds an encoding step for no gain over the flat form. A caller who wants structured data can pass a JSON string
 explicitly.
 
-**Functions** get the flattening but no prologue and no hidden counts, because the body isn't ours: lists are
+**Functions** get the flattening but no bindings and no hidden counts, because the body isn't ours: lists are
 appended in declaration order, and the deployed function has to know how to split them. More than one list of the
 same kind is a warning on a function declaration (the callee can't tell where one ends), unless the method also
 declares the lengths as ordinary parameters itself.
@@ -206,14 +255,18 @@ call sites (`SumAsync(key, 1, 2, 3)`). Open.
 
 | Case | Example |
 |---|---|
-| `@name` with no such parameter | `@cuont` |
-| parameter never referenced | `int seed` with no `@seed`, which is an error because it almost always means a typo |
+| parameter never read as a free name | `int seed` with no free `seed`, which is an error because it almost always means a typo |
+| parameter redeclared in the body | `local seed = 1`, a function parameter or a loop variable named `seed`. Shadowing is legal Lua, but then whether a given `seed` means the parameter depends on where it sits, which nobody reading the body will see |
+| parameter named after a Lua or Redis global | `redis`, `KEYS`, `ARGV`, `cjson`, `tonumber`, ... |
+| free name that is neither a parameter nor a known global (warning) | `cuont`. A warning, not an error, because the set of globals varies a little by server and version (`bit`, `struct`, `cmsgpack`, Valkey additions) |
+| `@name` in the body | the old syntax; a code fix removes the `@`. `@` isn't Lua, so the server would reject it anyway |
 | a list parameter of a type without a known count | `IEnumerable<RedisKey>`: materialise it first |
 | more than one list of the same kind on a **function** (warning) | the callee can't split them |
 | unterminated string or long bracket | the lexer can't tell code from text, so it refuses rather than guesses |
+| unbalanced block (`end` / `until` without an opener, or missing at the end) | the resolver can't place scopes, so it refuses rather than guesses |
 | `[RedisKey]` on a type that can't be a key | |
 | body is not a constant | the attribute argument must be a compile-time string |
-| a script that references `KEYS`/`ARGV` directly *and* uses `@names` (warning) | mixing makes the positions the reader sees wrong |
+| a script that reads `KEYS`/`ARGV` directly *and* has bound parameters (warning) | mixing makes the positions the reader sees wrong |
 
 An aside, in case generating function libraries is ever wanted as tooling (§7): a function's callback
 receives its keys and arguments as parameters, and `KEYS`/`ARGV` are not available as globals in functions, but
@@ -342,8 +395,15 @@ can't happen inside a transaction (unlike scripts, which send `EVAL` there for t
 
 The generator already ships to consumers (`eng/StackExchange.Redis.Build` is packed into `analyzers/dotnet/cs`),
 and `RespFragmentGenerator` is the precedent for a consumer-facing generator that emits code against public
-protocol types. The Lua lexer is small and self-contained, so it belongs in that project with its own unit tests
-(strings, long brackets of every level, comments, `@` inside each, unterminated forms).
+protocol types. The Lua lexer and the scope pass are small and self-contained, so they belong in that project with
+their own unit tests:
+
+- **Lexer:** short strings with escapes, long brackets of every level as strings and as comments, `..` / `...` /
+  `.5`, hex numbers and exponents, and the unterminated forms.
+- **Scopes:** each rule in §4's list, positive and negative, plus a corpus of real-world scripts. For the corpus
+  the expected free names come from `luac5.1 -l` (its `GETGLOBAL` / `SETGLOBAL` lines), produced once in a lua5.1
+  container and checked in, so the tests need no Lua at build time and the resolver is graded against Lua itself
+  rather than against tests written alongside it.
 
 ## 9. The general case: declared commands
 
@@ -405,7 +465,7 @@ partial ValueTask<long> CountAsync(this SomeContext ctx,
 `EVALSHA` is the same shape, plus the script-only provisioning and repair (§6). So the suggestion is to **build
 one generator for declared commands, and make `[RedisScript]` and `[RedisFunction]` specialisations of it**: the
 function attribute supplies the command and the leading literal; the script attribute adds the body, the
-`@name` rewrite and the provisioning. Lists (§4), key handling, reply handlers and the generated method shape are
+name binding and the provisioning. Lists (§4), key handling, reply handlers and the generated method shape are
 then defined once.
 
 **For external callers** this is the bigger prize. Today an ad-hoc or module command is `Execute(string, ...)`
@@ -442,11 +502,10 @@ are two cases to generalise from, rather than adding a second case to code writt
 
 1. The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
    `RespScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
-2. Lists (§4): layout 1 by default with hidden counts only when needed, or always one layout? `params`? Should
-   the prologue variable be exposed under the parameter's own name (`local items`), so the body could use `items`
-   without the `@`?
+2. Lists (§4): layout 1 by default with hidden counts only when needed, or always one layout? `params`?
 3. `RedisResult` as a supported reply type, or `RespResult` only?
-4. Unused script parameter as error vs warning.
+4. Unused script parameter as error vs warning. And whether `long` / `ulong` parameters should bind as numbers at
+   all, given doubles are exact only to 2^53, or as strings unless asked (§4, binding target).
 5. Should `Scripts.EvaluateAsync(string, ...)` move onto the same descriptor internally, so there is one path?
 6. The `IServer` function-administration surface (§7): method names and return shapes (`FUNCTION LIST` and
    `STATS` replies want types of their own), and the v4 context-surface equivalent.
@@ -457,7 +516,8 @@ are two cases to generalise from, rather than adding a second case to code writt
 
 1. The declared-command generator (§9), retargeted at v4's builder, proven on a sample of existing commands and on
    `FCALL`.
-2. The Lua lexer and `@name` rewrite, with tests. No runtime dependency, and it settles §4.
+2. The Lua lexer, the scope pass and the bindings, with tests and the `luac` corpus. No runtime dependency, and it
+   settles §4.
 3. The runtime descriptor and send path for scripts, reusing the existing gate and #3398's repair, called by hand.
 4. `[RedisScript]`, as a specialisation of step 1, against step 3.
 5. `[RedisFunction]`, as a specialisation of step 1: positional binding, `FCALL` / `FCALL_RO`, `FunctionNotFound`
