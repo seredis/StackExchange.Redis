@@ -1,8 +1,9 @@
 # Generated server-side code: scripts and functions
 
 **Exploratory notes: ideas, not decisions.** Nothing here is agreed or committed to. It sets out a shape,
-the facts it rests on (checked against a real server where marked), and the questions still open. No code
-yet; a spike would follow once the shape is agreed.
+the facts it rests on (checked against a real server where marked), and the questions still open. The binding
+layer (§4, and the lexer and resolver of §8) has a first spike, on branch `marc/lua-free-names-spike`; nothing else
+has code yet.
 
 The idea comes from the discussion on #3364. Rather than give callers lower-level knobs for scripts (a
 caller-built request frame, a caller-held hash), let them *declare* a server-side operation as a C#
@@ -54,8 +55,9 @@ given the bindings.
 
 **Non-goals**
 
-- Parsing or validating Lua beyond what binding needs (§4): tokens plus scopes, enough to find free names, but no
-  expression tree and no type checking. The server compiles it; we report its errors.
+- Understanding Lua beyond its grammar (§4): a walk of the Lua 5.1 grammar that finds scopes and free names, with no
+  expression tree and no type checking. Because the walk follows the grammar, it reports syntax errors too, and
+  matches `luac5.1` on them (§8); the server still compiles the body, and its errors are reported as now.
 - Replacing the string-based `Scripts.EvaluateAsync`. That stays for dynamic scripts.
 - Managing server-side code outside the generated methods (a "functions admin" API is a separate topic).
 
@@ -133,13 +135,18 @@ loop variable) is *free*; a free name that matches a method parameter is that pa
 adding a local at the start of the body:
 
 ```lua
-local count=tonumber(ARGV[1]) local seed=tonumber(ARGV[2]) local key=KEYS[1] local i = count
+local key=KEYS[1]; local count=tonumber(ARGV[1]); local seed=tonumber(ARGV[2]); local i = count
 ```
 
 That is, the bindings go **on the body's first line, with no newline after them**, so the line numbers in the
 server's error messages (`user_script:2: ...`) still match the declaration. If the body starts with a `#!lua`
 shebang, the bindings go at the start of line 2 instead: the shebang must be line 1, and anything before it is a
 compile error (both checked against Redis 7.4).
+
+**Each binding ends with `;`.** Without it, a body whose first statement starts with `(` is read as a call on the
+last binding's value: `local key=KEYS[1] (f)()` calls `KEYS[1]`. Lua 5.1 only reports that ambiguity when the `(` is
+on a later line, and keeping the bindings on line 1 removes the line break that would have caught it (checked on
+Redis 7.4 and 8.12, and Valkey 8: without the `;` the script fails, with it it runs).
 
 Binding at the start is safe for the replication rules. `redis.replicate_commands()` (Redis 3.2 to 4.x, where
 effects replication was opt-in) must run before the script's first *write*, not on its first line: checked on 3.2
@@ -149,16 +156,18 @@ on 7.x the call is a no-op that returns `true`.
 
 **Why plain Lua rather than `@name`.** An earlier draft rewrote `@name` tokens, because `@` isn't Lua and a lexer
 alone can find them. But a body full of `@name` isn't Lua: editors, linters and `redis-cli` can't take it as it is,
-and the reader has to know a dialect. Free-name binding costs a scope-aware pass (below) instead of a lexer, and
+and the reader has to know a dialect. Free-name binding costs a parse (below) instead of a lexer, and
 buys more than validity: a free name that is neither a parameter nor a global is almost certainly a typo, which
 `@name` could never report. Since everything happens at build time, there are no runtime surprises either way: a
 body that still contains `@name` is reported, with a code fix that removes the `@` (§4, diagnostics). The
 runtime `LuaScript.Prepare` keeps its `@name` syntax unchanged for existing callers.
 
-**How free names are found.** Tokens first (the lexer, §8), then a single pass over statements with a stack of
-scopes: `do`, `function`, `if`, `while`, `for` and `repeat` open one, `end` / `until` close it, and each `local`,
-function parameter and loop variable declares into the innermost. Every other name is resolved against the stack.
-No expression tree is built. The rules that matter, all standard Lua 5.1 scoping:
+**How free names are found.** Tokens first (the lexer, §8), then a recursive-descent walk of the Lua 5.1 grammar
+(as `lparser.c` has it) that keeps a stack of active locals and builds no tree. Tokens plus a scope stack aren't
+enough on their own, because where a local comes into scope depends on where its statement ends, and only parsing
+the expressions says that: in `local x = y z = 1` the `z = 1` is a second statement, with `x` in scope. Operator
+precedence doesn't affect which names an expression contains, so expressions are parsed flat. The rules that
+matter, all standard Lua 5.1 scoping:
 
 - `local x = x`: the right-hand `x` is the outer one; a local is visible only after its statement. Likewise
   `local a, b = b, a`.
@@ -168,6 +177,8 @@ No expression tree is built. The rules that matter, all standard Lua 5.1 scoping
 - Not variables: a name after `.` or `:`, and a key in a table constructor (`{abc = 1}`). But `{[abc] = 1}`,
   `t[abc]` and `abc.x` all read `abc`.
 - `...` is not a name.
+- Two locals nobody writes: `self`, in a method declared `function a:b()`, and `arg`, in any function that takes
+  `...` (`LUA_COMPAT_VARARG`, on in 5.1's default build and in Redis's). Outside such a function, `arg` is free.
 
 This has an exact oracle for tests: `luac5.1 -l` lists every free-variable access as a `GETGLOBAL` / `SETGLOBAL`
 instruction, so the resolver can be checked against real Lua over a corpus (§8).
@@ -261,15 +272,15 @@ call sites (`SumAsync(key, 1, 2, 3)`). Open.
 
 | Case | Example |
 |---|---|
-| parameter never read as a free name | `int seed` with no free `seed`, which is an error because it almost always means a typo |
+| parameter never read as a free name | `int seed` with no free `seed`, which is an error because it almost always means a typo. A parameter that is only ever assigned (`seed = 1`) counts as never read: its value is lost |
 | parameter redeclared in the body | `local seed = 1`, a function parameter or a loop variable named `seed`. Shadowing is legal Lua, but then whether a given `seed` means the parameter depends on where it sits, which nobody reading the body will see |
 | parameter named after a Lua or Redis global | `redis`, `KEYS`, `ARGV`, `cjson`, `tonumber`, ... |
-| free name that is neither a parameter nor a known global (warning) | `cuont`. A warning, not an error, because the set of globals varies a little by server and version (`bit`, `struct`, `cmsgpack`, Valkey additions) |
+| free name that is neither a parameter nor a known global (warning) | `cuont`. A warning, not an error, because the set of globals varies a little by server and version (`bit`, `struct`, `cmsgpack`, Valkey additions). The list should be taken from a real server, not from Lua's standard library: on Redis 7.4 and 8.12, `print` doesn't exist, while `load` and `loadstring` do |
+| assignment to a free name that isn't a parameter (warning) | `total = 1` without `local`. Redis refuses to create a global at run time, so this fails when it runs |
 | `@name` in the body | the old syntax; a code fix removes the `@`. `@` isn't Lua, so the server would reject it anyway |
 | a list parameter of a type without a known count | `IEnumerable<RedisKey>`: materialise it first |
 | more than one list of the same kind, or a list that isn't last of its kind | the list rule: positions must be constants |
-| unterminated string or long bracket | the lexer can't tell code from text, so it refuses rather than guesses |
-| unbalanced block (`end` / `until` without an opener, or missing at the end) | the resolver can't place scopes, so it refuses rather than guesses |
+| a Lua syntax error | anything `luac5.1` would refuse, reported at the same line (§8): an unterminated string, an unbalanced block, a malformed number, `break` outside a loop, a call whose `(` starts a new line, and so on. The server would refuse the body anyway; this reports it at build time, against the declaration |
 | `[RedisKey]` on a type that can't be a key | |
 | body is not a constant | the attribute argument must be a compile-time string |
 | a script that reads `KEYS`/`ARGV` directly *and* has bound parameters (warning) | mixing makes the positions the reader sees wrong |
@@ -464,11 +475,34 @@ protocol types. The Lua lexer and the scope pass are small and self-contained, s
 their own unit tests:
 
 - **Lexer:** short strings with escapes, long brackets of every level as strings and as comments, `..` / `...` /
-  `.5`, hex numbers and exponents, and the unterminated forms.
+  `.5`, hex numbers and exponents, and the unterminated forms. Line breaks in all four of Lua's forms (`\n`, `\r`,
+  `\r\n`, `\n\r`), including after a `\` in a string: C# source, and so a raw-string body, is often CRLF.
 - **Scopes:** each rule in §4's list, positive and negative, plus a corpus of real-world scripts. For the corpus
   the expected free names come from `luac5.1 -l` (its `GETGLOBAL` / `SETGLOBAL` lines), produced once in a lua5.1
   container and checked in, so the tests need no Lua at build time and the resolver is graded against Lua itself
   rather than against tests written alongside it.
+
+**What the spike found** (`marc/lua-free-names-spike`; about 400 lines for the lexer and resolver together):
+
+- The oracle is `eng/lua-oracle.cs`, a .NET file-based app that runs `luac5.1` in a container over a directory
+  and writes a `.globals` file next to each script.
+- The resolver's free names, with line numbers, match `luac5.1` on 182 scripts: hand-written cases for each rule
+  above, BullMQ's 136 production Redis scripts, and 41 general Lua files (Penlight and two small libraries). Two
+  planted scoping bugs fail 40 of them, so the comparison isn't vacuous.
+- **Syntax errors come almost free, and match.** On 4,914 mutated copies of that corpus (tokens deleted, inserted
+  or swapped; `luac5.1` refuses 2,871), we accept and refuse exactly the same scripts and report the same line.
+  Getting there took the checks a grammar walk doesn't give by itself: malformed numbers, `\ddd` escapes over 255,
+  `[[` nested in a level-0 long bracket (`LUA_COMPAT_LSTR`), `break` outside a loop, `...` outside a vararg
+  function, a call whose `(` is on a later line, assigning to `(a)`, and reporting a lexical error only when the
+  parser reaches it (Lua lexes on demand, so an earlier syntax error wins). Two differences are deliberate: an
+  unfinished long string is reported where it starts rather than at the end of the file, and an assignment's line
+  is its target's rather than its last expression's.
+- **Not checked:** the compiler's limits (200 locals or 60 upvalues in one function, nesting deeper than about 200
+  levels). A body that hits one fails on the server, not at build time.
+- One thing `luac` does that `EVAL` doesn't: it skips any first line starting with `#`. Only a `#!` line is accepted
+  by the server (Redis 7.0 and later), so the lexer follows the server.
+- Rewritten bodies run on Redis 7.4, Redis 8.12 and Valkey 8: every conversion, error line numbers with and without
+  a shebang, empty lists, a 50,000-element list, and the rounding above 2^53.
 
 ## 9. Considered, not proposed: general declared commands
 
@@ -516,11 +550,19 @@ are two cases to generalise from, rather than adding a second case to code writt
 7. Functions provisioned by us (§7, mode 2): wanted at all, and if so, the naming scheme and the clean-up call.
 8. Where the reply-shape handlers (§5) live so that a hand-written `SendAsync` can name them: generated per type in
    the caller's assembly, or a small set of generic ones in the library.
+9. Lua syntax errors as build errors or warnings. They agree with `luac5.1` on everything tested (§8), and the
+   server would refuse the body anyway, so an error seems right: by the rule in `Diagnostics.cs`, an error has to be
+   certain, and this is about as certain as a build check gets.
+10. The same check for scripts that aren't generated: a constant string passed to `Scripts.EvaluateAsync`,
+    `ScriptEvaluateAsync` or `LuaScript.Prepare` (after its `@name` tokens are blanked out) could get syntax errors,
+    and the typo warning for free names, from an analyzer, with no new API. Worth having on its own, and cheap once
+    §4 exists.
 
 ## 12. Suggested spike order
 
 1. The Lua lexer, the scope pass and the bindings, with tests and the `luac` corpus. No runtime dependency, and it
-   settles §4.
+   settles §4. **Spiked** (§8): it works, with the corrections now in §4 (a grammar walk rather than tokens and a
+   scope stack, and a `;` after each binding).
 2. The reply-shape handlers (§5), tested against the `CheckLuaResult` matrix on both protocols, usable from a
    hand-written `SendAsync`.
 3. The runtime descriptor and send path for scripts, reusing the existing gate and #3398's repair, called by hand.
