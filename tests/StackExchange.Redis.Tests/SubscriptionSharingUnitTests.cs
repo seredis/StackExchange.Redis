@@ -13,7 +13,7 @@ namespace StackExchange.Redis.Tests;
 /// <summary>
 /// When <see cref="ConfigurationOptions.SharedSubscriptionConnection"/> is not configured, whether RESP3 pub/sub shares
 /// the interactive connection is decided per server, from its <c>HELLO</c>: only servers that apply the pub/sub
-/// output-buffer limits to push data alone qualify (redis/redis#16390, expected in Redis 9; Garnet; Dragonfly), because
+/// output-buffer limits to push data alone qualify (Garnet; Dragonfly; not yet Redis, pending redis/redis#16390), because
 /// elsewhere a large reply on a subscribed connection gets it closed by the server (#3263).
 /// </summary>
 public class SubscriptionSharingUnitTests(ITestOutputHelper log)
@@ -22,7 +22,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
     public enum Shape
     {
         Redis8, // server => redis, version => 8.12.0
-        Redis9, // server => redis, version => 9.0.0 (assumed: redis/redis#16390 is expected to ship in 9)
+        RedisFuture, // server => redis, version => 99.0.0 (hypothetical later Redis: does not qualify until redis/redis#16390 ships)
         RedisUnstable, // server => redis, version => 255.255.255 (a dev build: may or may not have #16390)
         Valkey9, // server => valkey, version => 9.2.1
         Valkey72, // server => redis, version => 7.2.16 (no valkey_version in HELLO)
@@ -31,14 +31,13 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
         Dragonfly, // server => redis, version => 7.4.0, dragonfly_version => df-v1.30.0
     }
 
-    private static bool Qualifies(Shape shape) => shape is Shape.Redis9 or Shape.Garnet or Shape.Dragonfly;
+    private static bool Qualifies(Shape shape) => shape is Shape.Garnet or Shape.Dragonfly;
 
     [Theory]
     [InlineData(true, null, null, "8.12.0", false)]
     [InlineData(true, null, null, "8.99.99", false)]
-    [InlineData(true, null, null, "9.0.0", true)]
-    [InlineData(true, null, null, "9.2", true)]
-    [InlineData(true, null, null, "255.255.255", false)] // unstable: can't tell whether it has #16390
+    [InlineData(true, null, null, "99.0.0", false)] // no released Redis has redis/redis#16390 yet
+    [InlineData(true, null, null, "255.255.255", false)] // unstable build
     [InlineData(true, null, null, "6.3.4", false)] // KeyDB presents as redis 6.3.4
     [InlineData(true, null, null, "7.2.16", false)] // Valkey 7.2 presents as redis 7.2.16
     [InlineData(true, null, null, null, false)] // no usable version: no grounds to share
@@ -50,7 +49,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
     [InlineData(true, ProductVariant.Dragonfly, "df-v1.15.0", "6.2.11", true)]
     [InlineData(true, ProductVariant.Dragonfly, "df-v2.1", "7.4.0", true)]
     [InlineData(true, ProductVariant.Dragonfly, "nonsense", "7.4.0", false)]
-    [InlineData(true, ProductVariant.Memurai, "4.1.2", "9.0.0", false)] // vendor fork of a version we haven't measured
+    [InlineData(true, ProductVariant.Memurai, "4.1.2", "99.0.0", false)] // vendor fork of a version we haven't measured
     public void Policy(bool serverIsRedis, ProductVariant? vendor, string? vendorVersion, string? redisVersion, bool expected)
         => Assert.Equal(expected, SubscriptionSharingPolicy.AllowsSharedConnection(
             serverIsRedis, vendor, vendorVersion, redisVersion is null ? null : Version.Parse(redisVersion)));
@@ -110,7 +109,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
     /// </summary>
     [Theory]
     [InlineData(Shape.Redis8)]
-    [InlineData(Shape.Redis9)]
+    [InlineData(Shape.RedisFuture)]
     [InlineData(Shape.RedisUnstable)]
     [InlineData(Shape.Valkey9)]
     [InlineData(Shape.Valkey72)]
@@ -133,10 +132,10 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
     /// An explicit setting wins over what the server says, in both directions; and RESP2 never shares.
     /// </summary>
     [Theory]
-    [InlineData(Shape.Redis9, RedisProtocol.Resp3, false, false)]
+    [InlineData(Shape.Garnet, RedisProtocol.Resp3, false, false)]
     [InlineData(Shape.Redis8, RedisProtocol.Resp3, true, true)]
     [InlineData(Shape.Valkey9, RedisProtocol.Resp3, true, true)]
-    [InlineData(Shape.Redis9, RedisProtocol.Resp2, null, false)]
+    [InlineData(Shape.Dragonfly, RedisProtocol.Resp2, null, false)]
     [InlineData(Shape.Garnet, RedisProtocol.Resp2, null, false)]
     public async Task ExplicitSettingAndProtocol(Shape shape, RedisProtocol protocol, bool? configured, bool expectShared)
     {
@@ -155,7 +154,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
     [Fact]
     public async Task DowngradedHandshakeDoesNotShare()
     {
-        using var serverObj = new ShapedServer(log, Shape.Redis9) { MaxProtocolVersion = RedisProtocol.Resp2 };
+        using var serverObj = new ShapedServer(log, Shape.Garnet) { MaxProtocolVersion = RedisProtocol.Resp2 };
         var (conn, config) = await ConnectAsync(serverObj, RedisProtocol.Resp3, configured: null);
         await using var _ = conn;
 
@@ -171,7 +170,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
     /// </summary>
     [Theory]
     [InlineData(Shape.Redis8)]
-    [InlineData(Shape.Redis9)]
+    [InlineData(Shape.Garnet)]
     public async Task SubscriptionBeforeHandshakeLandsOnTheRightConnection(Shape shape)
     {
         using var serverObj = new ShapedServer(log, shape);
@@ -219,7 +218,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
     [Fact]
     public async Task FallsBackToDedicatedWhenAReconnectNoLongerQualifies()
     {
-        using var serverObj = new ShapedServer(log, Shape.Redis9);
+        using var serverObj = new ShapedServer(log, Shape.Garnet);
         var (conn, config) = await ConnectAsync(serverObj, RedisProtocol.Resp3, configured: null, allowSimulatedFailure: true);
         await using var _ = conn;
         await AssertShapeAsync(conn, serverObj, config, shared: true, configChannelSubscribed: true);
@@ -245,7 +244,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
         });
 
         // and it stays dedicated, even if the server qualifies again
-        serverObj.Shape = Shape.Redis9;
+        serverObj.Shape = Shape.Garnet;
         endpoint.SimulateConnectionFailure(SimulatedFailureType.All);
         await UntilAsync(() => serverObj.ClientCount == 2 && endpoint.IsSubscriberConnected && endpoint.IsConnected);
         Assert.False(endpoint.SharesSubscriptionConnection());
@@ -349,7 +348,7 @@ public class SubscriptionSharingUnitTests(ITestOutputHelper log)
         protected override string HelloVersionString => Shape switch
         {
             Shape.Redis8 => "8.12.0",
-            Shape.Redis9 => "9.0.0",
+            Shape.RedisFuture => "99.0.0",
             Shape.RedisUnstable => "255.255.255",
             Shape.Valkey9 => "9.2.1",
             Shape.Valkey72 => "7.2.16",

@@ -583,7 +583,7 @@ namespace StackExchange.Redis
         /// <para>
         /// When this is not set explicitly (and the <see cref="DefaultOptionsProvider"/> does not default it to <see langword="true"/>),
         /// the decision is made per server from its <c>HELLO</c> reply: the connection is shared only with servers known to limit
-        /// push data alone - Redis 9 and later, Garnet, and Dragonfly v1.15 and later - and other servers get a dedicated subscription
+        /// push data alone - Garnet, and Dragonfly v1.15 and later - and other servers get a dedicated subscription
         /// connection. Setting it to <see langword="true"/> shares with any RESP3 server; only do that if replies are known to be small,
         /// or the server's pub/sub output-buffer limits have been relaxed. Setting it to <see langword="false"/> never shares.
         /// </para>

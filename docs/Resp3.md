@@ -3,7 +3,7 @@
 RESP2 and RESP3 are evolutions of the Redis protocol, with RESP3 existing from Redis server version 6 onwards (v7.2+ for Redis Enterprise). The main differences are:
 
 1. RESP3 can carry out-of-band / "push" messages on a single connection, where-as RESP2 requires a separate connection for out-of-band (pub/sub) messages
-    - SE.Redis shares a single connection by default only with servers known to handle it safely (Redis 9+, Garnet, Dragonfly); elsewhere it still uses a separate
+    - SE.Redis shares a single connection by default only with servers known to handle it safely (Garnet, Dragonfly); elsewhere it still uses a separate
       pub/sub connection under RESP3, because of how those servers limit subscribed connections - see [Pub/sub connections](#pubsub-connections) below
 2. RESP3 supports *additional* out-of-band messages that cannot be expressed in RESP2, which allows advanced features such as "smart client handoffs" (also called
    "hitless upgrades"; a family of server maintenance notifications)
@@ -41,9 +41,10 @@ When `SharedSubscriptionConnection` is not set, the decision is made per server,
 
 | Server | Why |
 |---|---|
-| Redis 9 and later | for RESP3 clients, only unsent push data counts against the `pubsub` limit, and replies count against `normal` ([redis/redis#16390](https://github.com/redis/redis/pull/16390)) |
 | Garnet | has no output-buffer limits |
 | Dragonfly v1.15 and later | does not apply a `pubsub` limit to replies (measured from v1.15, the earliest version tested with RESP3) |
+
+Redis is not on the list yet. Every released version applies the `pubsub` limit to replies on a subscribed connection; [redis/redis#16390](https://github.com/redis/redis/pull/16390) proposes counting only push data against it, and Redis will be added here for the release that ships that change.
 
 Proxied deployments - [Azure Managed Redis](https://azure.microsoft.com/products/managed-redis), Redis Cloud, and Redis Enterprise (`defaults=enterprise`) - also
 keep a dedicated connection by default, whatever version they report: `HELLO` there describes the database behind the proxy, while the output-buffer limits that apply
