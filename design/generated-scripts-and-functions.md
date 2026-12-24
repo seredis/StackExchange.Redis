@@ -83,11 +83,11 @@ at most, and needs nothing from the binding layer.
 
 ```csharp
 // a script: provisioned by its body, called by its hash
-[RedisScript("<lua>", ReadOnly = true)]
+[RedisScript("<lua>", Retry = CommandFlags.CommandRetryReadOnly)]
 public static partial ValueTask<long> CountAsync(this SomeContext ctx, RedisKey key, CancellationToken cancellationToken = default);
 
 // a function: an opaque name, deployed by someone else; no body
-[RedisFunction("count", ReadOnly = true)]
+[RedisFunction("count", Retry = CommandFlags.CommandRetryReadOnly)]
 public static partial ValueTask<long> CountFnAsync(this SomeContext ctx, RedisKey key, long max, CancellationToken cancellationToken = default);
 ```
 
@@ -98,12 +98,16 @@ public static partial ValueTask<long> CountFnAsync(this SomeContext ctx, RedisKe
   blocking-context mechanism rather than a generated twin.
 - **`CancellationToken` is optional on the generated public method**, following the public surface's
   convention, but always passed through internally.
-- **Read-only** is a named argument on the attribute (`ReadOnly = true`), not
-  `System.ComponentModel.ReadOnlyAttribute`, which is about designers and property grids. It selects
-  `EVALSHA_RO` / `FCALL_RO` and the read-only retry category, exactly as `Scripts.EvaluateReadOnlyAsync` does
-  today (including the command-map fallback in `ForReadOnlyScript`). For a function it is a promise the server
-  checks: `FCALL_RO` against a function deployed without `no-writes` fails with an explicit error (§7), so a wrong
-  promise is caught, not acted on.
+- **What it does is a retry category** on the attribute (`Retry = CommandFlags.CommandRetry...`), rather than a
+  `ReadOnly` flag. Read-only is one rung of it: `CommandRetryReadOnly` selects `EVALSHA_RO` / `FCALL_RO`, exactly
+  as `Scripts.EvaluateReadOnlyAsync` does today (including the command-map fallback in `ForReadOnlyScript`). The
+  write rungs say what a retry policy may replay: `WriteChecked`, `WriteLastWins`, `WriteAccumulating` (the default,
+  as for `EVAL`) or `Never`. The generated method applies it with `flags.WithRetryCategory(...)`, so a caller's own
+  category still wins. The build accepts exactly one of those five, with no other flags; `Always`, `Connection`
+  and `ServerAdmin` promise more than a script can. Rungs are values, not bits, so a combination that happens to
+  equal a valid rung (`ReadOnly | WriteChecked` is `WriteChecked`) can't be told apart. For a function, read-only
+  is a promise the server checks: `FCALL_RO` against a function deployed without `no-writes` fails with an explicit
+  error (§7), so a wrong promise is caught, not acted on.
 
 ## 4. Binding
 

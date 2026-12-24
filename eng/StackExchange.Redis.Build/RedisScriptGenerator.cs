@@ -107,6 +107,21 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
         public string? Conversion => conversion;
     }
 
+    /// <summary>
+    /// The <c>CommandFlags</c> member for a script's declared retry category, or <see langword="null"/> if the value is
+    /// not exactly one of the categories a script may declare. Values from <c>CommandFlags</c>; the build project
+    /// cannot reference the library, and these are shipped public values, so they do not move.
+    /// </summary>
+    internal static string? RetryCategoryName(int value) => value switch
+    {
+        8 << 13 => "CommandRetryReadOnly",
+        12 << 13 => "CommandRetryWriteChecked",
+        16 << 13 => "CommandRetryWriteLastWins",
+        20 << 13 => "CommandRetryWriteAccumulating",
+        31 << 13 => "CommandRetryNever",
+        _ => null,
+    };
+
     private static ScriptMethod Transform(GeneratorAttributeSyntaxContext context, CancellationToken cancellationToken)
     {
         var diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
@@ -142,19 +157,33 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
             return Reject("the script must be a constant string");
         }
 
-        bool readOnly = false;
+        string? retry = null;
         ITypeSymbol? handlerType = null;
         foreach (var named in attribute.NamedArguments)
         {
-            if (named.Key == "ReadOnly" && named.Value.Value is bool b) readOnly = b;
+            if (named.Key == "Retry" && named.Value.Value is int category and not 0)
+            {
+                // one rung of the retry ladder, and nothing else: CommandFlags lets an attribute argument carry any
+                // combination, and a stray PreferReplica or FireAndForget here would be applied to every call
+                retry = RetryCategoryName(category);
+                if (retry is null)
+                {
+                    return Reject("its Retry must be exactly one of CommandFlags.CommandRetryReadOnly, CommandRetryWriteChecked, CommandRetryWriteLastWins, CommandRetryWriteAccumulating or CommandRetryNever, with no other flags; pass other flags when calling the method");
+                }
+
+                if (retry == "CommandRetryWriteAccumulating") retry = null; // the default; nothing to emit
+            }
+
             if (named.Key == "Handler") handlerType = named.Value.Value as ITypeSymbol;
         }
+
+        var readOnly = retry == "CommandRetryReadOnly";
 
         // a script with a "#!lua" line is treated as writing unless it says otherwise, and the server refuses to run
         // it with EVAL_RO / EVALSHA_RO: every call would fail
         if (readOnly && script.StartsWith("#!", StringComparison.Ordinal) && !DeclaresNoWrites(script))
         {
-            return Reject("it is ReadOnly, but its '#!lua' line does not declare 'flags=no-writes', so the server would refuse every call; add 'flags=no-writes' to that line");
+            return Reject("its Retry is CommandRetryReadOnly, but its '#!lua' line does not declare 'flags=no-writes', so the server would refuse every call; add 'flags=no-writes' to that line");
         }
 
         // the receiver
@@ -257,7 +286,7 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
 
         if (bind.Body is null) return new(diagnostics.ToImmutable(), null);
 
-        var code = Emit(method, syntax, receiver, receiverKind, args, bind.Body, readOnly, resultType, handler);
+        var code = Emit(method, syntax, receiver, receiverKind, args, bind.Body, retry, resultType, handler);
         return new(diagnostics.ToImmutable(), code);
     }
 
@@ -370,7 +399,7 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
         ReceiverKind receiverKind,
         List<Arg> args,
         string body,
-        bool readOnly,
+        string? retry,
         string? resultType,
         string? handler)
     {
@@ -395,7 +424,7 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
         // the script, once: a field per declaration, its name mangled with the location so overloads don't collide
         var field = $"__RedisScript_{method.Name}_{StableHash(syntax.SyntaxTree.FilePath, syntax.SpanStart):x8}";
         writer.Append("private static readonly ").Append(Ns).Append("RespScript ").Append(field).Append(" = new(")
-              .Append(Literal(body)).Append(readOnly ? ", readOnly: true" : "").Append(");").NewLine();
+              .Append(Literal(body)).Append(retry is null ? "" : ", retry: " + Ns + "CommandFlags." + retry).Append(");").NewLine();
 
         // the signature, as declared: modifiers, then each parameter without its default (the declaring part owns those)
         foreach (var modifier in syntax.Modifiers) writer.Append(modifier.Text).Append(' ');

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -46,6 +47,53 @@ public class DeclaredScriptTests(ITestOutputHelper output, SharedConnectionFixtu
         Assert.Equal(2.5, await db.Scripts.AddFloatAsync(key.Append("-f"), 2.5));
         Assert.Equal(3.75, await db.Scripts.AddFloatAsync(key.Append("-f"), 1.25));
     }
+
+    [Fact]
+    public async Task TheDeclaredRetryCategoryIsSentUnlessTheCallerChoosesOne()
+    {
+        await using var conn = Create(require: RedisFeatures.v7_0_0_rc1, shared: false);
+        var db = conn.GetDatabase();
+        RedisKey key = Me();
+        var profiler = conn.AddProfiler();
+
+        await db.OverwriteAsync(key, "a");
+        await db.OverwriteAsync(key, "b", CommandFlags.CommandRetryNever);
+        await db.ReadAsync(key);
+        Assert.Equal("b", await db.StringGetAsync(key));
+
+        var categories = profiler.FinishProfiling()
+            .Where(c => c.Command.StartsWith("EVAL", StringComparison.Ordinal))
+            .Select(c => (c.Command, Category: c.Flags & CommandFlags.CommandRetryNever))
+            .ToArray();
+        foreach (var c in categories) Log($"{c.Command}: {c.Category}");
+
+        Assert.Equal(3, categories.Length);
+        Assert.Equal(CommandFlags.CommandRetryWriteLastWins, categories[0].Category); // declared
+        Assert.Equal(CommandFlags.CommandRetryNever, categories[1].Category); // the caller's wins
+        Assert.Equal(CommandFlags.CommandRetryReadOnly, categories[2].Category);
+        Assert.StartsWith("EVALSHA_RO", categories[2].Command);
+        Assert.DoesNotContain("_RO", categories[0].Command);
+    }
+
+    [Theory]
+    [InlineData(CommandFlags.None, CommandFlags.CommandRetryWriteAccumulating)]
+    [InlineData(CommandFlags.CommandRetryReadOnly, CommandFlags.CommandRetryReadOnly)]
+    [InlineData(CommandFlags.CommandRetryWriteChecked, CommandFlags.CommandRetryWriteChecked)]
+    [InlineData(CommandFlags.CommandRetryNever, CommandFlags.CommandRetryNever)]
+    public void AHandBuiltScriptCarriesItsCategory(CommandFlags declared, CommandFlags expected)
+    {
+        var script = new RespScript("return 1", declared);
+        Assert.Equal(expected, script.Retry);
+        Assert.Equal(expected is CommandFlags.CommandRetryReadOnly, script.IsReadOnly);
+    }
+
+    [Theory]
+    [InlineData(CommandFlags.CommandRetryAlways)]
+    [InlineData(CommandFlags.CommandRetryServerAdmin)]
+    [InlineData(CommandFlags.CommandRetryReadOnly | CommandFlags.PreferReplica)]
+    [InlineData(CommandFlags.FireAndForget)]
+    public void AHandBuiltScriptRefusesAnythingButOneCategory(CommandFlags declared)
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new RespScript("return 1", declared));
 
     [Fact]
     public async Task AReadOnlyScriptRuns()
@@ -121,8 +169,11 @@ internal static partial class DeclaredScripts
         """)]
     public static partial ValueTask PutAsync(this IDatabase db, RedisKey key, string value, bool expire);
 
-    [RedisScript("return redis.call('GET', key)", ReadOnly = true)]
+    [RedisScript("return redis.call('GET', key)", Retry = CommandFlags.CommandRetryReadOnly)]
     public static partial ValueTask<string?> ReadAsync(this IDatabase db, RedisKey key);
+
+    [RedisScript("redis.call('SET', key, value)", Retry = CommandFlags.CommandRetryWriteLastWins)]
+    public static partial ValueTask OverwriteAsync(this IDatabase db, RedisKey key, RedisValue value, CommandFlags flags = CommandFlags.None);
 
     [RedisScript("return redis.call('SADD', key, unpack(members))")]
     public static partial ValueTask<long> AddAllAsync(this IDatabase db, RedisKey key, ReadOnlySpan<RedisValue> members);
@@ -130,9 +181,9 @@ internal static partial class DeclaredScripts
     [RedisScript("return redis.call('INCRBYFLOAT', key, by)")]
     public static partial ValueTask<double> AddFloatAsync(this RedisScripts scripts, RedisKey key, double by);
 
-    [RedisScript("return n", ReadOnly = true)]
+    [RedisScript("return n", Retry = CommandFlags.CommandRetryReadOnly)]
     public static partial ValueTask<long> EchoAsync(this IDatabase db, long n);
 
-    [RedisScript("return redis.call('STRLEN', key) * factor", ReadOnly = true)]
+    [RedisScript("return redis.call('STRLEN', key) * factor", Retry = CommandFlags.CommandRetryReadOnly)]
     public static partial ValueTask<long> LengthTimesAsync(this IDatabase db, RedisKey key, int factor);
 }

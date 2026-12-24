@@ -40,10 +40,24 @@ namespace StackExchange.Redis
         public string Script { get; }
 
         /// <summary>
-        /// Whether the script only reads. A read-only script is sent as <c>EVALSHA_RO</c> (Redis 7.0 and later), may
-        /// be sent to a replica, and is retried as a read.
+        /// What the script does, as a retry category: what a retry policy may safely replay, and whether the script
+        /// only reads. One of <see cref="CommandFlags.CommandRetryReadOnly"/>,
+        /// <see cref="CommandFlags.CommandRetryWriteChecked"/>, <see cref="CommandFlags.CommandRetryWriteLastWins"/>,
+        /// <see cref="CommandFlags.CommandRetryWriteAccumulating"/> (the default) or
+        /// <see cref="CommandFlags.CommandRetryNever"/>; anything else is a build error.
         /// </summary>
-        public bool ReadOnly { get; set; }
+        /// <remarks>
+        /// <para>
+        /// <see cref="CommandFlags.CommandRetryReadOnly"/> makes it a read-only script: it is sent as <c>EVALSHA_RO</c>
+        /// (Redis 7.0 and later), and may be sent to a replica. Any other category sends <c>EVALSHA</c>.
+        /// </para>
+        /// <para>
+        /// The default is the most cautious write, so a script is only retried when it says it is safe to be. A caller
+        /// who passes their own retry category in the method's <see cref="CommandFlags"/> parameter overrides this one,
+        /// as with any other command.
+        /// </para>
+        /// </remarks>
+        public CommandFlags Retry { get; set; }
 
         /// <summary>
         /// The reply handler, for a return type the generator has no handler for: a type implementing
@@ -54,7 +68,7 @@ namespace StackExchange.Redis
     }
 
     /// <summary>
-    /// A Lua script ready to send: its text, its SHA1 and whether it only reads.
+    /// A Lua script ready to send: its text, its SHA1 and its retry category.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -72,19 +86,31 @@ namespace StackExchange.Redis
     {
         /// <summary>Describe a script.</summary>
         /// <param name="script">The Lua script, exactly as it should be sent.</param>
-        /// <param name="readOnly">Whether the script only reads; see <see cref="RedisScriptAttribute.ReadOnly"/>.</param>
-        public RespScript(string script, bool readOnly = false)
+        /// <param name="retry">
+        /// What the script does, as a retry category; see <see cref="RedisScriptAttribute.Retry"/>.
+        /// <see cref="CommandFlags.None"/> means <see cref="CommandFlags.CommandRetryWriteAccumulating"/>.
+        /// </param>
+        public RespScript(string script, CommandFlags retry = CommandFlags.None)
         {
             Script = script ?? throw new ArgumentNullException(nameof(script));
-            IsReadOnly = readOnly;
+            Retry = retry switch
+            {
+                CommandFlags.None => CommandFlags.CommandRetryWriteAccumulating,
+                CommandFlags.CommandRetryReadOnly or CommandFlags.CommandRetryWriteChecked or CommandFlags.CommandRetryWriteLastWins
+                    or CommandFlags.CommandRetryWriteAccumulating or CommandFlags.CommandRetryNever => retry,
+                _ => throw new ArgumentOutOfRangeException(nameof(retry), retry, "A script's retry category must be one of CommandRetryReadOnly, CommandRetryWriteChecked, CommandRetryWriteLastWins, CommandRetryWriteAccumulating or CommandRetryNever, with no other flags."),
+            };
             Hash = Scripts.Sha1Hex(script);
         }
 
         /// <summary>The Lua script, exactly as it is sent.</summary>
         public string Script { get; }
 
-        /// <summary>Whether the script only reads.</summary>
-        public bool IsReadOnly { get; }
+        /// <summary>What the script does, as a retry category; never <see cref="CommandFlags.None"/>.</summary>
+        public CommandFlags Retry { get; }
+
+        /// <summary>Whether the script only reads: its <see cref="Retry"/> is <see cref="CommandFlags.CommandRetryReadOnly"/>.</summary>
+        public bool IsReadOnly => Retry is CommandFlags.CommandRetryReadOnly;
 
         /// <summary>The script's SHA1, in lower-case hex: what <c>EVALSHA</c> and <c>SCRIPT LOAD</c> use.</summary>
         public string Hash { get; }
@@ -112,7 +138,8 @@ namespace StackExchange.Redis
         /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
         /// <remarks>
         /// <c>EVALSHA</c>, or <c>EVALSHA_RO</c> when <see cref="RespScript.IsReadOnly"/>, preceded by <c>SCRIPT LOAD</c>
-        /// when needed: the same path as <c>EvaluateAsync(string, ...)</c>, with a typed reply.
+        /// when needed: the same path as <c>EvaluateAsync(string, ...)</c>, with a typed reply. The script's
+        /// <see cref="RespScript.Retry"/> category applies unless <paramref name="flags"/> names one.
         /// </remarks>
         [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
         public static ValueTask<TResult> EvaluateAsync<TResult>(
@@ -126,7 +153,7 @@ namespace StackExchange.Redis
         {
             if (script is null) throw new ArgumentNullException(nameof(script));
             if (handler is null) throw new ArgumentNullException(nameof(handler));
-            return Evaluate(scripts, script.Script, keys, args, flags, script.IsReadOnly, handler, cancellationToken, script);
+            return Evaluate(scripts, script.Script, keys, args, flags.WithRetryCategory(script.Retry), script.IsReadOnly, handler, cancellationToken, script);
         }
 
         /// <summary>Run a script for its effect, discarding its reply.</summary>
@@ -147,7 +174,7 @@ namespace StackExchange.Redis
             CancellationToken cancellationToken = default)
         {
             if (script is null) throw new ArgumentNullException(nameof(script));
-            var pending = Evaluate(scripts, script.Script, keys, args, flags, script.IsReadOnly, IgnoreReply.Instance, cancellationToken, script);
+            var pending = Evaluate(scripts, script.Script, keys, args, flags.WithRetryCategory(script.Retry), script.IsReadOnly, IgnoreReply.Instance, cancellationToken, script);
             if (pending.IsCompletedSuccessfully)
             {
                 _ = pending.Result;

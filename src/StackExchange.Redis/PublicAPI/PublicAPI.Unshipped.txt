@@ -958,14 +958,15 @@ StackExchange.Redis.ConnectionFailureType.PrimaryDemoted = 14 -> StackExchange.R
 [SER105]StackExchange.Redis.RedisScriptAttribute
 [SER105]StackExchange.Redis.RedisScriptAttribute.Handler.get -> System.Type?
 [SER105]StackExchange.Redis.RedisScriptAttribute.Handler.set -> void
-[SER105]StackExchange.Redis.RedisScriptAttribute.ReadOnly.get -> bool
-[SER105]StackExchange.Redis.RedisScriptAttribute.ReadOnly.set -> void
+[SER105]StackExchange.Redis.RedisScriptAttribute.Retry.get -> StackExchange.Redis.CommandFlags
+[SER105]StackExchange.Redis.RedisScriptAttribute.Retry.set -> void
 [SER105]StackExchange.Redis.RedisScriptAttribute.RedisScriptAttribute(string! script) -> void
 [SER105]StackExchange.Redis.RedisScriptAttribute.Script.get -> string!
 [SER105]StackExchange.Redis.RespScript
 [SER105]StackExchange.Redis.RespScript.Hash.get -> string!
 [SER105]StackExchange.Redis.RespScript.IsReadOnly.get -> bool
-[SER105]StackExchange.Redis.RespScript.RespScript(string! script, bool readOnly = false) -> void
+[SER105]StackExchange.Redis.RespScript.RespScript(string! script, StackExchange.Redis.CommandFlags retry = StackExchange.Redis.CommandFlags.None) -> void
+[SER105]StackExchange.Redis.RespScript.Retry.get -> StackExchange.Redis.CommandFlags
 [SER105]StackExchange.Redis.RespScript.Script.get -> string!
 [SER105]override StackExchange.Redis.RespScript.ToString() -> string!
 [SER105]static StackExchange.Redis.Scripts.EvaluateAsync<TResult>(this StackExchange.Redis.RedisScripts scripts, StackExchange.Redis.RespScript! script, System.ReadOnlySpan<StackExchange.Redis.RedisKey> keys, System.ReadOnlySpan<StackExchange.Redis.RedisValue> args, StackExchange.Redis.Protocol.IRespHandler<TResult>! handler, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResult>

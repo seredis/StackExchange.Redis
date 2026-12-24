@@ -48,7 +48,19 @@ Nullable value types (`int?`, `bool?`, ...) have no binding: there is no `nil` i
 
 The `this` parameter is what the script runs against: `IDatabase`, any other database target (`RespDatabaseContext`, `RespBatch`, `RespTransaction`), or `RedisScripts` itself (`db.Scripts`). The return type is `ValueTask` for a script whose reply you don't need, or `ValueTask<T>` for `long`, `long?`, `double`, `bool`, `string?`, `RedisValue` or `RespResult`. For anything else, write an `IRespHandler<T>` and name it with `Handler = typeof(...)`.
 
-`ReadOnly = true` sends the script as `EVALSHA_RO` (Redis 7.0 and later), which may run on a replica and is retried as a read. A script that starts with a `#!lua` line must then declare `flags=no-writes` on it, because the server treats a script with that line as writing unless it says otherwise, and refuses it as `EVALSHA_RO`; the build reports the missing flag ([SER352](rules/SER352)).
+`Retry` says what the script does, as a [retry category](Failover#which-operations-are-safe-to-retry): what a retry policy may safely send again after a lost connection, and whether the script only reads. Without it, a script is treated as the most cautious kind of write, so the default policy doesn't retry it after a failure that might have run it. Declaring what it really does lets the policy retry it:
+
+| `Retry =` | for a script that | sent as |
+|---|---|---|
+| `CommandFlags.CommandRetryReadOnly` | only reads | `EVALSHA_RO` (Redis 7.0 and later), which may run on a replica |
+| `CommandFlags.CommandRetryWriteChecked` | writes only if the data is as expected, such as a compare-and-set or taking a lock, so running it twice changes nothing | `EVALSHA` |
+| `CommandFlags.CommandRetryWriteLastWins` | overwrites, so running it twice leaves the same result | `EVALSHA` |
+| `CommandFlags.CommandRetryWriteAccumulating` (the default) | adds to what is there, such as incrementing or pushing, so running it twice would apply twice | `EVALSHA` |
+| `CommandFlags.CommandRetryNever` | must never be sent twice | `EVALSHA` |
+
+Anything else, including other flags combined with a category, is a build error ([SER352](rules/SER352)); pass other flags when you call the method. A caller who passes their own retry category in the method's `CommandFlags` parameter overrides the declared one, as with any other command.
+
+A read-only script that starts with a `#!lua` line must declare `flags=no-writes` on it, because the server treats a script with that line as writing unless it says otherwise, and refuses it as `EVALSHA_RO`; the build reports the missing flag ([SER352](rules/SER352)).
 
 What the build checks, so that these are compile errors rather than run-time ones:
 

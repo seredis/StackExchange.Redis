@@ -78,7 +78,7 @@ public class RedisScriptGenerator
                 [RedisScript("return redis.call('GET', key)")]
                 public static partial ValueTask<RedisValue> A(this RedisScripts s, RedisKey key);
 
-                [RedisScript("return redis.call('GET', key)", ReadOnly = true)]
+                [RedisScript("return redis.call('GET', key)", Retry = CommandFlags.CommandRetryReadOnly)]
                 public static partial ValueTask<string?> B(this IDatabase db, RedisKey key, CommandFlags flags);
 
                 [RedisScript("redis.call('SET', key, value)")]
@@ -106,7 +106,7 @@ public class RedisScriptGenerator
 
         Assert.Empty(result.Diagnostics);
         var generated = Assert.Single(result.GeneratedTrees).ToString();
-        Assert.Contains("readOnly: true", generated);
+        Assert.Contains("retry: global::StackExchange.Redis.CommandFlags.CommandRetryReadOnly", generated);
         Assert.Contains("Scripts.ExecuteAsync(", generated);
         Compiles(output);
     }
@@ -167,7 +167,7 @@ public class RedisScriptGenerator
             {
                 [RedisScript("""
                 {{script.Replace("\n", "\n    ")}}
-                """, ReadOnly = true)]
+                """, Retry = CommandFlags.CommandRetryReadOnly)]
                 public static partial ValueTask<RedisValue> Get(this IDatabase db, RedisKey key);
             }
             """");
@@ -184,6 +184,62 @@ public class RedisScriptGenerator
             Compiles(output);
         }
     }
+
+    [Theory]
+    [InlineData("CommandFlags.CommandRetryReadOnly", "CommandRetryReadOnly")]
+    [InlineData("CommandFlags.CommandRetryWriteChecked", "CommandRetryWriteChecked")]
+    [InlineData("CommandFlags.CommandRetryWriteLastWins", "CommandRetryWriteLastWins")]
+    [InlineData("CommandFlags.CommandRetryNever", "CommandRetryNever")]
+    [InlineData("CommandFlags.CommandRetryWriteAccumulating", null)] // the default: nothing to emit
+    [InlineData("CommandFlags.None", null)]
+    public void RetryCategoryIsCarried(string declared, string? emitted)
+    {
+        var (result, output) = Run(Usings + $$"""
+            public static partial class S
+            {
+                [RedisScript("return redis.call('SET', key, value)", Retry = {{declared}})]
+                public static partial ValueTask<RedisValue> Put(this IDatabase db, RedisKey key, RedisValue value);
+            }
+            """);
+
+        Assert.Empty(result.Diagnostics);
+        var generated = Assert.Single(result.GeneratedTrees).ToString();
+        if (emitted is null) Assert.DoesNotContain("retry:", generated);
+        else Assert.Contains("retry: global::StackExchange.Redis.CommandFlags." + emitted + ")", generated);
+        Compiles(output);
+    }
+
+    [Theory]
+    [InlineData("CommandFlags.CommandRetryReadOnly | CommandFlags.PreferReplica")]
+    [InlineData("CommandFlags.CommandRetryWriteChecked | CommandFlags.FireAndForget")]
+    [InlineData("CommandFlags.CommandRetryAlways")]
+    [InlineData("CommandFlags.CommandRetryConnection")]
+    [InlineData("CommandFlags.CommandRetryServerAdmin")]
+    [InlineData("CommandFlags.PreferReplica")]
+    public void RetryMustBeExactlyOneScriptCategory(string declared)
+    {
+        var (result, _) = Run(Usings + $$"""
+            public static partial class S
+            {
+                [RedisScript("return redis.call('GET', key)", Retry = {{declared}})]
+                public static partial ValueTask<RedisValue> Get(this IDatabase db, RedisKey key);
+            }
+            """);
+
+        var d = Assert.Single(result.Diagnostics);
+        Assert.Equal("SER352", d.Id);
+        Assert.Contains("exactly one of", d.GetMessage());
+    }
+
+    [Theory]
+    [InlineData(CommandFlags.CommandRetryReadOnly)]
+    [InlineData(CommandFlags.CommandRetryWriteChecked)]
+    [InlineData(CommandFlags.CommandRetryWriteLastWins)]
+    [InlineData(CommandFlags.CommandRetryWriteAccumulating)]
+    [InlineData(CommandFlags.CommandRetryNever)]
+    public void RetryCategoryValuesMatchTheLibrary(CommandFlags category)
+        // the generator cannot reference the library, so it holds the values itself; this is what keeps them honest
+        => Assert.Equal(category.ToString(), StackExchange.Redis.Build.RedisScriptGenerator.RetryCategoryName((int)category));
 
     [Fact]
     public void ValkeysServerAliasIsKnown()
