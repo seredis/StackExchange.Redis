@@ -201,6 +201,8 @@ encode=%,redis0:6380,password=p%2Cssw0rd%25,name=my app
 - `ConfigurationOptions.ToString()` writes `encode=%` only when a value needs it, and then escapes only what must be escaped, so other strings are written as before.
 - Versions before 4.0 reject `encode` as an unknown keyword, unless the string is parsed with `ignoreUnknown: true`, in which case the encoded values would be read literally.
 
+A single configuration string can also describe a multi-group topology for [client-side geographic failover](Failover), by separating each group with a bare `|` token (`,|,`) and (optionally) tagging each group with `weight=` and `member=`. See [Connecting from a configuration string](Failover#connecting-from-a-configuration-string).
+
 ## Obsolete Configuration Options
 
 These options are parsed in connection strings for backwards compatibility (meaning they do not error as invalid), but no longer have any effect.

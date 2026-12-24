@@ -954,3 +954,7 @@ StackExchange.Redis.Profiling.ProfiledCommandExtensions
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetCommandAndKey(this StackExchange.Redis.Profiling.IProfiledCommand! command, out string? commandAndKey) -> bool
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetKey(this StackExchange.Redis.Profiling.IProfiledCommand! command, out StackExchange.Redis.RedisKey key) -> bool
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetScript(this StackExchange.Redis.Profiling.IProfiledCommand! command, out string? script) -> bool
+static StackExchange.Redis.ConnectionMultiplexer.ConnectGroupAsync(string! configuration, StackExchange.Redis.Availability.MultiGroupOptions? options = null, System.IO.TextWriter? log = null) -> System.Threading.Tasks.Task<StackExchange.Redis.Availability.IConnectionGroup!>!
+static StackExchange.Redis.ConnectionMultiplexer.ConnectGroup(string! configuration, StackExchange.Redis.Availability.MultiGroupOptions? options = null, System.IO.TextWriter? log = null) -> StackExchange.Redis.Availability.IConnectionGroup!
+static StackExchange.Redis.ConnectionMultiplexer.ConnectAny(string! configuration, System.IO.TextWriter? log = null) -> StackExchange.Redis.IConnectionMultiplexer!
+static StackExchange.Redis.ConnectionMultiplexer.ConnectAnyAsync(string! configuration, System.IO.TextWriter? log = null) -> System.Threading.Tasks.Task<StackExchange.Redis.IConnectionMultiplexer!>!

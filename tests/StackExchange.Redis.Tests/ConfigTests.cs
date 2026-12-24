@@ -96,6 +96,8 @@ public class ConfigTests(ITestOutputHelper output, SharedConnectionFixture fixtu
                 "loggerFactory",
                 "maxLeasedConnections",
                 "maxReplySize",
+                "MemberName",
+                "MemberWeight",
                 "optionFlags",
 #if DEBUG
                 "OutputLog",
