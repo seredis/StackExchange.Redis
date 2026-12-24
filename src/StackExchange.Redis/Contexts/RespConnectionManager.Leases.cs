@@ -48,7 +48,7 @@ namespace StackExchange.Redis
         /// <summary>A connection for a lease: the shared transport and handshake, and none of the publishing.</summary>
         /// <remarks>
         /// <para>
-        /// <b>What it shares with <see cref="ConnectAsync(int, EndPoint, CancellationToken)"/></b> is everything that decides
+        /// <b>What it shares with <see cref="ConnectAsync(int, EndPoint, bool, System.Runtime.CompilerServices.StrongBox{RespEndpointExecutor}, CancellationToken)"/></b> is everything that decides
         /// how a socket reaches a server and proves who it is: the transport factory (tunnel, proxy, TLS), the configured
         /// credentials, client name and library identity, and the protocol negotiation.
         /// </para>
