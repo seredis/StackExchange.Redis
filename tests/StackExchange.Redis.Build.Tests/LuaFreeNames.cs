@@ -16,23 +16,29 @@ public class LuaFreeNames
     // copied to the output folder: [CallerFilePath] is path-mapped in deterministic (Release) builds
     private static string CorpusDir() => Path.Combine(AppContext.BaseDirectory, "LuaCorpus");
 
-    public static TheoryData<string> CorpusFiles()
+    // each file as checked out, and again with every line break as "\r\n": C# source, and so a raw string, may be either
+    public static TheoryData<string, bool> CorpusFiles()
     {
-        var data = new TheoryData<string>();
+        var data = new TheoryData<string, bool>();
         foreach (var dir in new[] { CorpusDir(), Environment.GetEnvironmentVariable("LUA_CORPUS_DIR") })
         {
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
-            foreach (var f in Directory.GetFiles(dir, "*.lua").OrderBy(x => x, StringComparer.Ordinal)) data.Add(f);
+            foreach (var f in Directory.GetFiles(dir, "*.lua").OrderBy(x => x, StringComparer.Ordinal))
+            {
+                data.Add(f, false);
+                data.Add(f, true);
+            }
         }
         return data;
     }
 
     [Theory]
     [MemberData(nameof(CorpusFiles))]
-    public void MatchesLuac(string file)
+    public void MatchesLuac(string file, bool crlf)
     {
         var expected = File.ReadAllLines(file + ".globals").Where(l => l.Length != 0).ToList();
-        var source = File.ReadAllText(file);
+        var source = File.ReadAllText(file).Replace("\r\n", "\n");
+        if (crlf) source = source.Replace("\n", "\r\n");
         var name = Path.GetFileName(file);
         // luac loads files with luaL_loadfile, which skips any first line starting '#'; EVAL only accepts a "#!" line
         Assert.SkipWhen(source.StartsWith("#", StringComparison.Ordinal) && !source.StartsWith("#!", StringComparison.Ordinal), "luac skips a first '#' line; EVAL doesn't");

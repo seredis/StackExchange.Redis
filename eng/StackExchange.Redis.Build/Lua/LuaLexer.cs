@@ -69,7 +69,7 @@ public static class LuaLexer
         // stripped by the server before compiling, so treat a first line starting "#!" as a comment
         if (n >= 2 && source[0] == '#' && source[1] == '!')
         {
-            while (i < n && source[i] != '\n') i++;
+            while (i < n && !IsNewline(source[i])) i++;
         }
 
         while (true)
@@ -78,8 +78,8 @@ public static class LuaLexer
             while (i < n)
             {
                 char c = source[i];
-                if (c == '\n') { line++; i++; }
-                else if (c is ' ' or '\t' or '\r' or '\f' or '\v') i++;
+                if (IsNewline(c)) { i = SkipNewline(source, i); line++; }
+                else if (c is ' ' or '\t' or '\f' or '\v') i++;
                 else if (c == '-' && i + 1 < n && source[i + 1] == '-')
                 {
                     int startLine = line;
@@ -91,7 +91,7 @@ public static class LuaLexer
                     }
                     else
                     {
-                        while (i < n && source[i] != '\n') i++;
+                        while (i < n && !IsNewline(source[i])) i++;
                     }
                 }
                 else break;
@@ -133,12 +133,18 @@ public static class LuaLexer
                     if (i >= n) throw new LuaSyntaxException("unfinished string", tokLine);
                     char c = source[i];
                     if (c == ch) { i++; break; }
-                    if (c == '\n') throw new LuaSyntaxException("unfinished string", tokLine);
+                    if (IsNewline(c)) throw new LuaSyntaxException("unfinished string", tokLine);
                     if (c == '\\')
                     {
                         i++;
                         if (i >= n) throw new LuaSyntaxException("unfinished string", tokLine);
-                        if (source[i] == '\n') line++; // an escaped newline continues the string
+                        if (IsNewline(source[i]))
+                        {
+                            // an escaped newline (any of the four forms) continues the string
+                            i = SkipNewline(source, i);
+                            line++;
+                            continue;
+                        }
                         if (IsDigit(source[i]))
                         {
                             // \ddd: up to three decimal digits, at most 255
@@ -205,7 +211,7 @@ public static class LuaLexer
         while (i < s.Length)
         {
             char c = s[i];
-            if (c == '\n') { line++; i++; continue; }
+            if (IsNewline(c)) { i = SkipNewline(s, i); line++; continue; }
             if (level == 0 && c == '[' && i + 1 < s.Length && s[i + 1] == '[')
             {
                 // LUA_COMPAT_LSTR == 1, the 5.1 default and Redis's: "[[" inside a level-0 long bracket is refused
@@ -229,6 +235,16 @@ public static class LuaLexer
 
     // luaO_str2d: C strtod (which takes C99 hex floats on glibc and musl), then strtoul base 16; anything left over is malformed
     private static bool IsValidNumeral(string text) => Decimal.IsMatch(text) || Hex.IsMatch(text);
+
+    private static bool IsNewline(char c) => c is '\n' or '\r';
+
+    // llex.c inclinenumber: "\n", "\r", "\r\n" and "\n\r" are each one line break
+    private static int SkipNewline(string s, int i)
+    {
+        char first = s[i++];
+        if (i < s.Length && IsNewline(s[i]) && s[i] != first) i++;
+        return i;
+    }
 
     private static bool IsNameStart(char c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
     private static bool IsNamePart(char c) => IsNameStart(c) || IsDigit(c);
