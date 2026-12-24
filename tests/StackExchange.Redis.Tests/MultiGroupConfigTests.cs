@@ -93,4 +93,32 @@ public class MultiGroupConfigTests
         Assert.Equal(2.5d, reparsed.MemberWeight);
         Assert.Equal("Primary", reparsed.MemberName);
     }
+    // encode=% leading the whole string applies to every group (a group may also start with its own); an encoded '|'
+    // (%7C) is part of a value, never a delimiter
+    [Theory]
+    [InlineData("encode=%,east:6379,password=a%2Cb,member=US%7CEast,|,west:6379,password=c%2Cd,member=US West")]
+    [InlineData("encode=%,east:6379,password=a%2Cb,member=US%7CEast,|,encode=%,west:6379,password=c%2Cd,member=US West")]
+    public void EncodingAppliesToEveryGroup(string config)
+    {
+        var groups = ConfigurationOptions.SplitGroups(config);
+
+        Assert.NotNull(groups);
+        Assert.Equal(2, groups!.Count);
+        Assert.Equal("a,b", groups[0].Password);
+        Assert.Equal("US|East", groups[0].MemberName);
+        Assert.Equal("c,d", groups[1].Password);
+        Assert.Equal("US West", groups[1].MemberName);
+    }
+
+    [Fact]
+    public void AMemberNameThatNeedsEncodingRoundTrips()
+    {
+        var groups = ConfigurationOptions.SplitGroups("east:6379,member=a%2Cb,|,west:6379")!;
+        Assert.Equal("a%2Cb", groups[0].MemberName); // not encoded: read literally
+
+        var options = ConfigurationOptions.Parse("encode=%,east:6379,member=x%2Cy");
+        var text = options.ToString();
+        Assert.StartsWith("encode=%,", text);
+        Assert.Equal("x,y", ConfigurationOptions.Parse(text).MemberName);
+    }
 }

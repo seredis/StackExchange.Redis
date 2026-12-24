@@ -1388,11 +1388,13 @@ namespace StackExchange.Redis
             {
                 if (current.Count != 0)
                 {
+                    // a group that starts with its own encode= keeps it rather than getting a second one
+                    bool ownDirective = current.Find(static s => !string.IsNullOrWhiteSpace(s)) is { } first && IsEncodingDirective(first);
                     var segment = string.Join(",", current);
                     current.Clear();
                     if (!string.IsNullOrWhiteSpace(segment))
                     {
-                        groups.Add(Parse(encoding is null ? segment : encoding + "," + segment));
+                        groups.Add(Parse(encoding is null || ownDirective ? segment : encoding + "," + segment));
                     }
                 }
             }

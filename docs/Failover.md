@@ -184,7 +184,9 @@ Two additional per-member keys are recognised inside each group:
 
 All the usual per-connection keys (`password`, `ssl`, `user`, `defaultDatabase`, command maps, ...) apply **per group**, so each region can have its own password, TLS settings, and so on.
 
-> **Why `,|,` and not `...|...`?** The `|` is only treated as a group separator when it stands alone as a comma-delimited token. A `|` that is glued to other text, or that appears *inside* a value (for example a password containing `|`, or `sslProtocols=Tls12|Tls13`), is **never** a separator. This is deliberate: it means the multi-group syntax does not change the existing value-escaping rules at all. (As always, a value cannot contain a comma.) A leading `,|,`/`|` is allowed as an explicit "this is multi-group" marker and does not create an empty group.
+> **Why `,|,` and not `...|...`?** The `|` is only treated as a group separator when it stands alone as a comma-delimited token. A `|` that is glued to other text, or that appears *inside* a value (for example a password containing `|`, or `sslProtocols=Tls12|Tls13`), is **never** a separator. This is deliberate: it means the multi-group syntax does not change the existing value-escaping rules at all. A leading `,|,`/`|` is allowed as an explicit "this is multi-group" marker and does not create an empty group.
+
+From 4.0, a value that does need a comma (or `%`, or a space at either end) can be written with [`encode=%`](Configuration#values-containing-commas--or-spaces-at-either-end). At the very start of the string it applies to every group; a group can also start with its own. An encoded `|` (`%7C`) is part of a value, never a separator.
 
 `ConnectGroup(string, ...)` is the synchronous companion (sync-over-async over the connect, consistent with `Connect`).
 
