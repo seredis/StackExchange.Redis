@@ -342,6 +342,17 @@ The configuration channel is subscribed to on every server, under both RESP2 and
 
 The configuration channel is a convenience for prompt notification. Where the server can report the change itself (for example the `-MOVED` responses from a redis cluster), the library will refresh without it.
 
+## Host names and slow DNS
+
+An endpoint given by host name is looked up again on every connection attempt, and the lookup counts towards
+`connectTimeout`. If DNS is slow - typically a first DNS server that does not answer, which glibc waits out before
+trying the next - every attempt can be abandoned before a socket is even opened, however healthy the server is.
+
+So the client remembers the address each host name last connected to. When reconnecting, if the lookup fails, or
+has not answered by half of `connectTimeout`, it connects to that address instead, still using the host name for
+TLS. A lookup that answers in time always wins, so a server that has moved is still followed. A first connection
+has nothing to fall back to, and waits for the lookup as before.
+
 ## Refreshing the topology after repeated connect failures
 
 An endpoint that refuses every connection is evidence that what the client believes about the deployment may

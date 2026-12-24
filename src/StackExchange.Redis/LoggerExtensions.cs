@@ -717,6 +717,12 @@ internal static partial class LoggerExtensions
     internal static partial void LogWarningLeaseLeaked(this ILogger logger, string endPoint, string acquired);
 
     [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 148,
+        Message = "{EndPoint} could not be looked up ({Reason}); connecting to the address that last worked, {Address}")]
+    internal static partial void LogInformationLastGoodAddress(this ILogger logger, EndPointLogValue endPoint, string address, string reason);
+
+    [LoggerMessage(
         Level = LogLevel.Error,
         EventId = 93,
         Message = "{BridgeName}: Connect failed: {ErrorMessage}")]
