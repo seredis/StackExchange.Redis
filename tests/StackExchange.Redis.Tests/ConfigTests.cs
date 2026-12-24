@@ -863,12 +863,14 @@ public class ConfigTests(ITestOutputHelper output, SharedConnectionFixture fixtu
         Assert.False(options.IncludeDetailInExceptions);
         Assert.False(GetObsoleteProperty<bool>(conn, nameof(options.IncludeDetailInExceptions)));
 
-        // Defaults false
+        // Defaults false; kept only so that existing code compiles
+#pragma warning disable CS0618 // obsolete: has no effect
         Assert.False(options.IncludePerformanceCountersInExceptions);
         Assert.False(GetObsoleteProperty<bool>(conn, nameof(options.IncludePerformanceCountersInExceptions)));
         options.IncludePerformanceCountersInExceptions = true;
         Assert.True(options.IncludePerformanceCountersInExceptions);
         Assert.True(GetObsoleteProperty<bool>(conn, nameof(options.IncludePerformanceCountersInExceptions)));
+#pragma warning restore CS0618
 
         var newName = Guid.NewGuid().ToString();
         options.ClientName = newName;

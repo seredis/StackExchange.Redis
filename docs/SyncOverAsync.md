@@ -64,10 +64,10 @@ combination that points here is:
 
 A message showing all of it at once looks something like:
 
-	Timeout performing GET MyKey (5000ms), inst: 0, qs: 84, in: 487312,
-	IOCP: (Busy=0,Free=1000,Min=8,Max=1000),
-	WORKER: (Busy=73,Free=32694,Min=64,Max=32767),
-	POOL: (Threads=73,QueuedItems=612,CompletedItems=418327,Timers=14)
+	Timeout awaiting response, command=GET (timeout: 5000ms, elapsed: 5004ms, inst: 0, qs: 84, in: 487312, ...,
+	IOCP: [Busy=0,Free=1000,Min=8,Max=1000],
+	WORKER: [Busy=73,Free=32694,Min=64,Max=32767],
+	POOL: [Threads=73,QueuedItems=612,CompletedItems=418327,Timers=14], ...)
 
 Read that as: 84 commands are awaiting replies (`qs`); **476KiB has already arrived and is sitting unread**
 (`in`); the worker pool has more busy threads than its minimum, so it is now injecting new ones a couple per

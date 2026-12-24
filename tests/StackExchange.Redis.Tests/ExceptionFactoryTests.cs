@@ -216,6 +216,45 @@ public class ExceptionFactoryTests(ITestOutputHelper output, InProcServerFixture
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TimeoutReportIsAStablePrefixThenOneGroupOfValues(bool includeDetail)
+    {
+        // #3075: log tools group exceptions by message, treating a bracketed group as parameters - so everything that
+        // varies between occurrences (counters, endpoint, client name, thread-pool state) sits in ONE group, with nothing
+        // parenthesised inside it, and identical timeouts group as one issue
+        try
+        {
+            await using var conn = Create(keepAlive: 1, connectTimeout: 10000, allowAdmin: true, shared: false);
+            var server = GetServer(conn);
+            conn.AllowConnect = false;
+            conn.UnderlyingMultiplexer.RawConfig.IncludeDetailInExceptions = includeDetail;
+
+            var msg = new FakeFault(RedisCommand.GET, "GET");
+            var ex = ExceptionFactory.Timeout(conn.UnderlyingMultiplexer, "Timeout awaiting response", msg, new ServerEndPoint(conn.UnderlyingMultiplexer, server.EndPoint, ServerProvenance.Configured), leadingDetail: "timeout: 5000ms, elapsed: 5012ms");
+            Log("Exception: " + ex.Message);
+
+            var match = System.Text.RegularExpressions.Regex.Match(
+                ex.Message, @"^Timeout awaiting response, command=GET \(([^()]*)\) \(see https://seredis\.dev/Timeouts [^()]*\)$");
+            Assert.True(match.Success, ex.Message);
+            var values = match.Groups[1].Value;
+            Assert.StartsWith("timeout: 5000ms, elapsed: 5012ms, ", values);
+            Assert.Contains("serverEndpoint: " + server.EndPoint, values);
+
+            // #2949: without detail, only what is needed to act on the timeout
+            foreach (var detail in new[] { "inst: ", "qs: ", "mc: ", "clientName: ", "IOCP: ", "WORKER: ", "v: " })
+            {
+                if (includeDetail) Assert.Contains(detail, values);
+                else Assert.DoesNotContain(detail, values);
+            }
+        }
+        finally
+        {
+            ClearAmbientFailures();
+        }
+    }
+
+    [Theory]
     [InlineData(false, 0, 0, true, "Connection to Redis never succeeded (attempts: 0 - connection likely in-progress), unable to service operation: PING")]
     [InlineData(false, 1, 0, true, "Connection to Redis never succeeded (attempts: 1 - connection likely in-progress), unable to service operation: PING")]
     [InlineData(false, 12, 0, true, "Connection to Redis never succeeded (attempts: 12 - check your config), unable to service operation: PING")]
@@ -257,7 +296,6 @@ public class ExceptionFactoryTests(ITestOutputHelper output, InProcServerFixture
                 conn._connectAttemptCount = connCount;
                 conn._connectCompletedCount = completeCount;
                 options.IncludeDetailInExceptions = hasDetail;
-                options.IncludePerformanceCountersInExceptions = hasDetail;
 
                 var msg = new FakeFault(RedisCommand.PING, "PING");
                 var rawEx = ExceptionFactory.NoConnectionAvailable(conn, msg, new ServerEndPoint(conn, server.EndPoint, ServerProvenance.Configured));

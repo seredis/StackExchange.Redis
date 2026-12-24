@@ -167,11 +167,11 @@ Additional code-only options:
 - LibraryName - Default: `SE.Redis` (unless a `DefaultOptionsProvider` specifies otherwise)
   - The library name to use with `CLIENT SETINFO` when setting the library name/version on the connection
 - IncludeDetailInExceptions - Default: `true`
-  - Whether exceptions include identifiable details (key names, and additional `.Data` annotations)
+  - Whether exceptions include identifiable and diagnostic detail: key names, the connection counters, client name, thread-pool state and library version in timeout and no-connection messages, and additional `.Data` annotations. When `false`, a timeout keeps only the timings, the bytes moved and the endpoint
 - Defaults (`DefaultOptionsProvider`) - Default: resolved from the configured endpoints
     - The provider that supplies default values for options that have not been set explicitly (for example, recognized cloud endpoints can apply tuned defaults)
 - IncludePerformanceCountersInExceptions - Default: `false`
-  - Whether exceptions include performance counter details (CPU usage, etc); note that this can be problematic on some platforms
+  - Obsolete and has no effect; use `IncludeDetailInExceptions`
 - RequestBufferPool (`MemoryPool<byte>`) - Default: `null`
   - The buffer pool to use when buffering requests; when `null`, a shared default pool is used
   - Covers the socket's write buffers and the copy a request is held in until it is written (requests too large for the client's small inline buffer). Short-lived scratch space used while a request is being composed is not rented from it. A write buffer that is in use when a connection is torn down is left to the garbage collector rather than returned, so a pool that counts outstanding rentals can see one per closed connection.

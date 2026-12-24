@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Reflection;
@@ -255,16 +256,21 @@ namespace StackExchange.Redis.Configuration
         public virtual bool HeartbeatConsistencyChecks => false;
 
         /// <summary>
-        /// Whether exceptions include identifiable details (key names, additional .Data annotations).
+        /// Whether exception messages include identifiable and diagnostic detail.
         /// </summary>
+        /// <remarks>
+        /// When on (the default), messages name the key, and timeout and no-connection reports carry the connection
+        /// counters, client name, key slot, thread-pool state and library version, with the same values in
+        /// <see cref="Exception.Data"/>. When off, a timeout keeps only what is needed to act on it - the timings,
+        /// the bytes moved and the endpoint - and no key is named.
+        /// </remarks>
         public virtual bool IncludeDetailInExceptions => true;
 
         /// <summary>
-        /// Whether exceptions include performance counter details.
+        /// Has no effect: CPU figures are no longer gathered.
         /// </summary>
-        /// <remarks>
-        /// CPU usage, etc - note that this can be problematic on some platforms.
-        /// </remarks>
+        [Obsolete($"This setting has no effect; use {nameof(IncludeDetailInExceptions)} to control what exception messages carry.")]
+        [Browsable(false), EditorBrowsable(EditorBrowsableState.Never)]
         public virtual bool IncludePerformanceCountersInExceptions => false;
 
         /// <summary>

@@ -40,10 +40,12 @@ Basically, when the number of Busy threads is greater than Min threads, you are 
 
 An error message carries ThreadPool statistics alongside the connection state (see IOCP, WORKER and POOL below).
 
-	Timeout performing GET MyKey (1000ms), inst: 2, qs: 6, in: 0,
-	IOCP: (Busy=6,Free=994,Min=4,Max=1000),
-	WORKER: (Busy=3,Free=997,Min=4,Max=1000),
-	POOL: (Threads=8,QueuedItems=0,CompletedItems=42,Timers=10)
+	Timeout awaiting response, command=GET (timeout: 1000ms, elapsed: 1003ms, inst: 2, qs: 6, in: 0, ...,
+	IOCP: [Busy=6,Free=994,Min=4,Max=1000],
+	WORKER: [Busy=3,Free=997,Min=4,Max=1000],
+	POOL: [Threads=8,QueuedItems=0,CompletedItems=42,Timers=10], ...)
+
+The message opens with what happened and to which command, and everything that varies between occurrences follows in one pair of parentheses, so that log and APM tools which group errors by message see identical timeouts as one issue. With `IncludeDetailInExceptions` off, that group keeps only the timings, the bytes moved and the endpoint.
 
 In the above example, there are 6 operations currently awaiting replies from redis ("`qs`") and 0 bytes waiting to be read from the input stream from redis ("`in`"). You can also see that for IOCP thread there are 6 busy threads and the system is configured to allow 4 minimum threads. (`POOL` is reported on .NET 5 and above; elsewhere it reads `n/a`.)
 
@@ -90,11 +92,10 @@ By default Redis Timeout exception(s) includes useful information, which can hel
 |in | Inbound-Bytes : {long}|there are x bytes waiting to be read from the input stream from redis| 
 |in-pipe | Inbound-Pipe-Bytes: {long}|Bytes waiting to be read| 
 |out-pipe| Outbound-Pipe-Bytes: {long}|Bytes waiting to be sent| 
-|IOCP | IOCP: (Busy=0,Free=500,Min=248,Max=500)| Runtime Global Thread Pool IO Threads. |
-|WORKER | WORKER: (Busy=170,Free=330,Min=248,Max=500)| Runtime Global Thread Pool Worker Threads.| 
-|POOL | POOL: (Threads=8,QueuedItems=0,CompletedItems=42,Timers=10)| Thread Pool Work Item Stats.| 
+|IOCP | IOCP: [Busy=0,Free=500,Min=248,Max=500]| Runtime Global Thread Pool IO Threads. |
+|WORKER | WORKER: [Busy=170,Free=330,Min=248,Max=500]| Runtime Global Thread Pool Worker Threads.| 
+|POOL | POOL: [Threads=8,QueuedItems=0,CompletedItems=42,Timers=10]| Thread Pool Work Item Stats.| 
 |v | Redis Version: version |The `StackExchange.Redis` version you are currently using in your application.|
 |active | Message-Current: {string} |Included in exception message when `IncludeDetailInExceptions=True` on multiplexer|
 |next | Message-Next: {string} |When `IncludeDetailInExceptions=True` on multiplexer, it might include command and key, otherwise only command.|
-|Local-CPU | %CPU or Not Available |When  `IncludePerformanceCountersInExceptions=True` on multiplexer, Local CPU %age will be included in exception message. It might not work in all environments where application is hosted. |
 
