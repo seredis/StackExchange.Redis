@@ -86,6 +86,16 @@ namespace StackExchange.Redis
     {
         private HashSet<long>? _claims;
 
+        /// <summary>Whether this connection has said <c>READONLY</c>, and not since <c>READWRITE</c>.</summary>
+        /// <remarks>
+        /// Connection state on the server, so it outlives the role that justified it: a connection opened to a cluster
+        /// replica stays in read mode through that node's promotion, and if the node is demoted again while the client
+        /// still believes it a primary, a script sent there runs on the replica and fails inside with <c>READONLY</c>,
+        /// where a connection not in read mode would have been redirected with <c>-MOVED</c> (#3369). So the handshake
+        /// records it, and <c>RespConnectionManager</c> sends <c>READWRITE</c> when the node is learned to be a primary.
+        /// </remarks>
+        internal volatile bool InReadOnlyMode;
+
         /// <inheritdoc/>
         /// <remarks>
         /// The type v3 failed these with, so a caller catching <see cref="RedisConnectionException"/> still does, and
