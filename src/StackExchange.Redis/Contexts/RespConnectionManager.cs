@@ -631,27 +631,55 @@ namespace StackExchange.Redis
         /// <summary>
         /// Whether deliveries for this endpoint arrive on its ordinary connection, rather than on one of their own.
         /// </summary>
-        /// <param name="negotiated">The protocol the ordinary connection settled on.</param>
+        /// <param name="endpoint">The endpoint.</param>
+        /// <param name="negotiated">The protocol its interactive connection negotiated.</param>
         /// <remarks>
         /// <para>
-        /// <b>Only under RESP3, and only when opted into</b> via <see cref="ConfigurationOptions.SharedSubscriptionConnection"/>
-        /// (#3264, from <c>main</c>). Under RESP3 a delivery is a push frame and could share the connection - but the
-        /// server classifies any connection with a live subscription as a pub/sub client and applies the pub/sub
-        /// output-buffer limit to it (32mb hard / 8mb for 60s by default), so an ordinary large reply or pipelined
-        /// burst could get the shared connection, and everything in flight on it, closed by the server. So by
-        /// default pub/sub gets a connection of its own under RESP3, as it always has under RESP2.
+        /// <b>Only under RESP3.</b> A delivery is then a push frame and could share the connection - but most servers
+        /// classify any connection with a live subscription as a pub/sub client and apply the pub/sub output-buffer
+        /// limit (32mb hard / 8mb for 60s by default) to everything sent on it, so an ordinary large reply or pipelined
+        /// burst gets the shared connection, and everything in flight on it, closed by the server (#3263).
         /// </para>
         /// <para>
-        /// This used to be "RESP3, so share", which is what v4 did until the merge that brought #3264 in.
+        /// <b>Then by <see cref="ConfigurationOptions.SubscriptionSharing"/>:</b> an explicit
+        /// <see cref="ConfigurationOptions.SharedSubscriptionConnection"/> decides; when it isn't set, the server does,
+        /// by what its interactive <c>HELLO</c> identified it as (<see cref="SubscriptionSharingPolicy"/>): only servers
+        /// that apply that limit to push data alone share. Proxied deployments (AMR, Redis Cloud, Redis Enterprise)
+        /// never share by default, because their <c>HELLO</c> describes the database behind the proxy.
         /// </para>
         /// </remarks>
-        private bool SharesSubscriptions(RedisProtocol negotiated)
-            => negotiated >= RedisProtocol.Resp3 && _multiplexer.RawConfig.SharedSubscriptionConnection;
+        private bool SharesSubscriptions(EndPoint endpoint, RedisProtocol negotiated)
+            => negotiated >= RedisProtocol.Resp3 && _multiplexer.RawConfig.SubscriptionSharing switch
+            {
+                SubscriptionSharing.Always => true,
+                SubscriptionSharing.Auto => _sharingAllowed.TryGetValue(endpoint, out var allowed) && allowed,
+                _ => false,
+            };
 
-        /// <inheritdoc cref="SharesSubscriptions(RedisProtocol)"/>
+        /// <inheritdoc cref="SharesSubscriptions(EndPoint, RedisProtocol)"/>
         /// <param name="endpoint">The endpoint, whose protocol must already have been negotiated to count.</param>
         private bool SharesSubscriptions(EndPoint endpoint)
-            => _protocols.TryGetValue(endpoint, out var negotiated) && SharesSubscriptions(negotiated);
+            => _protocols.TryGetValue(endpoint, out var negotiated) && SharesSubscriptions(endpoint, negotiated);
+
+        /// <summary>Whether the configuration expects to share at all, before any server has answered: anything but an explicit <c>false</c>, or a proxied provider.</summary>
+        /// <param name="config">The configuration.</param>
+        internal static bool ExpectsSharedSubscriptions(ConfigurationOptions config) => config.SubscriptionSharing != SubscriptionSharing.Never;
+
+        /// <summary>Whether an endpoint's interactive <c>HELLO</c> named a server that can share with pub/sub; see <see cref="SubscriptionSharingPolicy"/>.</summary>
+        /// <remarks>Only consulted when <see cref="ConfigurationOptions.SharedSubscriptionConnection"/> is not set.</remarks>
+        private readonly ConcurrentDictionary<EndPoint, bool> _sharingAllowed = new();
+
+        /// <summary>What the endpoint's interactive <c>HELLO</c> said about sharing a RESP3 connection with pub/sub; null when it hasn't answered.</summary>
+        /// <param name="endpoint">The endpoint.</param>
+        internal bool? ServerAllowsSharedSubscriptions(EndPoint endpoint)
+            => _sharingAllowed.TryGetValue(endpoint, out var allowed) ? allowed : null;
+
+        /// <summary>Whether this endpoint's subscriptions share its interactive connection, by what its handshake found.</summary>
+        /// <param name="endpoint">The endpoint.</param>
+        /// <returns>Null when the interactive connection has not finished a handshake yet.</returns>
+        /// <remarks>An endpoint that already has a dedicated subscription connection keeps it (see <see cref="SubscriptionEndpoint"/>), so it answers no whatever the server says now.</remarks>
+        internal bool? KnownToShareSubscriptions(EndPoint endpoint)
+            => _subscriptions.ContainsKey(endpoint) ? false : _protocols.ContainsKey(endpoint) ? SharesSubscriptions(endpoint) : null;
 
         private void OnSlotMoved(int slot, EndPoint endpoint)
         {
@@ -1265,6 +1293,10 @@ namespace StackExchange.Redis
                 // endpoint executor publishes it and drains its backlog the moment this returns, and a
                 // command choosing its spelling from "we have no idea" is the case this exists to avoid
                 if (result.Version is { } version) _observed[endpoint] = new RedisFeatures(version);
+
+                // before the protocol, which is what makes the endpoint count as negotiated: a reader that sees the
+                // protocol must also see what the server said about sharing it with pub/sub
+                if (!subscription) _sharingAllowed[endpoint] = result.SubscriptionSharingAllowed == true;
                 _protocols[endpoint] = result.Protocol;
 
                 // the handshake's SELECT is where this connection's database is decided; recording it is what
@@ -1383,10 +1415,13 @@ namespace StackExchange.Redis
                 // to need no second socket. Otherwise - RESP2 asked for, or the default of a dedicated pub/sub
                 // connection under RESP3 (#3264) - `ActivateServer` has already dialled it, so dropping these
                 // conditions just dials a second time. `RespSubscriptionConnectionTests` counts the sockets.
+                //
+                // The same holds when sharing was left to the server (`SubscriptionSharing.Auto`) and HELLO named one
+                // that can't share (#3263): `ActivateServer` expected to share, so it dialled nothing either.
                 if (!subscription
-                    && result.Protocol < RedisProtocol.Resp3
                     && config.TryResp3()
-                    && _multiplexer.RawConfig.SharedSubscriptionConnection
+                    && ExpectsSharedSubscriptions(_multiplexer.RawConfig)
+                    && !SharesSubscriptions(endpoint, result.Protocol)
                     && _multiplexer.CommandMap.IsAvailable(RedisCommand.SUBSCRIBE)
                     && (_multiplexer.AnySubscribed()
                         || _multiplexer.ConfigurationChangedChannel is not null))
@@ -1410,7 +1445,7 @@ namespace StackExchange.Redis
                 // push arriving before the dispatcher is wired is dropped as unrecognised - so subscribing
                 // any earlier means waiting for a reply that has already been thrown away, which presents as
                 // the connection timing out in its own backlog.
-                if (!subscription && SharesSubscriptions(result.Protocol))
+                if (!subscription && SharesSubscriptions(endpoint, result.Protocol))
                 {
                     await SubscribeToConfigurationChannelAsync(context, cancellationToken).ConfigureAwait(false);
                 }
