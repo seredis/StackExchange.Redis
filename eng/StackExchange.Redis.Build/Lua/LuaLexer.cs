@@ -1,6 +1,6 @@
 ﻿namespace StackExchange.Redis.Build.Lua;
 
-public enum LuaTokenKind
+internal enum LuaTokenKind
 {
     Eof,
     Name,
@@ -11,7 +11,7 @@ public enum LuaTokenKind
     Error, // a lexical error; Text is the message, Line where to report it. Always the last token
 }
 
-public readonly struct LuaToken(LuaTokenKind kind, string text, int start, int line, int endLine)
+internal readonly struct LuaToken(LuaTokenKind kind, string text, int start, int line, int endLine)
 {
     public LuaTokenKind Kind { get; } = kind;
     public string Text { get; } = text;
@@ -25,7 +25,7 @@ public readonly struct LuaToken(LuaTokenKind kind, string text, int start, int l
     public override string ToString() => $"{Kind} '{Text}' @{Line}";
 }
 
-public sealed class LuaSyntaxException(string message, int line) : Exception(message)
+internal sealed class LuaSyntaxException(string message, int line) : Exception(message)
 {
     public int Line { get; } = line;
 }
@@ -34,7 +34,7 @@ public sealed class LuaSyntaxException(string message, int line) : Exception(mes
 /// A Lua 5.1 lexer: enough to tell code from strings and comments, and names from keywords. String and number
 /// tokens keep their source text, not their value; nothing here needs the value.
 /// </summary>
-public static class LuaLexer
+internal static class LuaLexer
 {
     private static readonly HashSet<string> Keywords =
     [

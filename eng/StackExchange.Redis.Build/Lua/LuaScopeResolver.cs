@@ -1,15 +1,15 @@
 ﻿namespace StackExchange.Redis.Build.Lua;
 
-public enum LuaAccess
+internal enum LuaAccess
 {
     Read,
     Write,
 }
 
 /// <summary>A use of a name that no enclosing local declares: what <c>luac -l</c> lists as GETGLOBAL / SETGLOBAL.</summary>
-public readonly record struct LuaFreeName(string Name, LuaAccess Access, int Line, int Start);
+internal readonly record struct LuaFreeName(string Name, LuaAccess Access, int Line, int Start);
 
-public enum LuaDeclarationKind
+internal enum LuaDeclarationKind
 {
     Local,
     LocalFunction,
@@ -19,9 +19,9 @@ public enum LuaDeclarationKind
     ImplicitArg,
 }
 
-public readonly record struct LuaDeclaration(string Name, LuaDeclarationKind Kind, int Line, int Start);
+internal readonly record struct LuaDeclaration(string Name, LuaDeclarationKind Kind, int Line, int Start);
 
-public sealed class LuaScopeResult(List<LuaFreeName> freeNames, List<LuaDeclaration> declarations)
+internal sealed class LuaScopeResult(List<LuaFreeName> freeNames, List<LuaDeclaration> declarations)
 {
     public List<LuaFreeName> FreeNames { get; } = freeNames;
     public List<LuaDeclaration> Declarations { get; } = declarations;
@@ -36,7 +36,7 @@ public sealed class LuaScopeResult(List<LuaFreeName> freeNames, List<LuaDeclarat
 /// <c>local x = y z = 1</c> the <c>z</c> is a new statement, so <c>x</c> is in scope for it, and only parsing the
 /// expression says so. Operator precedence doesn't matter for names, so expressions are parsed flat.
 /// </remarks>
-public sealed class LuaScopeResolver
+internal sealed class LuaScopeResolver
 {
     private readonly List<LuaToken> _tokens;
     private readonly List<string> _active = []; // active locals, innermost last

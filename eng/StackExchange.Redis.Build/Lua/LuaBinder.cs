@@ -1,10 +1,10 @@
-﻿using System.Text;
+﻿﻿using System.Text;
 
 namespace StackExchange.Redis.Build.Lua;
 
-public enum LuaParameterKind
+internal enum LuaParameterKind
 {
-    Key,        // RedisKey, or [RedisKey]: KEYS[i]
+    Key,        // RedisKey: KEYS[i]
     Value,      // string, RedisValue, byte[]: ARGV[j]
     Number,     // integer types, double, float: tonumber(ARGV[j])
     Boolean,    // bool: ARGV[j] == '1'
@@ -12,44 +12,50 @@ public enum LuaParameterKind
     ValueList,  // a list of values: ARGV[j..]
 }
 
-public readonly record struct LuaParameter(string Name, LuaParameterKind Kind)
+internal readonly record struct LuaParameter(string Name, LuaParameterKind Kind)
 {
     public bool IsKey => Kind is LuaParameterKind.Key or LuaParameterKind.KeyList;
     public bool IsList => Kind is LuaParameterKind.KeyList or LuaParameterKind.ValueList;
 }
 
-public enum LuaDiagnosticKind
+internal enum LuaDiagnosticKind
 {
-    SyntaxError,            // error: the lexer or resolver can't place the body
-    AtSyntax,               // error: "@name", the old syntax
-    ParameterNeverRead,     // error
-    ParameterRedeclared,    // error
-    ParameterNamedAfterGlobal, // error
-    ListNotLastOfKind,      // error
-    UnknownFreeName,        // warning: almost always a typo
-    AssignsGlobal,          // warning: Redis refuses to create globals at run time
-    MixesKeysOrArgv,        // warning: reads KEYS/ARGV directly as well as having bound parameters
+    // errors
+    SyntaxError,                // the lexer or parser refuses the body: SER312
+    AtSyntax,                   // "@name", LuaScript.Prepare's syntax: SER355
+    ParameterNeverRead,         // SER353
+    ParameterRedeclared,        // SER354
+    ParameterNamedAfterGlobal,  // SER352
+    ListNotLastOfKind,          // SER352
+
+    // warnings
+    UnknownFreeName,            // almost always a typo: SER313
+    AssignsGlobal,              // Redis refuses to create globals at run time: SER314
+    MixesKeysOrArgv,            // reads KEYS/ARGV directly as well as having bound parameters: SER356
 }
 
-public readonly record struct LuaDiagnostic(LuaDiagnosticKind Kind, string Message, int Line)
+/// <summary>A problem with a script. <see cref="Line"/> is the script's own line, from 1; 0 when it isn't about a line.</summary>
+internal readonly record struct LuaDiagnostic(LuaDiagnosticKind Kind, string Name, int Line, string Message)
 {
     public bool IsError => Kind < LuaDiagnosticKind.UnknownFreeName;
     public override string ToString() => $"{(IsError ? "error" : "warning")} {Kind} (line {Line}): {Message}";
 }
 
-public sealed class LuaBindResult(string? body, List<LuaDiagnostic> diagnostics)
+internal sealed class LuaBindResult(string? body, List<LuaDiagnostic> diagnostics)
 {
     /// <summary>The rewritten body, with bindings; null when there is an error.</summary>
     public string? Body { get; } = body;
+
     public List<LuaDiagnostic> Diagnostics { get; } = diagnostics;
 }
 
 /// <summary>
-/// Binds method parameters to a script body's free names, by adding <c>local</c> bindings on its first line.
+/// Checks a script's names against what the server provides, and binds method parameters to a script's free names by
+/// adding <c>local</c> bindings on its first line.
 /// </summary>
-public static class LuaBinder
+internal static class LuaBinder
 {
-    /// <summary>The globals a Redis script sees (identical on Redis 7.4 and 8.12), plus Valkey's and older servers' extras.</summary>
+    /// <summary>The globals a Redis script sees (identical on Redis 7.4 and 8.12), plus older servers' extras.</summary>
     public static readonly HashSet<string> KnownGlobals =
     [
         "ARGV", "KEYS", "_G", "_VERSION", "assert", "bit", "cjson", "cmsgpack", "collectgarbage", "coroutine", "error",
@@ -58,6 +64,40 @@ public static class LuaBinder
         "type", "unpack", "xpcall",
         "print", "dofile", "loadfile", "module", "require", "package", "debug", // older servers, or stripped since
     ];
+
+    /// <summary>
+    /// Check a script that isn't bound: one passed as text to <c>ScriptEvaluate</c> and friends. Reports syntax errors,
+    /// names that aren't defined anywhere, and assignments that would create a global.
+    /// </summary>
+    /// <param name="script">The script.</param>
+    /// <param name="atParameters">
+    /// <c>LuaScript.Prepare</c>'s syntax: <c>@name</c> in code is a parameter the library substitutes, so those names
+    /// are treated as defined.
+    /// </param>
+    public static List<LuaDiagnostic> Check(string script, bool atParameters)
+    {
+        var diagnostics = new List<LuaDiagnostic>();
+        var defined = new HashSet<string>();
+        if (atParameters)
+        {
+            var at = FindAtNames(script);
+            if (at.Count != 0)
+            {
+                var blanked = new StringBuilder(script);
+                foreach (var (offset, name, _) in at)
+                {
+                    blanked[offset] = ' ';
+                    defined.Add(name);
+                }
+
+                script = blanked.ToString();
+            }
+        }
+
+        if (!TryResolve(script, diagnostics, out var scope)) return diagnostics;
+        ReportFreeNames(scope, defined, diagnostics, out _);
+        return diagnostics;
+    }
 
     public static LuaBindResult Bind(string body, IReadOnlyList<LuaParameter> parameters)
     {
@@ -69,124 +109,159 @@ public static class LuaBinder
         {
             if (p.IsKey ? seenKeyList : seenValueList)
             {
-                diagnostics.Add(new(LuaDiagnosticKind.ListNotLastOfKind,
-                    $"'{p.Name}' follows a list of {(p.IsKey ? "keys" : "values")}: a list must be the last parameter of its kind", 0));
+                diagnostics.Add(new(LuaDiagnosticKind.ListNotLastOfKind, p.Name, 0,
+                    $"'{p.Name}' follows a list of {(p.IsKey ? "keys" : "values")}, and a list must be the last parameter of its kind"));
             }
+
             if (p.Kind == LuaParameterKind.KeyList) seenKeyList = true;
             if (p.Kind == LuaParameterKind.ValueList) seenValueList = true;
             if (KnownGlobals.Contains(p.Name))
             {
-                diagnostics.Add(new(LuaDiagnosticKind.ParameterNamedAfterGlobal,
-                    $"parameter '{p.Name}' has the name of a Lua or Redis global", 0));
+                diagnostics.Add(new(LuaDiagnosticKind.ParameterNamedAfterGlobal, p.Name, 0,
+                    $"parameter '{p.Name}' has the name of a Lua or Redis global, which the script could then not reach"));
             }
         }
 
-        if (FindAtNames(body, diagnostics)) return new(null, diagnostics);
+        var at = FindAtNames(body);
+        if (at.Count != 0)
+        {
+            foreach (var (_, name, line) in at)
+            {
+                diagnostics.Add(new(LuaDiagnosticKind.AtSyntax, name, line, $"'@{name}'"));
+            }
 
-        LuaScopeResult scope;
-        try
-        {
-            scope = LuaScopeResolver.Resolve(body);
-        }
-        catch (LuaSyntaxException ex)
-        {
-            diagnostics.Add(new(LuaDiagnosticKind.SyntaxError, ex.Message, ex.Line));
             return new(null, diagnostics);
         }
 
-        var byName = new Dictionary<string, LuaParameter>();
-        foreach (var p in parameters) byName[p.Name] = p;
+        if (!TryResolve(body, diagnostics, out var scope)) return new(null, diagnostics);
 
-        var read = new HashSet<string>();
-        bool readsKeysOrArgv = false;
-        var reportedUnknown = new HashSet<string>();
-        foreach (var free in scope.FreeNames)
-        {
-            if (byName.ContainsKey(free.Name))
-            {
-                if (free.Access == LuaAccess.Read) read.Add(free.Name);
-                continue;
-            }
-            if (free.Name is "KEYS" or "ARGV") readsKeysOrArgv = true;
-            if (free.Access == LuaAccess.Write)
-            {
-                diagnostics.Add(new(LuaDiagnosticKind.AssignsGlobal,
-                    $"'{free.Name}' is assigned without 'local': Redis refuses to create a global", free.Line));
-            }
-            else if (!KnownGlobals.Contains(free.Name) && reportedUnknown.Add(free.Name))
-            {
-                diagnostics.Add(new(LuaDiagnosticKind.UnknownFreeName,
-                    $"'{free.Name}' is neither a parameter nor a known global", free.Line));
-            }
-        }
+        var byName = new HashSet<string>();
+        foreach (var p in parameters) byName.Add(p.Name);
+
+        ReportFreeNames(scope, byName, diagnostics, out var read);
         foreach (var d in scope.Declarations)
         {
-            if (byName.ContainsKey(d.Name))
+            if (byName.Contains(d.Name))
             {
-                diagnostics.Add(new(LuaDiagnosticKind.ParameterRedeclared,
-                    $"parameter '{d.Name}' is redeclared ({d.Kind})", d.Line));
+                diagnostics.Add(new(LuaDiagnosticKind.ParameterRedeclared, d.Name, d.Line, $"parameter '{d.Name}' is redeclared ({d.Kind})"));
             }
         }
+
         foreach (var p in parameters)
         {
             if (!read.Contains(p.Name))
             {
-                diagnostics.Add(new(LuaDiagnosticKind.ParameterNeverRead, $"parameter '{p.Name}' is never read", 0));
+                diagnostics.Add(new(LuaDiagnosticKind.ParameterNeverRead, p.Name, 0, $"parameter '{p.Name}' is never read"));
             }
         }
-        if (readsKeysOrArgv && parameters.Count != 0)
+
+        if (parameters.Count != 0)
         {
-            diagnostics.Add(new(LuaDiagnosticKind.MixesKeysOrArgv,
-                "the body reads KEYS or ARGV directly as well as bound parameters", 0));
+            string? direct = null;
+            foreach (var free in scope.FreeNames)
+            {
+                if (free.Name is "KEYS" or "ARGV")
+                {
+                    direct = direct is null || direct == free.Name ? free.Name : "KEYS and ARGV";
+                }
+            }
+
+            if (direct is not null)
+            {
+                diagnostics.Add(new(LuaDiagnosticKind.MixesKeysOrArgv, direct, 0, $"the body reads {direct} directly as well as bound parameters"));
+            }
         }
 
         foreach (var d in diagnostics)
         {
             if (d.IsError) return new(null, diagnostics);
         }
+
         return new(Rewrite(body, parameters), diagnostics);
     }
 
-    // "@name" outside strings and comments is the old syntax; the lexer would refuse '@' anyway, so look first
-    private static bool FindAtNames(string body, List<LuaDiagnostic> diagnostics)
+    private static bool TryResolve(string script, List<LuaDiagnostic> diagnostics, out LuaScopeResult scope)
     {
-        if (body.IndexOf('@') < 0) return false;
         try
         {
-            // strip each '@' that is followed by a name, and see whether the lexer agrees it was code
-            var probe = new StringBuilder(body);
-            var lines = new List<(int Offset, int Line)>();
-            int line = 1;
-            for (int i = 0; i < body.Length; i++)
-            {
-                if (body[i] == '\n') line++;
-                if (body[i] == '@' && i + 1 < body.Length && (char.IsLetter(body[i + 1]) || body[i + 1] == '_'))
-                {
-                    probe[i] = ' ';
-                    lines.Add((i, line));
-                }
-            }
-            var tokens = LuaLexer.Tokenize(probe.ToString());
-            bool any = false;
-            foreach (var (offset, atLine) in lines)
-            {
-                // the '@' was code if a name token starts right after it
-                foreach (var t in tokens)
-                {
-                    if (t.Start == offset + 1 && t.Kind == LuaTokenKind.Name)
-                    {
-                        diagnostics.Add(new(LuaDiagnosticKind.AtSyntax, $"'@{t.Text}': write '{t.Text}' (plain Lua binds by name)", atLine));
-                        any = true;
-                        break;
-                    }
-                }
-            }
-            return any;
+            scope = LuaScopeResolver.Resolve(script);
+            return true;
         }
-        catch (LuaSyntaxException)
+        catch (LuaSyntaxException ex)
         {
-            return false; // let the resolver report it
+            diagnostics.Add(new(LuaDiagnosticKind.SyntaxError, "", ex.Line, ex.Message));
+            scope = null!;
+            return false;
         }
+    }
+
+    // free names that aren't parameters: unknown reads, and writes (which would create a global); one report per name
+    private static void ReportFreeNames(LuaScopeResult scope, HashSet<string> parameters, List<LuaDiagnostic> diagnostics, out HashSet<string> parametersRead)
+    {
+        parametersRead = [];
+        var reported = new HashSet<string>();
+
+        // a name the script assigns is reported as that (SER314), and not again for being read
+        var written = new HashSet<string>();
+        foreach (var free in scope.FreeNames)
+        {
+            if (free.Access == LuaAccess.Write) written.Add(free.Name);
+        }
+
+        foreach (var free in scope.FreeNames)
+        {
+            if (parameters.Contains(free.Name))
+            {
+                if (free.Access == LuaAccess.Read) parametersRead.Add(free.Name);
+                continue;
+            }
+
+            if (free.Access == LuaAccess.Write)
+            {
+                if (reported.Add("=" + free.Name))
+                {
+                    diagnostics.Add(new(LuaDiagnosticKind.AssignsGlobal, free.Name, free.Line, $"'{free.Name}' is assigned without 'local'"));
+                }
+            }
+            else if (!KnownGlobals.Contains(free.Name) && !written.Contains(free.Name) && reported.Add(free.Name))
+            {
+                diagnostics.Add(new(LuaDiagnosticKind.UnknownFreeName, free.Name, free.Line, $"'{free.Name}' is neither a parameter nor a known global"));
+            }
+        }
+    }
+
+    // "@name" in code, not in a string or comment: blank each candidate '@' and see whether the lexer puts a name there
+    private static List<(int Offset, string Name, int Line)> FindAtNames(string body)
+    {
+        var found = new List<(int, string, int)>();
+        if (body.IndexOf('@') < 0) return found;
+
+        var probe = new StringBuilder(body);
+        var candidates = new List<(int Offset, int Line)>();
+        int line = 1;
+        for (int i = 0; i < body.Length; i++)
+        {
+            if (body[i] == '\n') line++;
+            if (body[i] == '@' && i + 1 < body.Length && (char.IsLetter(body[i + 1]) || body[i + 1] == '_'))
+            {
+                probe[i] = ' ';
+                candidates.Add((i, line));
+            }
+        }
+
+        var tokens = LuaLexer.Tokenize(probe.ToString());
+        var starts = new Dictionary<int, string>();
+        foreach (var t in tokens)
+        {
+            if (t.Kind == LuaTokenKind.Name) starts[t.Start] = t.Text;
+        }
+
+        foreach (var (offset, atLine) in candidates)
+        {
+            if (starts.TryGetValue(offset + 1, out var name)) found.Add((offset, name, atLine));
+        }
+
+        return found;
     }
 
     private static string Rewrite(string body, IReadOnlyList<LuaParameter> parameters)
@@ -221,6 +296,7 @@ public static class LuaBinder
                     break;
             }
         }
+
         string bindings = sb.ToString();
 
         // a "#!lua" shebang must stay on line 1, so the bindings start line 2 instead
@@ -229,6 +305,7 @@ public static class LuaBinder
             int nl = body.IndexOf('\n');
             return nl < 0 ? body + "\n" + bindings : body.Substring(0, nl + 1) + bindings + body.Substring(nl + 1);
         }
+
         return bindings + body;
     }
 }

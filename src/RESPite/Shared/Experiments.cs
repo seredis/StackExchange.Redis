@@ -77,6 +77,17 @@
         /// </remarks>
         public const string LeasedConnections = "SER104";
 
+        /// <summary>
+        /// Declared scripts: <c>[RedisScript]</c> on a partial method, the generator that implements it, and the
+        /// <c>RespScript</c> descriptor and send methods the generated code calls.
+        /// </summary>
+        /// <remarks>
+        /// The declaration is meant to replace <c>LuaScript</c>, <c>LoadedLuaScript</c> and passing script text
+        /// to <c>ScriptEvaluate</c>; the plan is to mark those obsolete once this has settled (4.1). Gated while
+        /// the shape of the declaration and of the reply handling can still change.
+        /// </remarks>
+        public const string DeclaredScripts = "SER105";
+
         // ReSharper restore InconsistentNaming
 
         // this one is not a real experiment; it exists to help me

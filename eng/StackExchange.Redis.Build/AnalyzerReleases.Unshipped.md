@@ -19,3 +19,11 @@ SER309  | Usage    | Warning  | ConfigurationTextAnalyzer: configuration text th
 SER310  | Usage    | Info     | CancellationAnalyzer: a redis call that cannot honour the CancellationToken parameter its enclosing method accepts
 SER311  | Usage    | Warning  | RespInterpolationAnalyzer: literal text in a RESP interpolated command is parsed and encoded on every call, where a fragment or resolved command is prepared once
 SER351  | Build    | Warning  | RespFragmentGenerator: a [Resp] declaration that cannot be implemented, which would otherwise be skipped silently
+SER312  | Usage    | Error    | LuaScriptAnalyzer, RedisScriptGenerator: a Lua script, written as a constant, that the server would refuse to compile
+SER313  | Usage    | Warning  | LuaScriptAnalyzer, RedisScriptGenerator: a script reads a name that is not a local, a parameter or a server global
+SER314  | Usage    | Warning  | LuaScriptAnalyzer, RedisScriptGenerator: a script assigns to an undeclared name, which Redis refuses at run time
+SER352  | Build    | Error    | RedisScriptGenerator: a [RedisScript] declaration that cannot be implemented
+SER353  | Build    | Error    | RedisScriptGenerator: a [RedisScript] parameter the script never reads
+SER354  | Build    | Error    | RedisScriptGenerator: a [RedisScript] parameter the script redeclares
+SER355  | Build    | Error    | RedisScriptGenerator: @name, LuaScript.Prepare's syntax, in a [RedisScript] body
+SER356  | Build    | Warning  | RedisScriptGenerator: a [RedisScript] body that reads KEYS or ARGV as well as bound parameters

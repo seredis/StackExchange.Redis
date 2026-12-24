@@ -1,0 +1,165 @@
+using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
+using RESPite;
+using RESPite.Messages;
+using StackExchange.Redis.Protocol;
+
+namespace StackExchange.Redis
+{
+    /// <summary>
+    /// Declares a method whose body is a Lua script; the StackExchange.Redis source generator implements it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Put this on a <c>static partial</c> extension method in a <c>static partial</c> class. The receiver is the
+    /// thing the script runs against: <see cref="RedisScripts"/>, <c>IDatabase</c>, or any other
+    /// <see cref="IRespKeyspaceTarget"/>. The return type is <c>ValueTask</c> or <c>ValueTask&lt;T&gt;</c>.
+    /// </para>
+    /// <para>
+    /// <b>The script is plain Lua, and its parameters are the method's.</b> A name the script reads without declaring
+    /// it is bound to the method parameter of the same name: <c>RedisKey</c> parameters become <c>KEYS</c>, everything
+    /// else <c>ARGV</c>, each converted to a Lua value of the matching kind. <c>CommandFlags</c> and
+    /// <c>CancellationToken</c> parameters are recognised by type and never sent.
+    /// </para>
+    /// <para>
+    /// The script is checked when the project builds: a Lua syntax error, a parameter the script never reads, and a
+    /// name that is neither a parameter nor a Redis global are all reported then, rather than when the script runs.
+    /// </para>
+    /// </remarks>
+    [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
+    [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+    public sealed class RedisScriptAttribute : Attribute
+    {
+        /// <summary>Declares the method's body as a Lua script.</summary>
+        /// <param name="script">The Lua script; it must be a constant.</param>
+        public RedisScriptAttribute(string script) => Script = script;
+
+        /// <summary>The Lua script, as declared.</summary>
+        public string Script { get; }
+
+        /// <summary>
+        /// Whether the script only reads. A read-only script is sent as <c>EVALSHA_RO</c> (Redis 7.0 and later), may
+        /// be sent to a replica, and is retried as a read.
+        /// </summary>
+        public bool ReadOnly { get; set; }
+
+        /// <summary>
+        /// The reply handler, for a return type the generator has no handler for: a type implementing
+        /// <c>IRespHandler&lt;T&gt;</c> for the method's <c>ValueTask&lt;T&gt;</c>, with a public parameterless
+        /// constructor.
+        /// </summary>
+        public Type? Handler { get; set; }
+    }
+
+    /// <summary>
+    /// A Lua script ready to send: its text, its SHA1 and whether it only reads.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// What a <see cref="RedisScriptAttribute"/> method holds, once, in a static field. It can be used by hand too,
+    /// with <see cref="Scripts.EvaluateAsync{TResult}(RedisScripts, RespScript, ReadOnlySpan{RedisKey}, ReadOnlySpan{RedisValue}, IRespHandler{TResult}, CommandFlags, CancellationToken)"/>.
+    /// </para>
+    /// <para>
+    /// Sending one works as <c>Scripts.EvaluateAsync(string, ...)</c> does: <c>EVALSHA</c>, preceded by
+    /// <c>SCRIPT LOAD</c> on an endpoint not yet known to have the script, and repaired with <c>EVAL</c> if the
+    /// server has forgotten it.
+    /// </para>
+    /// </remarks>
+    [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
+    public sealed class RespScript
+    {
+        /// <summary>Describe a script.</summary>
+        /// <param name="script">The Lua script, exactly as it should be sent.</param>
+        /// <param name="readOnly">Whether the script only reads; see <see cref="RedisScriptAttribute.ReadOnly"/>.</param>
+        public RespScript(string script, bool readOnly = false)
+        {
+            Script = script ?? throw new ArgumentNullException(nameof(script));
+            IsReadOnly = readOnly;
+            Hash = Scripts.Sha1Hex(script);
+        }
+
+        /// <summary>The Lua script, exactly as it is sent.</summary>
+        public string Script { get; }
+
+        /// <summary>Whether the script only reads.</summary>
+        public bool IsReadOnly { get; }
+
+        /// <summary>The script's SHA1, in lower-case hex: what <c>EVALSHA</c> and <c>SCRIPT LOAD</c> use.</summary>
+        public string Hash { get; }
+
+        /// <inheritdoc/>
+        public override string ToString() => Hash;
+    }
+
+    /// <content>
+    /// Sending a <see cref="RespScript"/>: what generated <see cref="RedisScriptAttribute"/> methods call.
+    /// </content>
+    public static partial class Scripts
+    {
+        /// <summary>Run a script and read its reply with a handler.</summary>
+        /// <typeparam name="TResult">What the handler reads the reply as.</typeparam>
+        /// <param name="scripts">The scripting command group.</param>
+        /// <param name="script">The script.</param>
+        /// <param name="keys">The keys the script accesses; these route the command.</param>
+        /// <param name="args">Everything else the script needs.</param>
+        /// <param name="handler">Reads the reply.</param>
+        /// <param name="flags">Command flags.</param>
+        /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+        /// <remarks>
+        /// <c>EVALSHA</c>, or <c>EVALSHA_RO</c> when <see cref="RespScript.IsReadOnly"/>, preceded by <c>SCRIPT LOAD</c>
+        /// when needed: the same path as <c>EvaluateAsync(string, ...)</c>, with a typed reply.
+        /// </remarks>
+        [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
+        public static ValueTask<TResult> EvaluateAsync<TResult>(
+            this RedisScripts scripts,
+            RespScript script,
+            ReadOnlySpan<RedisKey> keys,
+            ReadOnlySpan<RedisValue> args,
+            IRespHandler<TResult> handler,
+            CommandFlags flags = CommandFlags.None,
+            CancellationToken cancellationToken = default)
+        {
+            if (script is null) throw new ArgumentNullException(nameof(script));
+            if (handler is null) throw new ArgumentNullException(nameof(handler));
+            return Evaluate(scripts, script.Script, keys, args, flags, script.IsReadOnly, handler, cancellationToken);
+        }
+
+        /// <summary>Run a script for its effect, discarding its reply.</summary>
+        /// <param name="scripts">The scripting command group.</param>
+        /// <param name="script">The script.</param>
+        /// <param name="keys">The keys the script accesses; these route the command.</param>
+        /// <param name="args">Everything else the script needs.</param>
+        /// <param name="flags">Command flags.</param>
+        /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
+        /// <remarks>An error reply still fails the task; only a successful reply is discarded.</remarks>
+        [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
+        public static ValueTask ExecuteAsync(
+            this RedisScripts scripts,
+            RespScript script,
+            ReadOnlySpan<RedisKey> keys,
+            ReadOnlySpan<RedisValue> args,
+            CommandFlags flags = CommandFlags.None,
+            CancellationToken cancellationToken = default)
+        {
+            if (script is null) throw new ArgumentNullException(nameof(script));
+            var pending = Evaluate(scripts, script.Script, keys, args, flags, script.IsReadOnly, IgnoreReply.Instance, cancellationToken);
+            if (pending.IsCompletedSuccessfully)
+            {
+                _ = pending.Result;
+                return default;
+            }
+
+            return new ValueTask(pending.AsTask());
+        }
+
+        /// <summary>Accepts any reply that isn't an error; errors never reach a handler.</summary>
+        private sealed class IgnoreReply : IRespHandler<bool>
+        {
+            public static readonly IgnoreReply Instance = new();
+
+            public bool Parse(ref RespReader reader) => true;
+        }
+    }
+}

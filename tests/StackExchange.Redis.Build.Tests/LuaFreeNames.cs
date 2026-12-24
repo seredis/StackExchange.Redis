@@ -136,21 +136,22 @@ public class LuaFreeNames
     }
 
     [Theory]
-    [InlineData("local seed = 1 return seed", LuaDiagnosticKind.ParameterRedeclared)]
-    [InlineData("for seed = 1, 2 do end return seed", LuaDiagnosticKind.ParameterRedeclared)]
-    [InlineData("local function f(seed) return seed end return f(seed)", LuaDiagnosticKind.ParameterRedeclared)]
-    [InlineData("return 1", LuaDiagnosticKind.ParameterNeverRead)]
-    [InlineData("seed = 1 return 1", LuaDiagnosticKind.ParameterNeverRead)] // written, never read
-    [InlineData("return @seed", LuaDiagnosticKind.AtSyntax)]
-    [InlineData("return seed + cuont", LuaDiagnosticKind.UnknownFreeName)]
-    [InlineData("total = seed return total", LuaDiagnosticKind.AssignsGlobal)]
-    [InlineData("return seed, ARGV[1]", LuaDiagnosticKind.MixesKeysOrArgv)]
-    [InlineData("return seed ..", LuaDiagnosticKind.SyntaxError)]
-    [InlineData("if seed then return 1", LuaDiagnosticKind.SyntaxError)]
-    [InlineData("return 'seed", LuaDiagnosticKind.SyntaxError)]
-    [InlineData("return seed --[[ unterminated", LuaDiagnosticKind.SyntaxError)]
-    public void Diagnostics(string body, LuaDiagnosticKind kind)
+    [InlineData("local seed = 1 return seed", nameof(LuaDiagnosticKind.ParameterRedeclared))]
+    [InlineData("for seed = 1, 2 do end return seed", nameof(LuaDiagnosticKind.ParameterRedeclared))]
+    [InlineData("local function f(seed) return seed end return f(seed)", nameof(LuaDiagnosticKind.ParameterRedeclared))]
+    [InlineData("return 1", nameof(LuaDiagnosticKind.ParameterNeverRead))]
+    [InlineData("seed = 1 return 1", nameof(LuaDiagnosticKind.ParameterNeverRead))] // written, never read
+    [InlineData("return @seed", nameof(LuaDiagnosticKind.AtSyntax))]
+    [InlineData("return seed + cuont", nameof(LuaDiagnosticKind.UnknownFreeName))]
+    [InlineData("total = seed return total", nameof(LuaDiagnosticKind.AssignsGlobal))]
+    [InlineData("return seed, ARGV[1]", nameof(LuaDiagnosticKind.MixesKeysOrArgv))]
+    [InlineData("return seed ..", nameof(LuaDiagnosticKind.SyntaxError))]
+    [InlineData("if seed then return 1", nameof(LuaDiagnosticKind.SyntaxError))]
+    [InlineData("return 'seed", nameof(LuaDiagnosticKind.SyntaxError))]
+    [InlineData("return seed --[[ unterminated", nameof(LuaDiagnosticKind.SyntaxError))]
+    public void Diagnostics(string body, string expected)
     {
+        var kind = (LuaDiagnosticKind)Enum.Parse(typeof(LuaDiagnosticKind), expected);
         var result = Bind(body, ("seed", LuaParameterKind.Number));
         Assert.Contains(result.Diagnostics, d => d.Kind == kind);
     }

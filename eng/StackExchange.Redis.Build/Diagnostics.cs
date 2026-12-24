@@ -394,5 +394,142 @@ internal static class Diagnostics
         description: "The RespFragment generator implements [Resp] partial properties of type RespFragment or RespCommand; a declaration it cannot match is skipped, which would otherwise appear only as a missing implementation part.",
         helpLinkUri: HelpLink("SER351"));
 
+    /// <summary>
+    /// A Lua script, written in the source as a constant, that the server would refuse to compile.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An error, and one of the certain kind (see the type remarks): the check is a Lua 5.1 lexer and parser that
+    /// agrees with <c>luac5.1</c> on which scripts are invalid, and on the line it reports, so a script this flags
+    /// fails every time it runs. Reported for a <c>[RedisScript]</c> body, and for a constant passed as the script
+    /// to <c>ScriptEvaluate</c>, <c>ScriptLoad</c>, <c>LuaScript.Prepare</c> and the command group's
+    /// <c>EvaluateAsync</c>.
+    /// </para>
+    /// <para>
+    /// Not checked: the compiler's limits (more than 200 locals or 60 upvalues in one function, very deep
+    /// nesting). A script that hits one still fails on the server only.
+    /// </para>
+    /// </remarks>
+    public static readonly DiagnosticDescriptor LuaSyntaxError = new(
+        id: "SER312",
+        title: "Lua syntax error in a script",
+        messageFormat: "This script does not compile: line {0}: {1}",
+        category: UsageCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The script is checked with a Lua 5.1 parser, the language Redis and Valkey run scripts in. The server would refuse it with the same error, every time it runs.",
+        helpLinkUri: HelpLink("SER312"));
+
+    /// <summary>
+    /// A name a script reads that is neither declared in it, nor a parameter, nor a global the server provides.
+    /// </summary>
+    /// <remarks>
+    /// Almost always a typo. Reading an undefined global is an error on Redis 7 and later
+    /// ("attempted to access nonexistent global variable"), and <c>nil</c> before that. A warning rather than an
+    /// error because the set of globals varies a little between servers and versions.
+    /// </remarks>
+    public static readonly DiagnosticDescriptor LuaUnknownGlobal = new(
+        id: "SER313",
+        title: "Script reads a name that is not defined",
+        messageFormat: "'{0}' (line {1}) is not a local, a parameter or a global the server provides; is it a typo?",
+        category: UsageCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "A name read without being declared is looked up as a global. Redis provides a fixed set (redis, KEYS, ARGV, cjson, string, math, ...); anything else is an error on Redis 7 and later, and nil before that.",
+        helpLinkUri: HelpLink("SER313"));
+
+    /// <summary>
+    /// A script assigns to a name it hasn't declared, which would create a global.
+    /// </summary>
+    /// <remarks>
+    /// Redis refuses that at run time ("Attempt to modify a readonly table" on 7 and later, "Script attempted to
+    /// create global variable" before). A warning, not an error, for the same reason as <see cref="LuaUnknownGlobal"/>.
+    /// </remarks>
+    public static readonly DiagnosticDescriptor LuaAssignsGlobal = new(
+        id: "SER314",
+        title: "Script assigns to an undeclared name",
+        messageFormat: "'{0}' (line {1}) is assigned without 'local', which would create a global; Redis refuses that when the script runs",
+        category: UsageCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Scripts cannot create globals: Redis refuses the assignment when the script runs. Declare the variable with 'local'.",
+        helpLinkUri: HelpLink("SER314"));
+
+    /// <summary>
+    /// A <c>[RedisScript]</c> declaration the generator cannot implement.
+    /// </summary>
+    /// <remarks>
+    /// An error rather than following <see cref="RespFragmentNotGenerated"/>'s warning: nothing is generated, so the
+    /// build fails anyway with "partial method must have an implementation part", and this is the message that says
+    /// why. Covers the shape of the method, a parameter or return type with no binding or handler, the list rule and
+    /// a parameter named after a global.
+    /// </remarks>
+    public static readonly DiagnosticDescriptor RedisScriptNotGenerated = new(
+        id: "SER352",
+        title: "[RedisScript] declaration cannot be implemented",
+        messageFormat: "[RedisScript] on '{0}' cannot be implemented: {1}",
+        category: BuildCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "The generator implements [RedisScript] on a static partial extension method returning ValueTask or ValueTask<T>, whose parameters are keys, values, numbers, booleans, lists of keys or values, CommandFlags and a CancellationToken.",
+        helpLinkUri: HelpLink("SER352"));
+
+    /// <summary>A <c>[RedisScript]</c> parameter the script never reads.</summary>
+    /// <remarks>
+    /// Parameters bind to the script's free names by name, so a parameter that matches none is almost always a
+    /// misspelling on one side or the other, and the value would be sent and ignored. An assignment alone doesn't
+    /// count as reading it.
+    /// </remarks>
+    public static readonly DiagnosticDescriptor ScriptParameterNotRead = new(
+        id: "SER353",
+        title: "Script parameter is never read",
+        messageFormat: "Parameter '{0}' is never read by the script; a parameter binds to the name the script reads",
+        category: BuildCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "A [RedisScript] method's parameters bind to the names the script reads without declaring them. A parameter no such name matches would be sent and ignored, which usually means one of the two is misspelt.",
+        helpLinkUri: HelpLink("SER353"));
+
+    /// <summary>A <c>[RedisScript]</c> parameter that the script also declares.</summary>
+    /// <remarks>
+    /// Legal Lua, but whether a given use means the parameter or the local then depends on where it sits, which the
+    /// reader of the script can't see.
+    /// </remarks>
+    public static readonly DiagnosticDescriptor ScriptParameterRedeclared = new(
+        id: "SER354",
+        title: "Script redeclares a parameter",
+        messageFormat: "The script declares '{0}' (line {1}), which is also a parameter; rename one of them",
+        category: BuildCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "A local, function parameter or loop variable with a method parameter's name shadows it, so whether a use means the parameter depends on where it is.",
+        helpLinkUri: HelpLink("SER354"));
+
+    /// <summary><c>@name</c> in a <c>[RedisScript]</c> body: <c>LuaScript.Prepare</c>'s syntax.</summary>
+    public static readonly DiagnosticDescriptor ScriptAtParameter = new(
+        id: "SER355",
+        title: "[RedisScript] uses @name",
+        messageFormat: "'@{0}' (line {1}) is LuaScript.Prepare syntax; [RedisScript] binds plain names, so write '{0}'",
+        category: BuildCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "A [RedisScript] body is plain Lua, and binds a parameter to the name the script reads. '@' is not Lua, so the server would refuse it.",
+        helpLinkUri: HelpLink("SER355"));
+
+    /// <summary>A <c>[RedisScript]</c> body that reads <c>KEYS</c> or <c>ARGV</c> as well as having bound parameters.</summary>
+    /// <remarks>
+    /// The bound parameters take the first positions, in declaration order, so <c>ARGV[1]</c> in the body is the
+    /// first value parameter, not whatever the reader expects. A warning: it works, but it reads wrong.
+    /// </remarks>
+    public static readonly DiagnosticDescriptor ScriptMixesKeysOrArgv = new(
+        id: "SER356",
+        title: "[RedisScript] body reads KEYS or ARGV directly",
+        messageFormat: "The script reads {0} directly as well as bound parameters; use the parameters by name",
+        category: BuildCategory,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Bound parameters occupy KEYS and ARGV in declaration order, so reading them by position as well makes the positions the reader sees wrong.",
+        helpLinkUri: HelpLink("SER356"));
+
     private static string HelpLink(string id) => string.Format(HelpLinkFormat, id);
 }

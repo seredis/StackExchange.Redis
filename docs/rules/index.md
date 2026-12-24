@@ -37,6 +37,9 @@ Unlike everything under [Usage](#usage), these describe code that does not do wh
 - [SER307](../SyncOverAsync) - blocking on a redis call instead of awaiting it ("sync over async")
 - [SER308](../SyncOverAsync) - the same, via the library's own `Wait`/`WaitAll`/`TryWait` helpers
 - [SER309](SER309) - configuration text that may include the password, being logged or otherwise output
+- [SER312](SER312) - **error**: a Lua script, written as a constant, that the server would refuse to compile
+- [SER313](SER313) - a script reads a name that nothing defines; almost always a typo
+- [SER314](SER314) - a script assigns to an undeclared name, which Redis refuses at run time
 
 ## Usage
 
@@ -52,6 +55,11 @@ Unlike everything under [Usage](#usage), these describe code that does not do wh
 
 - [SER350](SER350) - language version too low for generated code
 - [SER351](SER351) - a `[Resp]` declaration the fragment generator cannot implement
+- [SER352](SER352) - **error**: a `[RedisScript]` declaration the generator cannot implement
+- [SER353](SER353) - **error**: a `[RedisScript]` parameter the script never reads
+- [SER354](SER354) - **error**: a `[RedisScript]` parameter the script redeclares
+- [SER355](SER355) - **error**: `@name` in a `[RedisScript]` body
+- [SER356](SER356) - a `[RedisScript]` body that reads `KEYS` or `ARGV` as well as bound parameters
 
 ## When these rules stay quiet
 
@@ -84,8 +92,8 @@ rare, not impossible. If one of these rules flags something it should not have, 
 than something to work around: please
 [report it](https://github.com/seredis/StackExchange.Redis/issues/new) with the transaction as written.
 
-Five rules are not in this family, because they are not suggesting an improvement to working code: `SER350`
-reports a build problem, and [SER305](SER305)/[SER306](SER306)/[SER307](../SyncOverAsync) report code that does
+Several rules are not in this family, because they are not suggesting an improvement to working code: `SER350`
+and `SER351`-`SER356` report build problems, [SER312](SER312)-[SER314](SER314) check Lua scripts rather than transactions, and [SER305](SER305)/[SER306](SER306)/[SER307](../SyncOverAsync) report code that does
 not do what it looks like, and [SER309](SER309) reports a possible disclosure. Those have their own, much narrower quiet-lists on their own pages - they are flow-insensitive by design, so most of the
 caveats above (a loop, an `if`, a transaction passed elsewhere) simply do not arise.
 

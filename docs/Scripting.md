@@ -1,12 +1,66 @@
 Scripting
 ===
 
-[Lua scripting](https://redis.io/commands/EVAL) lets you run a script server-side, atomically, in one round trip. StackExchange.Redis exposes this through `db.Scripts.EvaluateAsync(script, keys, args)` (and the read-only `EvaluateReadOnlyAsync` twin), plus the `IServer.ScriptLoad(Async)`/`ScriptExists(Async)`/`ScriptFlush(Async)` support commands.
+[Lua scripting](https://redis.io/commands/EVAL) lets you run a script server-side, atomically, in one round trip. There are two ways to do it:
 
-The `IDatabase` forms - `ScriptEvaluateResp(Async)`/`ScriptEvaluateReadOnlyResp(Async)`, and the classic `ScriptEvaluate(Async)` - are unchanged and are not going anywhere; they are covered below where they differ. See [The original `IDatabase` API](LegacyApi).
+- **Declare the script as a method** with `[RedisScript]`, and the build implements it: the method's parameters become the script's variables, the script is checked when you compile, and the call is typed. This is the recommended way for scripts written in your code; it is new in 4.0 and experimental ([SER105](exp/SER105)).
+- **Pass the script as text**: `db.Scripts.EvaluateAsync(script, keys, args)` (and the read-only `EvaluateReadOnlyAsync` twin), plus the `IServer.ScriptLoad(Async)`/`ScriptExists(Async)`/`ScriptFlush(Async)` support commands. Use this when the script isn't known until run time.
 
-Basic use
+The `IDatabase` forms - `ScriptEvaluateResp(Async)`/`ScriptEvaluateReadOnlyResp(Async)`, and the classic `ScriptEvaluate(Async)` - are unchanged; they are covered below where they differ. See [The original `IDatabase` API](LegacyApi).
+
+Declared scripts
 ---
+
+Write the script as a `[RedisScript]` attribute on a `static partial` extension method, and leave the method without a body:
+
+```csharp
+public static partial class RateLimits
+{
+    [RedisScript("""
+        local count = redis.call('INCR', key)
+        if count == 1 then redis.call('EXPIRE', key, windowSeconds) end
+        return count <= limit
+        """)]
+    public static partial ValueTask<bool> TryAcquireAsync(
+        this IDatabase db, RedisKey key, int windowSeconds, long limit,
+        CancellationToken cancellationToken = default);
+}
+
+// ...
+if (await db.TryAcquireAsync($"rate:{user}", windowSeconds: 60, limit: 100, cancellationToken)) { /* ... */ }
+```
+
+The script is plain Lua, with no `KEYS[1]` and no `@` placeholders. A name the script reads without declaring it is bound to the method parameter of the same name:
+
+| Parameter type | Arrives in the script as |
+|---|---|
+| `RedisKey` | the key (sent in `KEYS`, so it routes the command and gets any key prefix) |
+| `string`, `RedisValue`, `byte[]` | a string |
+| `int`, `long`, `double` and the other numeric types | a number (`tonumber` is done for you) |
+| `bool` | `true` or `false` |
+| `ReadOnlySpan<RedisKey>`, `RedisKey[]` | a Lua table of keys; at most one, and after any single keys |
+| `ReadOnlySpan<RedisValue>`, `RedisValue[]` | a Lua table of values; at most one, and after any single values |
+| `CommandFlags`, `CancellationToken` | not sent: they apply to the call |
+
+The `this` parameter is what the script runs against: `IDatabase`, any other database target (`RespDatabaseContext`, `RespBatch`, `RespTransaction`), or `RedisScripts` itself (`db.Scripts`). The return type is `ValueTask` for a script whose reply you don't need, or `ValueTask<T>` for `long`, `long?`, `double`, `bool`, `string?`, `RedisValue` or `RespResult`. For anything else, write an `IRespHandler<T>` and name it with `Handler = typeof(...)`.
+
+`ReadOnly = true` sends the script as `EVALSHA_RO` (Redis 7.0 and later), which may run on a replica and is retried as a read.
+
+What the build checks, so that these are compile errors rather than run-time ones:
+
+- the script's Lua syntax ([SER312](rules/SER312)), against the same Lua 5.1 grammar the server uses, reported on the script's own line;
+- a parameter the script never reads ([SER353](rules/SER353)), which is almost always a misspelling on one side;
+- a name that is neither a local, a parameter nor something the server provides ([SER313](rules/SER313)), and an assignment that would create a global ([SER314](rules/SER314));
+- the declaration itself: a parameter or return type with no binding, the shape of the method, or a parameter that would hide a Lua global ([SER352](rules/SER352)).
+
+The script is sent the same way as the text form below: `EVALSHA`, with a `SCRIPT LOAD` in the same write the first time an endpoint sees it, and repaired transparently after `NOSCRIPT`. Binding adds one line of `local` declarations at the start of the script's first line, so line numbers in a server error still match the declaration. Generated methods need C# 12 or later.
+
+The same syntax and name checks ([SER312](rules/SER312), [SER313](rules/SER313), [SER314](rules/SER314)) also run on a script passed as a constant string to `ScriptEvaluate`, `ScriptLoad`, `LuaScript.Prepare` or `db.Scripts.EvaluateAsync`.
+
+Scripts as text
+---
+
+### Basic use
 
 `EvaluateAsync` takes the script text, the keys (available to the script as `KEYS`), and the values (available as `ARGV`) as two separate `ReadOnlySpan<RedisKey>`/`ReadOnlySpan<RedisValue>` parameters - kept separate deliberately, since the script indexes them separately too (`KEYS[1]`, `ARGV[1]`, ...); there's no benefit to the caller in combining them into one collection:
 
@@ -35,8 +89,7 @@ using RespResult result = db.ScriptEvaluateResp(
     new RedisValue[] { 123 });
 ```
 
-Reading the result: `RespResult` vs `RedisResult`
----
+### Reading the result: `RespResult` vs `RedisResult`
 
 `db.Scripts.EvaluateAsync` and `ScriptEvaluateResp` both return a `RespResult`: a leased, undecoded view over the raw reply, backed by a pooled buffer rather than a fresh allocation per call. You `using` it to return the buffer once you're done. This is in contrast to the classic `ScriptEvaluate` (no `Resp` suffix, taking `RedisKey[]?`/`RedisValue[]?` arrays), which returns a `RedisResult` - a fully-materialized, general-purpose tree that's easy to cast (`(string)`, `(long)`, `(RedisValue[])`, etc.) but that always allocates: a wrapper object per node, plus a decoded value per scalar. There is no `RedisResult`-returning form on `db.Scripts`; the casts become reads from the `RespResult`. Prefer the `RespResult` forms for new code, especially when the result is a single scalar (the common case, especially for a blob payload):
 
@@ -77,7 +130,7 @@ the lease.
 
 A `RespResult` is never itself a `null` C# reference - the reply is always a real, non-null `RespResult`, and `IsNull` tells you whether the underlying RESP reply itself was a null. There are three distinct null encodings on the wire and `RespResult` preserves which one you got rather than collapsing them, but `IsNull` is the test you want; see below. This also leaves room for RESP3 attribute metadata on a null reply in future.
 
-### Testing what came back
+#### Testing what came back
 
 Prefer the category tests - `IsScalar`, `IsAggregate`, `IsNull`, `IsError` - over comparing `Prefix` against a specific `RespPrefix`. The category is stable; the specific prefix is not, because the same command can be encoded differently under RESP2 and RESP3, and which protocol you get depends on the server version and on configuration rather than on your code:
 
@@ -125,8 +178,7 @@ RedisValue[]? values = parent.ReadPastArray(static (ref r) => r.ReadRedisValue()
 
 This is equivalent to the manual loop above, just without needing to write it out yourself, and capturing the results as an array.
 
-Leasing the keys and values
----
+### Leasing the keys and values
 
 `db.Scripts.EvaluateAsync` takes its keys and values as `ReadOnlySpan<>`, so there is no array to manage: a collection expression (`["mykey"]`, as above) or a slice of a buffer you already own both work, and the call is finished with them before it returns.
 
@@ -152,15 +204,14 @@ finally
 
 The arguments are rendered into the request before the call returns - before the task is handed back, for the async form - so the library is not reading your arrays afterwards, whether the call succeeded, threw, or was fire-and-forget. See [Leasing the argument buffer](Execute#leasing-the-argument-buffer) for the async and batched shapes, and for the one caveat: a `RedisValue` wrapping a `ReadOnlyMemory<byte>` is rendered by value, so the array is yours again but the bytes behind such a value are not - a known gap, expected to close in a future update.
 
-Ad-hoc commands
----
+### Ad-hoc commands
 
 For an arbitrary Redis command (not necessarily Lua), `db.Context.SendAsync<RespResult>($"...")` returns the same `RespResult`, and `IDatabase.ExecuteResp(Async)` follows the same pattern - see [Ad-hoc commands](Execute) for details. Neither takes separate keys/values, because - unlike a script's fixed `KEYS`-then-`ARGV` shape - an arbitrary command can place keys anywhere in its argument list: the interpolated form marks each `RedisKey` hole as a key, and `ExecuteResp` takes a single `ReadOnlyMemory<RedisKeyOrValue>`.
 
 Named parameters via `LuaScript` (legacy)
 ---
 
-Before the `RespResult` forms existed, an alternative way to pass parameters to a script was the `LuaScript` class, which rewrites `@name`-style placeholders in your script text into the `KEYS`/`ARGV` indices Redis actually expects, using reflection over an anonymous object's members:
+Before declared scripts, the way to give a script's parameters names was the `LuaScript` class, which rewrites `@name`-style placeholders in your script text into the `KEYS`/`ARGV` indices Redis actually expects, using reflection over an anonymous object's members:
 
 ```csharp
 const string Script = "redis.call('set', @key, @value)";
@@ -168,4 +219,4 @@ var prepared = LuaScript.Prepare(Script);
 db.ScriptEvaluate(prepared, new { key = (RedisKey)"mykey", value = 123 });
 ```
 
-This still works (`ScriptEvaluate`/`ScriptEvaluateAsync`, and `LoadedLuaScript` for the `EVALSHA`-only variant loaded via `LuaScript.Load(IServer)`), but the reflection-based parameter binding and the `@name` rewriting are more machinery than most callers need. Prefer `db.Scripts.EvaluateAsync` (or `ScriptEvaluateResp`) with explicit `RedisKey`/`RedisValue` arguments for new code; reach for `LuaScript` only if you specifically want the named-parameter ergonomics.
+This still works (`ScriptEvaluate`/`ScriptEvaluateAsync`, and `LoadedLuaScript` for the `EVALSHA`-only variant loaded via `LuaScript.Load(IServer)`), and the build now checks the script's syntax as above. For new code, prefer a [declared script](#declared-scripts): it gives the same named parameters with no reflection and no rewriting at run time, and it is checked when you compile. Once declared scripts are no longer experimental (planned for 4.1), `LuaScript` and `LoadedLuaScript` are expected to be marked `[Obsolete]`, pointing here; they will keep working.

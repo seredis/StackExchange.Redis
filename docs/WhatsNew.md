@@ -138,6 +138,22 @@ Libraries built on this one (NRedisStack, for example) used to add commands thro
 
 See [Extending the client](Extending).
 
+Declared scripts *(4.0, experimental)*
+---
+
+A Lua script can be declared as a method, and the build implements it. The method's parameters are the script's variables, with no `KEYS[1]` or `@name`:
+
+```csharp
+[RedisScript("""
+    local count = redis.call('INCR', key)
+    if count == 1 then redis.call('EXPIRE', key, windowSeconds) end
+    return count <= limit
+    """)]
+public static partial ValueTask<bool> TryAcquireAsync(this IDatabase db, RedisKey key, int windowSeconds, long limit);
+```
+
+The script is checked when you compile: Lua syntax errors, parameters the script never reads, and names that are neither declared nor provided by the server. Syntax errors and unknown names are also reported for scripts passed as constant text to `ScriptEvaluate`, `ScriptLoad` and `LuaScript.Prepare`. This is behind [SER105](exp/SER105) in 4.0; once it settles (planned for 4.1), `LuaScript` and `LoadedLuaScript` are expected to become `[Obsolete]`. See [Declared scripts](Scripting#declared-scripts).
+
 Client-side geographic failover *(3.1)*
 ---
 
@@ -285,4 +301,4 @@ These are behaviour changes, not code changes, and most code meets none of them.
 Experimental APIs
 ---
 
-A few surfaces are behind `[Experimental]` diagnostics while their shape settles. Each has its own page: [SER004](exp/SER004) (RESPite buffer pooling and frame scanning), [SER005](exp/SER005) (the unit-test harness), [SER009](exp/SER009) (tunnel transports), [SER101](exp/SER101) (hand-written RESP fragments), [SER102](exp/SER102) (borrowed values) and [SER104](exp/SER104) (leased connections and blocking commands). Anything else in 4.0 is supported as released.
+A few surfaces are behind `[Experimental]` diagnostics while their shape settles. Each has its own page: [SER004](exp/SER004) (RESPite buffer pooling and frame scanning), [SER005](exp/SER005) (the unit-test harness), [SER009](exp/SER009) (tunnel transports), [SER101](exp/SER101) (hand-written RESP fragments), [SER102](exp/SER102) (borrowed values), [SER104](exp/SER104) (leased connections and blocking commands) and [SER105](exp/SER105) (declared scripts). Anything else in 4.0 is supported as released.
