@@ -10,6 +10,7 @@ StackExchange.Redis 4.0 is the biggest change to the library since it was writte
 - **cluster changes that remove work you used to do yourself**;
 - **connections that ride out server maintenance**;
 - **analyzers** in the package that catch common mistakes at build time;
+- **declared Lua scripts** *(experimental)*: write the script on a method, with its parameters as the script's variables, and the build implements it and checks the Lua;
 - **a lot of new server features**, from Redis 8.2 to 8.12, and Valkey.
 
 **Upgrading needs no code changes.** Update the package reference and rebuild. `IDatabase`, `IServer`, `ISubscriber`, `IBatch` and `ITransaction` all work as before, none of them is deprecated, and they run on the new core. The few behaviour differences worth checking are in [Upgrading to 4.0](Upgrading#what-to-check-when-you-upgrade), and in the [upgrade notes](#what-to-check-when-you-upgrade) at the end of this page.
@@ -150,6 +151,15 @@ A Lua script can be declared as a method, and the build implements it. The metho
     return count <= limit
     """)]
 public static partial ValueTask<bool> TryAcquireAsync(this IDatabase db, RedisKey key, int windowSeconds, long limit);
+```
+
+It is called like any other method. The script is loaded once, and after that it runs by its hash:
+
+```csharp
+if (!await db.TryAcquireAsync($"rate:{userId}", windowSeconds: 60, limit: 100))
+{
+    return TooManyRequests();
+}
 ```
 
 The script is checked when you compile: Lua syntax errors, parameters the script never reads, and names that are neither declared nor provided by the server. Syntax errors and unknown names are also reported for scripts passed as constant text to `ScriptEvaluate`, `ScriptLoad` and `LuaScript.Prepare`. This is behind [SER105](exp/SER105) in 4.0; once it settles (planned for 4.1), `LuaScript` and `LoadedLuaScript` are expected to become `[Obsolete]`. See [Declared scripts](Scripting#declared-scripts).
