@@ -161,8 +161,9 @@ and every place that tears down its own connections learns to include them:
 | Event | Idle pooled connection | Connection in use |
 | --- | --- | --- |
 | multiplexer `Dispose`/`Close` | closed | closed; the command faults `RedisConnectionException(ConnectionDisposed)` |
-| maintenance `MOVING` handoff (`RecycleConnections`) | closed | closed after the drain cap; faults `RedisConnectionException(MaintenanceHandoff)` |
-| Active-Active switch (`MultiGroupMultiplexer.SetActive`) | closed | closed; faults `RedisConnectionException` |
+| maintenance `MOVING` handoff (`BeginHandoffHold`, then `RecycleConnections`) | closed, at both steps | left alone - it may be blocked, and closing it could lose a popped item; closed on release (dialled before the handoff), and the server closes it when the handoff completes |
+| primary demoted (`RecycleConnections`) | closed | left alone; closed on release |
+| Active-Active switch (`MultiGroupMultiplexer.SetActive`) | not yet (see below) | not yet |
 | re-authentication (`ReauthenticateAsync`, or `AUTH` via `IServer.Execute`) | re-`AUTH`ed in place, out of the pool meanwhile; closed if refused | `AUTH` pipelined on it (after the block, if blocked); closed on release unless it was accepted |
 
 A blocking command is never re-run on another connection behind the caller's back: the first run may already have
@@ -222,8 +223,9 @@ The first cut differs from the sketch below in three places, all simplifications
 - **No command deadlines, and a weak-reference leak sweep** on the heartbeat, as described above.
 
 Not in the first cut: following a `MOVED`/`ASK` once (it surfaces as the error), the per-endpoint counts in
-`GetCounters()` and the status text, and lease passes in `RecycleConnections` and the Active-Active and
-maintenance handoffs (a lease on a server that goes away fails its next command, and the caller takes a new one).
+`GetCounters()` and the status text, and a lease pass in the Active-Active switch (a lease on a server that goes
+away fails its next command, and the caller takes a new one). The maintenance handoff and demotion pass is the
+handoff generation, below.
 
 - **Re-authentication reaches leases.** Each pool has a credential generation, and each leased connection records the
   generation it last authenticated at (stamped at dial with the generation read *before* dialling, so a refresh during
@@ -234,6 +236,12 @@ maintenance handoffs (a lease on a server that goes away fails its next command,
   sooner would hand the caller a timeout they never asked for, so it is not done. A connection whose stamp is behind
   the pool's when its lease is disposed is closed, never pooled. The same pass runs for an `AUTH` sent through
   `IServer.Execute` (how the Azure extension refreshes an Entra token), re-sending the caller's own arguments.
+- **Handoffs and demotions retire leases.** Each pool also has a handoff generation, and each leased connection
+  records the one it was dialled at (read before dialling, so a dial that overlaps a handoff is treated as reaching the
+  old server). A `MOVING` moves it on as the hold begins and again at the recycle, because a lease dialled during the
+  drain may still have reached the old server; a demotion moves it on at the recycle. Each step closes the pooled
+  connections; one in use is closed when its lease is released, not pooled. A lease never asks for maintenance
+  notifications itself, and drops any push it is sent.
 
 ## Implementation sketch
 

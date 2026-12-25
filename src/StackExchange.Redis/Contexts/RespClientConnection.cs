@@ -495,6 +495,13 @@ namespace StackExchange.Redis
         /// </remarks>
         internal int AuthGeneration { get; set; }
 
+        /// <summary>Which of its pool's handoff generations a leased connection was dialled at.</summary>
+        /// <remarks>
+        /// Only leased connections use it. A lease pool moves its generation on when the server behind the endpoint is
+        /// handed off or demoted, and a connection dialled before that is closed when its lease is released, not pooled.
+        /// </remarks>
+        internal int HandoffGeneration { get; set; }
+
         /// <inheritdoc/>
         protected override bool TryHandOff(ReadOnlySpan<byte> frame, IRespMessage message)
         {

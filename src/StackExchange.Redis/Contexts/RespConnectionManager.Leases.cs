@@ -186,7 +186,7 @@ namespace StackExchange.Redis
             private readonly ConcurrentStack<IdleConnection> _idle = new();
             private readonly ConcurrentDictionary<long, Entry> _inUse = new();
             private long _nextId, _leaked;
-            private int _waiting, _authGeneration;
+            private int _waiting, _authGeneration, _handoffGeneration;
 
             internal LeasePool(RespConnectionManager owner, EndPoint endpoint)
             {
@@ -246,12 +246,15 @@ namespace StackExchange.Redis
                 {
                     // read BEFORE dialling: a re-authentication that lands during the dial leaves this connection stamped
                     // older than the pool, so it is closed on release rather than pooled on credentials it may not have
+                    // (the handoff generation likewise: a dial that overlaps a handoff may have reached the old server)
                     var generation = Volatile.Read(ref _authGeneration);
+                    var handoff = Volatile.Read(ref _handoffGeneration);
                     connection = TakeIdle();
                     if (connection is null)
                     {
                         var dialled = await _owner.DialLeaseAsync(_endpoint, linked.Token).ConfigureAwait(false);
                         dialled.AuthGeneration = generation;
+                        dialled.HandoffGeneration = handoff;
                         connection = dialled;
                     }
 
@@ -314,9 +317,43 @@ namespace StackExchange.Redis
                 return null;
             }
 
-            /// <summary>Whether a connection has authenticated with the pool's current credentials.</summary>
+            /// <summary>
+            /// Whether a connection has authenticated with the pool's current credentials, and was dialled since the last
+            /// handoff.
+            /// </summary>
             private bool IsCurrent(RespConnection connection)
-                => connection is not RespClientConnection client || client.AuthGeneration == Volatile.Read(ref _authGeneration);
+                => connection is not RespClientConnection client
+                || (client.AuthGeneration == Volatile.Read(ref _authGeneration)
+                    && client.HandoffGeneration == Volatile.Read(ref _handoffGeneration));
+
+            /// <summary>
+            /// The server behind this endpoint is being replaced (a maintenance <c>MOVING</c> handoff) or has been demoted:
+            /// close the pooled connections now, and those in use when their leases are released.
+            /// </summary>
+            /// <returns>How many pooled connections were closed.</returns>
+            /// <remarks>
+            /// <para>
+            /// <b>Pooled connections</b> may still reach the old server, so they are closed rather than handed to the next
+            /// lease, which dials instead (and follows the handoff target, if the <c>MOVING</c> named one).
+            /// </para>
+            /// <para>
+            /// <b>A connection in use is left alone.</b> It may be blocked, and closing it under a reply that has already
+            /// popped an item would lose that item; the server closes it when the handoff completes, or the caller
+            /// finishes first. Either way, it was dialled before the handoff, so its release closes it instead of pooling it.
+            /// </para>
+            /// </remarks>
+            internal int Retire()
+            {
+                Interlocked.Increment(ref _handoffGeneration);
+                var closed = 0;
+                while (_idle.TryPop(out var idle))
+                {
+                    _ = idle.Connection.DisposeAsync();
+                    closed++;
+                }
+
+                return closed;
+            }
 
             /// <summary>
             /// New credentials: re-authenticate the pooled connections now, and queue <c>AUTH</c> on those in use.
