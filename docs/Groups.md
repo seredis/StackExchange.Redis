@@ -113,6 +113,8 @@ Blocking commands
 
 Commands that wait on the server - `BLPOP`, `BZPOPMIN`, `BLMOVE`, `XREAD ... BLOCK` and the like - are on the groups too, with a `Blocking` prefix: `db.Lists.BlockingLeftPopAsync`, `db.SortedSets.BlockingPopAsync`, `db.Lists.BlockingMoveAsync`, `db.Streams.BlockingReadAsync`. They never run on the shared connection, which would stall every other caller; each borrows a dedicated connection for the duration of the call. The prefix is there because the call holds a socket for up to its timeout, which an overload would hide. (It is unrelated to `Blocking()` on a context, which means "wait synchronously".) For `WAIT`, or a blocking command of your own, take a connection yourself with `LeaseConnectionAsync`. This is currently experimental: see [SER104](exp/SER104).
 
+Use them sparingly: a dedicated worker loop, not a call per HTTP request. Each waiting call holds a socket, from a small pool (5 per server by default) that is shared by the whole process, and every one of them is a connection on the server, so this doesn't scale out with the application. [SER104](exp/SER104#use-them-sparingly) shows the shape that works. One worker can wait on several queues at once: the pops take several keys, and the result's `Key` says which one answered.
+
 Commands that aren't in a group
 ---
 
