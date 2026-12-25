@@ -450,6 +450,54 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
     }
 
     [Fact]
+    public async Task OneWorkerTakesFromSeveralSourcesAndKnowsWhichAnswered()
+    {
+        // BLPOP a b c: one waiting call, one socket, several queues; the reply names the key that answered,
+        // as the caller named it (the prefix removed). Hash-tagged so the keys share a slot on a cluster too.
+        await using var muxer = CreateLeasing();
+        var raw = muxer.GetDatabaseContext();
+        RedisKey prefix = Me() + ":";
+        var db = raw.AppendKeyPrefix(prefix);
+        RedisKey[] lists = ["{w}:high", "{w}:normal", "{w}:low"], sets = ["{w}:z1", "{w}:z2"], streams = ["{w}:s1", "{w}:s2"];
+        foreach (var key in (RedisKey[])[.. lists, .. sets, .. streams]) await db.Keys.DeleteAsync(key);
+
+        // only one source has anything: that is the one named
+        await db.Lists.RightPushAsync(lists[1], "n1");
+        var popped = await db.Lists.BlockingLeftPopAsync(lists, TimeSpan.FromSeconds(1));
+        Assert.Equal(lists[1], popped.Key);
+        Assert.Equal("n1", Assert.Single(popped.Values));
+
+        // several have something: the first in the order given wins, one item at a time
+        await db.Lists.RightPushAsync(lists[2], "l1");
+        await db.Lists.RightPushAsync(lists[0], "h1");
+        popped = await db.Lists.BlockingRightPopAsync(lists, TimeSpan.FromSeconds(1));
+        Assert.Equal(lists[0], popped.Key);
+        Assert.Equal("h1", Assert.Single(popped.Values));
+        popped = await db.Lists.BlockingLeftPopAsync(lists, TimeSpan.FromSeconds(1));
+        Assert.Equal(lists[2], popped.Key);
+
+        // a waiting call is answered by whichever source is pushed to first
+        var waiting = db.Lists.BlockingLeftPopAsync(lists, TimeSpan.FromSeconds(10)).AsTask();
+        await Task.Delay(100);
+        await db.Lists.RightPushAsync(lists[2], "late");
+        popped = await waiting;
+        Assert.Equal(lists[2], popped.Key);
+        Assert.Equal("late", Assert.Single(popped.Values));
+
+        await db.SortedSets.AddAsync(sets[1], [new SortedSetEntry("m", 1)]);
+        var member = await db.SortedSets.BlockingPopAsync(sets, TimeSpan.FromSeconds(1));
+        Assert.Equal(sets[1], member.Key);
+        Assert.Equal("m", (string?)Assert.Single(member.Entries).Element);
+
+        // streams report every source that had entries, each by name
+        await db.Streams.AddAsync(streams[1], "f", "v");
+        using var read = await db.Streams.BlockingReadAsync([new StreamPosition(streams[0], "0-0"), new StreamPosition(streams[1], "0-0")], TimeSpan.FromSeconds(1));
+        var stream = Assert.Single(read.ToArray());
+        Assert.Equal(streams[1], stream.Key);
+        Assert.Single(stream.Entries);
+    }
+
+    [Fact]
     public async Task OnAClusterTheLeaseIsTakenOnTheKeysPrimary()
     {
         Skip.IfNoCluster();
