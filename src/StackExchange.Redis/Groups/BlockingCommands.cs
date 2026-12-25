@@ -47,6 +47,15 @@ internal static class BlockingCommands
         IRespHandler<T>? handler,
         CancellationToken cancellationToken)
     {
+        // keys in more than one slot are refused here, before a lease is taken, as every other multi-key command is
+        // refused before it is sent (RespMultiplexerExecutor.Route, and v3's ServerSelectionStrategy): the lease
+        // routes by the first key alone, so without this the server's CROSSSLOT was the only report
+        if (frame.Slot == ServerSelectionStrategy.MultipleSlots && context.Executor is { SplitsCrossSlot: true })
+        {
+            frame.Dispose();
+            throw new RedisCommandException(ExceptionFactory.MultiSlotMessage);
+        }
+
         var pending = SendCoreAsync(context, routeKey, flags, frame, handler, cancellationToken);
 
         // through ctx.Blocking(): the caller asked to hold their thread, and the lease is taken asynchronously

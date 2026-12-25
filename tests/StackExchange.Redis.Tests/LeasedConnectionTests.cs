@@ -520,6 +520,30 @@ public class LeasedConnectionTests(ITestOutputHelper output, SharedConnectionFix
     }
 
     [Fact]
+    public async Task OnAClusterKeysInSeveralSlotsAreRefusedBeforeALeaseIsTaken()
+    {
+        Skip.IfNoCluster();
+        await using var muxer = (ConnectionMultiplexer)Create(configuration: GetClusterConfiguration(), shared: false);
+        var db = muxer.GetDatabaseContext();
+        RedisKey a = Me() + ":a", b = Me() + ":b";
+        Assert.NotEqual(muxer.HashSlot(a), muxer.HashSlot(b));
+
+        // the same refusal, and the same message, as any other multi-key command
+        var expected = (await Assert.ThrowsAsync<RedisCommandException>(async () => await db.Sets.MoveAsync(a, b, "m"))).Message;
+        Assert.Equal(expected, (await Assert.ThrowsAsync<RedisCommandException>(async () => await db.Lists.BlockingLeftPopAsync([a, b], TimeSpan.FromSeconds(1)))).Message);
+        Assert.Equal(expected, (await Assert.ThrowsAsync<RedisCommandException>(async () => await db.Lists.BlockingRightPopAsync([a, b], 2, TimeSpan.FromSeconds(1)))).Message);
+        Assert.Equal(expected, (await Assert.ThrowsAsync<RedisCommandException>(async () => await db.SortedSets.BlockingPopAsync([a, b], TimeSpan.FromSeconds(1)))).Message);
+        Assert.Equal(expected, (await Assert.ThrowsAsync<RedisCommandException>(async () => await db.Streams.BlockingReadAsync([new StreamPosition(a, "0-0"), new StreamPosition(b, "0-0")], TimeSpan.FromSeconds(1)))).Message);
+
+        // ...and a hash tag puts them in one slot, which works
+        RedisKey ta = "{" + Me() + "}:a", tb = "{" + Me() + "}:b";
+        await db.Keys.DeleteAsync([ta, tb]);
+        await db.Lists.RightPushAsync(tb, "v");
+        var popped = await db.Lists.BlockingLeftPopAsync([ta, tb], TimeSpan.FromSeconds(1));
+        Assert.Equal(tb, popped.Key);
+    }
+
+    [Fact]
     public async Task ADisposedLeaseRefusesToSend()
     {
         await using var muxer = CreateLeasing();
