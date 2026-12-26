@@ -1461,7 +1461,11 @@ namespace StackExchange.Redis
             Append(sb, OptionKeys.ResolveDns, OptionFlags.ResolveDnsHasValue, OptionFlags.ResolveDnsValue);
             AppendText(sb, OptionKeys.ChannelPrefix, (string?)ChannelPrefix, encode);
             AppendText(sb, OptionKeys.KeyPrefix, (string?)KeyPrefix, encode);
-            if (ConnectMode is ConnectMode.OnDemand) Append(sb, OptionKeys.ConnectMode, "onDemand");
+            switch (ConnectMode)
+            {
+                case ConnectMode.OnDemand: Append(sb, OptionKeys.ConnectMode, "onDemand"); break;
+                case ConnectMode.ReplicasOnDemand: Append(sb, OptionKeys.ConnectMode, "replicasOnDemand"); break;
+            }
             Append(sb, OptionKeys.ConnectRetry, OptionFlags.ConnectRetryHasValue, in connectRetry);
             Append(sb, OptionKeys.Proxy, OptionFlags.ProxyHasValue, in proxy);
             Append(sb, OptionKeys.ConfigCheckSeconds, OptionFlags.ConfigCheckSecondsHasValue, in configCheckSeconds);

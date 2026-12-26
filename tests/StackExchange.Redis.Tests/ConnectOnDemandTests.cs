@@ -32,7 +32,7 @@ public class ConnectOnDemandTests(ITestOutputHelper output) : TestBase(output)
 
     [Theory]
     [InlineData("lazy")]
-    [InlineData("2")]
+    [InlineData("3")]
     public void RejectsUnknownValues(string value)
         => Assert.Throws<ArgumentOutOfRangeException>(() => ConfigurationOptions.Parse("localhost:6379,connectMode=" + value));
 

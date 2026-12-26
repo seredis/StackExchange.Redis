@@ -104,7 +104,7 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | checkCertificateRevocation={bool} | `CheckCertificateRevocation` | (see description)            | Whether the certificate revocation list is checked during authentication. Left unset, revocation is checked only when `sslProtocols` is also set, as in every earlier version; set explicitly, it applies either way. |
 | connectRetry={int}     | `ConnectRetry`         | `3`                          | The number of times to repeat connect attempts during initial `Connect`                                   |
 | connectTimeout={int}   | `ConnectTimeout`       | `5000`                       | Timeout (ms) for connect operations                                                                       |
-| connectMode={mode}     | `ConnectMode`          | `Eager`                      | `eager` connects to every server while connecting; `onDemand` connects to one, and to the others when a command first needs them; see [Connecting on demand](#connecting-on-demand) |
+| connectMode={mode}     | `ConnectMode`          | `Eager`                      | `eager` connects to every server while connecting; `onDemand` connects to one, and to the others when a command first needs them; `replicasOnDemand` connects to every primary, and to a shard's replicas when a read first wants one; see [Connecting on demand](#connecting-on-demand) |
 | configChannel={string} | `ConfigurationChannel` | `__Booksleeve_MasterChanged` | Broadcast channel name for communicating configuration changes                                            |
 | configCheckSeconds={int} | `ConfigCheckSeconds` | `60`                         | Time (seconds) between re-checks of each connected server's replication role, via `INFO replication`; also acts as a keep-alive for interactive sockets. Without sentinel, a `READONLY` reply from a server treated as a primary prompts an immediate re-check of every server's role (at most once a second); for sentinel, see above. Not a topology re-read: see `topologyRefreshSeconds` |
 | topologyRefreshSeconds={int} | `TopologyRefreshSeconds` | `1800`                   | Time (seconds) between unprompted topology re-reads, or `0` to never do so. Jittered by up to 30 seconds.          |
@@ -388,6 +388,25 @@ A server that has not been connected to yet **has not failed**:
   not on every server. The channel is not sharded, so one subscriber anywhere in the deployment hears it.
 
 Once a server has been connected to, losing that connection is a failure like any other, and is reported as one.
+
+### Replicas on demand
+
+With `connectMode=replicasOnDemand` (`ConnectMode.ReplicasOnDemand`), connecting opens a connection to every
+**primary**, as the default does, and leaves the replicas until a read wants one. That suits an application that
+mostly or only uses primaries: connecting still checks every server it will write to, but it holds no connections to
+replicas it never reads from.
+
+- **The first read that prefers a replica** (`CommandFlags.PreferReplica`) in a shard starts connecting to **all** of
+  that shard's replicas, and is served by the primary, as are later reads until a replica is connected. Reads are
+  never made to wait for a replica's connection to open. `CommandFlags.PreferAny` likewise uses the primary meanwhile.
+- **A read that demands a replica** (`CommandFlags.DemandReplica`) cannot use the primary, so the first one in a shard
+  waits for a replica's connection to open.
+- **A replica that is promoted to primary is connected to as soon as that is known**, rather than when the first
+  write reaches it.
+- **A replica that cannot be reached** (a certificate or ACL problem, say) is reported when it is first needed, not
+  while connecting.
+
+A replica that has not been connected to yet has not failed, exactly as described above.
 
 ## Host names and slow DNS
 

@@ -175,6 +175,40 @@ namespace StackExchange.Redis
             => !_endpoints.TryGetValue(endpoint, out var executor)
             || executor.ConnectionStateNow(default, CommandFlags.None) is RespConnectionState.Deferred;
 
+        /// <summary>Whether <see cref="ConnectMode"/> dials this endpoint while connecting, rather than when it is first needed.</summary>
+        /// <remarks>
+        /// <para>
+        /// Under <see cref="ConnectMode.ReplicasOnDemand"/>, everything except a KNOWN replica: an endpoint whose role
+        /// nobody has reported yet may be a primary, and dialling it is how to find out.
+        /// </para>
+        /// <para>
+        /// <b>Nothing at all until some connection is up.</b> Until a server has answered, the roles the core holds
+        /// are <see cref="SeedRoles"/>'s, and for a server nobody has dialled those are the multiplexer's defaults,
+        /// which call everything a primary; acting on them dialled every replica. The first connection is made by
+        /// <c>ReconfigureAsync</c>, as for <see cref="ConnectMode.OnDemand"/>, and its handshake replaces the guesses.
+        /// </para>
+        /// </remarks>
+        internal bool DialsAtConnect(EndPoint endpoint) => _multiplexer.RawConfig.ConnectMode switch
+        {
+            ConnectMode.Eager => true,
+            ConnectMode.ReplicasOnDemand => AnyConnectedNow && _topology.RoleOf(endpoint) is not RespEndpointRole.Replica,
+            _ => false,
+        };
+
+        /// <summary>Whether any interactive connection is up, so the roles held are a server's report rather than defaults.</summary>
+        private bool AnyConnectedNow
+        {
+            get
+            {
+                foreach (var pair in _endpoints)
+                {
+                    if (pair.Value.IsConnectedNow) return true;
+                }
+
+                return false;
+            }
+        }
+
         /// <summary>Whether servers are dialled when something first needs them, rather than all while connecting.</summary>
         private bool DialsOnDemand => _multiplexer.RawConfig.ConnectMode is not ConnectMode.Eager;
 
@@ -2252,9 +2286,17 @@ namespace StackExchange.Redis
                 // ClusterTopologyUnitTests.SlotLessNodesAreKnownButNotConnected caught as a node that was
                 // connected without anyone having asked for it. A configured endpoint is always dialled,
                 // whatever it serves: it is a seed the caller named.
-                if (mode is ConnectMode.Eager
+                if (mode is ConnectMode.Eager or ConnectMode.ReplicasOnDemand
                     && _multiplexer.TryResolveServerEndPoint(endpoint) is { Provenance: ServerProvenance.ClusterTopology }
                     && !_topology.ServesAnySlot(endpoint))
+                {
+                    continue;
+                }
+
+                // ReplicasOnDemand: not a replica the handshakes so far have identified. The first endpoint is
+                // dialled whatever it is, because until something answers no role is known; from then on the
+                // slot map (or ROLE) names the replicas, and they wait until a read wants one
+                if (mode is ConnectMode.ReplicasOnDemand && _topology.RoleOf(endpoint) is RespEndpointRole.Replica)
                 {
                     continue;
                 }
@@ -3045,6 +3087,14 @@ namespace StackExchange.Redis
             {
                 _seenAsPrimary.TryAdd(endpoint, true);
                 LeaveReadOnlyMode(endpoint);
+
+                // ReplicasOnDemand: a replica we never dialled has just been promoted (or a primary has just been
+                // learned from a peer's handshake). Dial it now, so the first writes after a failover do not wait
+                // for a connection that Eager would already have had
+                if (_multiplexer.RawConfig.ConnectMode is ConnectMode.ReplicasOnDemand && AnyConnectedNow && IsDeferred(endpoint))
+                {
+                    DialEndpointSoon(endpoint);
+                }
             }
             else if (_seenAsPrimary.TryRemove(endpoint, out _))
             {
