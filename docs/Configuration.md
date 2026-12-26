@@ -396,11 +396,9 @@ With `connectMode=replicasOnDemand` (`ConnectMode.ReplicasOnDemand`), connecting
 mostly or only uses primaries: connecting still checks every server it will write to, but it holds no connections to
 replicas it never reads from.
 
-- **The first read that prefers a replica** (`CommandFlags.PreferReplica`) in a shard starts connecting to **all** of
-  that shard's replicas, and is served by the primary, as are later reads until a replica is connected. Reads are
-  never made to wait for a replica's connection to open. `CommandFlags.PreferAny` likewise uses the primary meanwhile.
-- **A read that demands a replica** (`CommandFlags.DemandReplica`) cannot use the primary, so the first one in a shard
-  waits for a replica's connection to open.
+- **Replica reads work shard by shard, as described above.** Since every primary is already connected,
+  `PreferReplica` and `PreferAny` reads never wait: the primary serves them while the shard's replicas connect. Only
+  `DemandReplica` waits, for the first read in each shard.
 - **A replica that is promoted to primary is connected to as soon as that is known**, rather than when the first
   write reaches it.
 - **A replica that cannot be reached** (a certificate or ACL problem, say) is reported when it is first needed, not
