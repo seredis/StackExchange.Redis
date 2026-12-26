@@ -39,6 +39,16 @@ namespace StackExchange.Redis
             foreach (var pair in _leasePools) pair.Value.OnHeartbeat();
         }
 
+        /// <summary>Retire every lease pool: see <see cref="LeasePool.Retire"/>.</summary>
+        /// <remarks>For a multi-group member that is no longer active: its leases should not outlive the switch in the pool.</remarks>
+        /// <returns>How many pooled connections were closed.</returns>
+        internal int RetireLeases()
+        {
+            var closed = 0;
+            foreach (var pair in _leasePools) closed += pair.Value.Retire();
+            return closed;
+        }
+
         private void DisposeLeases()
         {
             foreach (var pair in _leasePools) pair.Value.Dispose();

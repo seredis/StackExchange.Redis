@@ -80,6 +80,13 @@ namespace StackExchange.Redis
         internal override IConnectionMultiplexer? ExposedMultiplexer => Group ?? _active()?.ExposedMultiplexer;
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// <b>The active member</b>: a lease is one socket to one server, so it comes from the member serving now, and
+        /// stays there. When the group moves on, the old member's leases are retired (see <c>SetActive</c>).
+        /// </remarks>
+        internal override ConnectionMultiplexer? LeasingMultiplexer => _active()?.LeasingMultiplexer;
+
+        /// <inheritdoc/>
         /// <remarks>Forwarded from the active member; a group does not send anything itself.</remarks>
         public override bool CanCancel => _active() is { CanCancel: true };
 
