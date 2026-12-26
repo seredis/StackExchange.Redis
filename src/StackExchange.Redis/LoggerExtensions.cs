@@ -277,6 +277,12 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
+        EventId = 150,
+        Message = "{EndPoint}: Connecting, because a read may use it (connectMode=onDemand)")]
+    internal static partial void LogInformationDialledOnDemand(this ILogger logger, EndPointLogValue endPoint);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
         EventId = 32,
         Message = "{EndPoint}: Clearing as RedundantPrimary")]
     internal static partial void LogInformationClearingAsRedundantPrimary(this ILogger logger, ServerEndPointLogValue endPoint);

@@ -175,6 +175,53 @@ namespace StackExchange.Redis
             => !_endpoints.TryGetValue(endpoint, out var executor)
             || executor.ConnectionStateNow(default, CommandFlags.None) is RespConnectionState.Deferred;
 
+        /// <summary>Whether servers are dialled when something first needs them, rather than all while connecting.</summary>
+        private bool DialsOnDemand => _multiplexer.RawConfig.ConnectMode is not ConnectMode.Eager;
+
+        /// <summary>Whether the interactive connection to an endpoint is up now.</summary>
+        private bool IsConnectedNow(EndPoint? endpoint)
+            => endpoint is not null && _endpoints.TryGetValue(endpoint, out var executor) && executor.IsConnectedNow;
+
+        /// <summary>Whether an endpoint is being dialled now: neither connected nor waiting for someone to need it.</summary>
+        private bool IsConnecting(EndPoint endpoint)
+            => _endpoints.TryGetValue(endpoint, out var executor)
+                && executor.ConnectionStateNow(default, CommandFlags.None) is RespConnectionState.Connecting;
+
+        /// <summary>Start dialling an endpoint nothing has dialled yet, without waiting for it.</summary>
+        /// <remarks>
+        /// <b>One dial per endpoint at a time.</b> Routing asks on every read, and queueing a dial for each would
+        /// flood the pool while the first is still opening. An endpoint that was dialled and lost is not deferred;
+        /// its own reconnect owns it.
+        /// </remarks>
+        private void DialIfDeferred(EndPoint endpoint)
+        {
+            if (!IsDeferred(endpoint) || !_onDemandDials.TryAdd(endpoint, true)) return;
+
+            _multiplexer.Logger?.LogInformationDialledOnDemand(new(endpoint));
+            ThreadPool.QueueUserWorkItem(
+                static async state =>
+                {
+                    var dial = (SubscriptionDial)state!;
+                    var core = dial.Core;
+                    try
+                    {
+                        await core.Endpoint(dial.Endpoint).ConnectNowAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        core.ReportUnlessOrdinaryClosure(ex, dial.Endpoint);
+                    }
+                    finally
+                    {
+                        core._onDemandDials.TryRemove(dial.Endpoint, out _);
+                    }
+                },
+                new SubscriptionDial(this, endpoint, holdPublishes: false));
+        }
+
+        /// <summary>The endpoints <see cref="DialIfDeferred"/> is dialling now.</summary>
+        private readonly ConcurrentDictionary<EndPoint, bool> _onDemandDials = new();
+
         internal int ConnectedEndpointCountForTest
         {
             get
@@ -190,6 +237,16 @@ namespace StackExchange.Redis
         }
 
         internal string TopologyStateForTest => _topology.State.ToString();
+
+        /// <summary>Which endpoint a keyed command would be routed to; see <see cref="EndpointForSlot"/>.</summary>
+        internal EndPoint? EndpointForSlotForTest(int slot, RedisCommand command, CommandFlags flags)
+            => EndpointForSlot(slot, command, flags);
+
+        internal bool IsConnectedForTest(EndPoint endpoint) => IsConnectedNow(endpoint);
+
+        /// <summary>Which endpoint a keyless command would be routed to; see <see cref="EndpointForAny"/>.</summary>
+        internal EndPoint? EndpointForAnyForTest(RedisCommand command, CommandFlags flags)
+            => EndpointForAny(command, flags);
 
         /// <summary>Whether the ordinary connection to an endpoint checks reply sequence (high integrity); null if there is none.</summary>
         internal bool? IsHighIntegrityForTest(EndPoint endpoint)
@@ -375,9 +432,16 @@ namespace StackExchange.Redis
             switch (CommandFlagsInternal.GetPrimaryReplicaFlags(flags))
             {
                 case CommandFlags.DemandReplica:
-                    return Usable(PickReplica(owners.Replicas));
+                    return Usable(PickReplica(owners.Replicas, wholeShard: true, out var mustWaitOn) ?? mustWaitOn);
                 case CommandFlags.PreferReplica:
-                    return Usable(PickReplica(owners.Replicas)) ?? Usable(owners.Primary);
+                    if (Usable(PickReplica(owners.Replicas, wholeShard: true, out var waitOn)) is { } replica) return replica;
+
+                    // ConnectMode.OnDemand, and no replica of this shard is up yet (they are being dialled). A primary
+                    // that is up serves the read rather than it waiting for a dial; when nothing in the shard is up,
+                    // something has to be waited for, and that may as well be what was asked for.
+                    return IsConnectedNow(owners.Primary)
+                        ? Usable(owners.Primary) ?? Usable(waitOn)
+                        : Usable(waitOn) ?? Usable(owners.Primary);
                 case CommandFlags.PreferAny:
                     // the primary is one more candidate, not the fallback (main #3390)
                     return Usable(PickAny(owners.Primary, owners.Replicas)) ?? Usable(owners.Primary);
@@ -434,7 +498,18 @@ namespace StackExchange.Redis
 
         /// <summary>Choose one of a set of replicas.</summary>
         /// <param name="replicas">The candidates; may be empty.</param>
-        /// <returns>The chosen endpoint, or null when there are none.</returns>
+        /// <param name="wholeShard">
+        /// Under <see cref="ConnectMode.OnDemand"/>, whether the candidates are one shard's replicas, all of which are
+        /// dialled together; false for every replica known (a keyless read), where one is dialled at a time.
+        /// </param>
+        /// <param name="waitOn">
+        /// Under <see cref="ConnectMode.OnDemand"/>, when none is connected: the replica to wait for if the read
+        /// cannot go anywhere else. Null otherwise.
+        /// </param>
+        /// <returns>
+        /// The chosen endpoint, or null when there are none - and, under <see cref="ConnectMode.OnDemand"/>, when none
+        /// is connected yet, so that the caller can decide whether to wait (<paramref name="waitOn"/>) or go elsewhere.
+        /// </returns>
         /// <remarks>
         /// <b>Round-robin from a rotating offset, preferring one already connected.</b> Taking the first
         /// every time would put every replica read of a range on one node, which is most of what asking for
@@ -445,23 +520,62 @@ namespace StackExchange.Redis
         /// and while none is up it still advances, so the replicas get dialled rather than one of them
         /// being picked forever.
         /// </para>
+        /// <para>
+        /// <b>Under <see cref="ConnectMode.OnDemand"/>, that last half is not true</b>: nothing else dials the others,
+        /// so once one replica of a shard was up, every replica read of that shard went to it, for the life of the
+        /// multiplexer. So the first replica read of a shard dials ALL of its replicas, in the background - and
+        /// all, rather than the one being waited for, because which of them is in the client's zone, or how far
+        /// each is behind, is only known once each has been dialled. A read never waits for that while one is up.
+        /// </para>
+        /// <para>
+        /// A keyless read has no shard; "every replica" there is the whole deployment, so it dials one at a time.
+        /// </para>
         /// </remarks>
-        private EndPoint? PickReplica(EndPoint[] replicas)
+        private EndPoint? PickReplica(EndPoint[] replicas, bool wholeShard, out EndPoint? waitOn)
         {
+            waitOn = null;
             if (replicas.Length == 0) return null;
 
             var offset = (uint)Interlocked.Increment(ref _replicaRotation);
-            EndPoint? usable = null;
+            EndPoint? usable = null, connected = null;
+            bool notConnected = false, connecting = false;
             for (var i = 0; i < replicas.Length; i++)
             {
                 var candidate = replicas[(offset + (uint)i) % (uint)replicas.Length];
                 if (!_topology.IsSelectable(candidate)) continue; // retiring, redundant, being migrated from
 
                 usable ??= candidate;
-                if (_endpoints.TryGetValue(candidate, out var dialled) && dialled.IsConnectedNow) return candidate;
+                if (IsConnectedNow(candidate))
+                {
+                    connected ??= candidate;
+                    if (!DialsOnDemand) break; // nothing to dial; the first found is the answer, as it always was
+                }
+                else
+                {
+                    notConnected = true;
+                    connecting |= DialsOnDemand && IsConnecting(candidate);
+                }
             }
 
-            return usable;
+            if (!DialsOnDemand) return connected ?? usable;
+
+            if (notConnected)
+            {
+                if (wholeShard)
+                {
+                    foreach (var candidate in replicas)
+                    {
+                        if (_topology.IsSelectable(candidate)) DialIfDeferred(candidate);
+                    }
+                }
+                else if (connected is null && !connecting && usable is not null)
+                {
+                    DialIfDeferred(usable);
+                }
+            }
+
+            if (connected is null) waitOn = usable;
+            return connected;
         }
 
         /// <summary>Advances every time a replica is chosen; see <see cref="PickReplica"/>.</summary>
@@ -476,25 +590,45 @@ namespace StackExchange.Redis
         /// the reads is the whole request, and preferring whichever node is already dialled would keep them on it:
         /// the core connects lazily, so the first node used would be the only one ever connected.
         /// </remarks>
+        /// <remarks>
+        /// <para>
+        /// <b>Under <see cref="ConnectMode.OnDemand"/>, round-robin over the ones that are up</b>, and the shard's
+        /// replicas are dialled in the background the first time, as for <see cref="PickReplica"/>; plain round-robin
+        /// would make a read wait for each node's dial in turn. Nothing up at all: the primary, which is dialled
+        /// and waited for (writes to this shard need it anyway).
+        /// </para>
+        /// </remarks>
         private EndPoint? PickAny(EndPoint? primary, EndPoint[] replicas)
         {
             var count = replicas.Length + (primary is null ? 0 : 1);
             if (count == 0) return null;
 
+            if (DialsOnDemand)
+            {
+                foreach (var replica in replicas)
+                {
+                    if (_topology.IsSelectable(replica)) DialIfDeferred(replica);
+                }
+            }
+
             var offset = (uint)Interlocked.Increment(ref _replicaRotation);
+            EndPoint? first = null;
             for (var i = 0; i < count; i++)
             {
                 var index = (int)((offset + (uint)i) % (uint)count);
                 var candidate = primary is null ? replicas[index] : index == 0 ? primary : replicas[index - 1];
-                if (_topology.IsSelectable(candidate) && !IsKnownDown(candidate)) return candidate;
+                if (!_topology.IsSelectable(candidate) || IsKnownDown(candidate)) continue;
+
+                if (!DialsOnDemand || IsConnectedNow(candidate)) return candidate;
+                first ??= candidate;
             }
 
-            return null;
+            return primary is not null && _topology.IsSelectable(primary) && !IsKnownDown(primary) ? primary : first;
         }
 
         /// <summary>Choose any endpoint whose role is known, primary or replica, for a keyless <see cref="CommandFlags.PreferAny"/>.</summary>
         /// <returns>The chosen endpoint, or null when no roles are known, so the selector decides as before.</returns>
-        /// <remarks>Round-robin, for the reason <see cref="PickAny"/> gives.</remarks>
+        /// <remarks>Round-robin, for the reason <see cref="PickAny"/> gives; under <see cref="ConnectMode.OnDemand"/>, over those that are up.</remarks>
         private EndPoint? PickAnyKnown()
         {
             if (!_topology.HasRoles) return null;
@@ -503,17 +637,35 @@ namespace StackExchange.Redis
             if (endpoints.Length == 0) return null;
 
             var offset = (uint)Interlocked.Increment(ref _replicaRotation);
+            EndPoint? first = null;
             for (var i = 0; i < endpoints.Length; i++)
             {
                 var candidate = endpoints[(offset + (uint)i) % (uint)endpoints.Length];
                 if (_topology.RoleOf(candidate) is RespEndpointRole.Primary or RespEndpointRole.Replica
                     && _topology.IsSelectable(candidate) && !IsKnownDown(candidate))
                 {
-                    return candidate;
+                    // under ConnectMode.OnDemand, round-robin over the ones that are up: a keyless read has no shard
+                    // to warm, and dialling the whole deployment one read at a time is not what PreferAny asked for
+                    if (!DialsOnDemand || IsConnectedNow(candidate)) return candidate;
+                    first ??= candidate;
                 }
             }
 
-            return null;
+            return first;
+        }
+
+        /// <summary>Whether any endpoint known to be a primary is connected now.</summary>
+        private bool AnyPrimaryConnectedNow
+        {
+            get
+            {
+                foreach (var pair in _endpoints)
+                {
+                    if (pair.Value.IsConnectedNow && _topology.RoleOf(pair.Key) is not RespEndpointRole.Replica) return true;
+                }
+
+                return false;
+            }
         }
 
         /// <summary>The executor for a command with no key, which any acceptable server could serve.</summary>
@@ -552,7 +704,18 @@ namespace StackExchange.Redis
             var wantsReplica = !command.IsPrimaryOnly()
                 && CommandFlagsInternal.GetPrimaryReplicaFlags(flags) is CommandFlags.DemandReplica or CommandFlags.PreferReplica;
 
-            if (wantsReplica && PickReplica(_topology.Replicas) is { } replica) return replica;
+            if (wantsReplica)
+            {
+                if (PickReplica(_topology.Replicas, wholeShard: false, out var waitOn) is { } replica) return replica;
+
+                // ConnectMode.OnDemand with no replica up yet (one is being dialled): a demand waits for it, and a
+                // preference is served by a primary below, unless no primary is up either
+                if (waitOn is not null
+                    && (CommandFlagsInternal.GetPrimaryReplicaFlags(flags) is CommandFlags.DemandReplica || !AnyPrimaryConnectedNow))
+                {
+                    return waitOn;
+                }
+            }
 
             // PreferAny: every endpoint whose role we know is a candidate, primaries and replicas alike (main #3390)
             if (!command.IsPrimaryOnly() && CommandFlagsInternal.GetPrimaryReplicaFlags(flags) == CommandFlags.PreferAny

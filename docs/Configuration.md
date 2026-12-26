@@ -367,6 +367,18 @@ works with one tenant then connects only to that shard's primary, and to its rep
 however large the cluster is. Without hash tags, keys are spread over every shard, and the application ends up
 connected to every server anyway, just later.
 
+Reads from replicas (`PreferReplica`, `DemandReplica`, `PreferAny`) work shard by shard:
+
+- **The first such read in a shard connects to all of that shard's replicas**, in the background, not just one.
+  Otherwise every replica read of the shard would go to whichever replica happened to be connected first.
+- **A read does not wait for a connection when something already connected can serve it.** While the replicas
+  connect, `PreferReplica` and `PreferAny` reads go to the shard's primary if it is connected. Once the replicas
+  are connected, reads are spread over them as usual.
+- **A read waits only when nothing connected can serve it**: `DemandReplica` before any of the shard's replicas
+  is connected, or the first read in a shard nothing has touched yet. It then waits for the server it asked for.
+- **A replica read with no key** (such as `PING` with `PreferReplica`) has no shard, so it connects to one replica
+  at a time rather than every replica in the deployment, and uses whichever replicas are already connected.
+
 A server that has not been connected to yet **has not failed**:
 
 - `IServer.IsConnected` is `false` for it, since nothing is connected, but it raises no `ConnectionFailed` event.
