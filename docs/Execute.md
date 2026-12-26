@@ -128,7 +128,7 @@ The `new RedisKeyOrValue[]` above is fine for occasional use, but allocates on e
 Reading the result
 ---
 
-`ExecuteResp` returns a `RespResult` (as does `SendAsync<RespResult>`) - a leased, undecoded view over the raw reply, backed by a pooled buffer rather than a fresh allocation per call. This is the more general form of the low-allocation pattern also used by [`ScriptEvaluateResp`](Scripting) - it's how you'd fetch a large blob value via an ad-hoc command without materializing a `RedisResult` wrapper on every call:
+`ExecuteResp` returns a `RespResult` (as does `SendAsync<RespResult>`) - a leased, undecoded view over the raw reply, backed by a pooled buffer rather than a fresh allocation per call. Prefer it to the `RedisResult`-returning `Execute`: a `RedisResult` is a tree with one object per element, so a large aggregate of small elements can take many times its wire size in memory (roughly 16x for an array of empty strings), whereas `RespResult` only materializes what you read. This is the more general form of the low-allocation pattern also used by [`ScriptEvaluateResp`](Scripting) - it's how you'd fetch a large blob value via an ad-hoc command without materializing a `RedisResult` wrapper on every call:
 
 ```csharp
 // note: see "Leasing the argument buffer" below
