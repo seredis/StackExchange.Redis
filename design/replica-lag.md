@@ -1,11 +1,17 @@
-# Replica lag: route around replicas that are behind (draft)
+# Replica selection: lag and availability zone (draft)
 
-Status: draft spec, for discussion. Tracks #3470 (OSS replication data, not the Enterprise REST API).
+Status: draft spec, for discussion. Tracks #3470 (replica lag, from OSS replication data, not the Enterprise
+REST API) and #2983 (preferring replicas in the client's availability zone). Both change the same choice,
+which replica a read goes to, so they are designed together and ship together.
 
 ## Goal
 
 Let a caller say "do not serve my replica reads from a replica that is more than *X* behind its primary",
 and have routing honour it without adding work to the command path. Off by default.
+
+And, independently: when the client is told which availability zone it is in, and the servers report
+theirs, prefer replicas in the same zone. Cross-zone traffic is usually billed, and adds latency; replica
+reads are a large share of it. Off unless the client's zone is configured (see "Availability zone").
 
 Targets v4: it is a new feature (at least a minor), and v4 is where the routing code it changes now lives
 (`RespConnectionManager.ChooseByRole` / `PickReplica`, `RespTopology`).
@@ -45,8 +51,14 @@ sections that follow have the detail.
    - The cost: replicas we have not dialled are not measured (see 6).
 5. **Measured on the heartbeat; routing reads a flag.** Nothing is added to the command path beyond one
    `IsEmpty` check when nothing is lagging. This is the pattern `-LOADING` suppression already uses.
-6. **Unknown counts as in date.** This core connects lazily. If unknown counted as lagging, the first
-   replica read could never reach a replica, so it would never be measured.
+6. **Unknown counts as in date, unless a cutoff is set; and a dialled replica is never unknown for long.**
+   Every handshake's `ROLE` seeds the offset, so "dialled" means "measured" up to one sample. What is left
+   unknown is a replica not dialled yet (under `ConnectMode.OnDemand` or `Primaries`, see "Connecting"), or a
+   sample that has expired. Without a cutoff, unknown is in date: otherwise a replica that is only dialled on
+   first use could never be reached. A caller who sets `MaxReplicaFallbackLag` has said they would rather
+   read from the primary than read stale data, so for them unknown counts as past the cutoff, and those reads
+   go to the primary until the replica has been dialled and measured (see "With a cutoff: unknown is not
+   trusted").
 7. **`DemandReplica` never fails because of lag.** A lagging replica can still serve, just stale, so the
    least-lagged one is used. This is unlike `-LOADING`, where the replica cannot serve at all. Failing the
    demand would turn replication lag into an outage.
@@ -79,6 +91,20 @@ sections that follow have the detail.
     - Its shard records have no host or port, and reading it needs management credentials.
     - It would mean polling the management plane every heartbeat.
     - Where Enterprise exposes replicas to clients (OSS Cluster API), the data plane already answers.
+
+14. **The zone is configured on the client, not discovered.** `HELLO` tells us each server's zone, but
+    nothing on the wire tells the client its own. The alternatives are the cloud provider's metadata
+    service (different per provider, often blocked, and not something a Redis client should call) or
+    inferring "near" from measured round-trip times. So the setting is the client's zone, a string; there
+    is no separate on/off switch, because supplying the zone *is* the opt-in.
+15. **No latency measurement for locality.** Ranking replicas by heartbeat round-trip time would work on
+    servers that do not report a zone, but it adds sampling, a tolerance band to stop one replica taking all
+    the load, and a second notion of "near" to explain. A declared zone is exact and free. Servers that
+    declare none are simply unaffected.
+16. **The zone is a preference among usable replicas, never a reason to use an unusable one.** Usability
+    (connected, not loading, in date) is decided first; the zone only orders what is left, ahead of the
+    rotation. Otherwise a same-zone replica that is loading, or far behind, would beat a healthy one in
+    another zone, and the zone preference would quietly undo the lag protection.
 
 ## What the server can tell us
 
@@ -340,8 +366,102 @@ Validation:
 
 The sampling interval is the heartbeat (`HeartbeatInterval`, 1 s), not a new setting.
 
+**Resolution, as the user docs state it.** The measurement is taken once per `HeartbeatInterval`, and it
+errs high by up to one interval (see "Error, and which way it goes"). So:
+
+- a healthy replica reads anywhere from 0 to one heartbeat;
+- the smallest useful `MaxReplicaLag` is about **two heartbeats**: 2 s with the default 1 s heartbeat.
+  Below that, healthy replicas cross the threshold on sampling noise alone;
+- to go lower, lower `HeartbeatInterval` as well. That sharpens the measurement at the cost of one more
+  `ROLE` per connected node per heartbeat, and it shortens the heartbeat for everything else it drives
+  (keep-alives, timeout checks).
+
+A worked example in the docs: with the default heartbeat, `maxReplicaLag=2000` is the floor and
+`maxReplicaLag=5000` is comfortable; for a 500 ms threshold, set `heartbeatInterval=250` too.
+
+#### Common configurations
+
+The two settings combine into three behaviours. The docs lead with these, rather than with the settings
+one at a time, because the second is the one people most often want and is not obvious from the names:
+
+| Want | Set |
+|---|---|
+| Prefer fresh replicas, but never move load onto the primary (the default once enabled) | `MaxReplicaLag` |
+| Never serve a `PreferReplica` read older than *X*; use the primary instead | `MaxReplicaLag = X`, `MaxReplicaFallbackLag = X` |
+| Prefer fresh replicas; tolerate somewhat stale ones; primary only past *Y* | `MaxReplicaLag = X`, `MaxReplicaFallbackLag = Y` (*Y* > *X*) |
+
+`DemandReplica` reads behave the same in all three: they are never sent to the primary (decision 7).
+
+#### What it does not promise
+
+This is a bound on how stale a replica read can be. It is not read-your-writes, and the docs say so
+alongside the settings:
+
+- **A write and a following read.** Within the threshold, a replica read can still miss a write the same
+  caller has just made. For read-your-writes, read that key from the primary (`DemandMaster`), or wait
+  for replication (`WAIT`) before reading from a replica.
+- **Reads can go backwards in time.** Successive reads can land on different in-date replicas, one
+  slightly behind the other (see "What this means for the design", point 5).
+- **It is a periodic estimate.** Lag that starts between two heartbeats is not seen until the next one;
+  a replica can serve for up to one heartbeat after it falls behind. With a cutoff set, a replica whose
+  `ROLE` is outstanding for longer than `MaxReplicaLag` is treated as lagging, which bounds that window
+  for a stalled replica.
+
 Flapping near either threshold is handled internally, with no setting: a replica is flagged above the
 threshold, and the flag clears only once it is back under about 75% of it.
+
+### Availability zone
+
+```csharp
+// ConfigurationOptions
+public string? AvailabilityZone { get; set; } // "availabilityZone=<zone>"; null (default): no zone preference
+```
+
+**Where the servers' zones come from.** Valkey reports a node's `availability-zone` setting as an
+`availability_zone` field in the `HELLO` reply (checked locally):
+
+| Server | `HELLO` reports the zone |
+|---|---|
+| Valkey 8.1, 9.0 | yes, on both `HELLO 2` and `HELLO 3`; the field is absent when no zone is configured |
+| Valkey 8.0 | no: the setting exists, but `HELLO` does not report it |
+| Valkey 7.2 | no: the setting does not exist |
+| Redis | no equivalent |
+
+The handshake already reads `HELLO` (`RespHandshake.HelloHandler`), so this is one more field, stored on
+the node (`ServerEndPoint`) and replaced on every handshake. No extra command is sent, and nothing is added
+to the heartbeat. In a cluster, `CLUSTER SLOTS` carries no zone; each node's own `HELLO` does.
+
+**Matching.** A node is *local* when its reported zone equals `AvailabilityZone`, compared ordinally. A
+node that reports no zone is not local. When the setting is null, or no node is local, routing is exactly as
+it is today: the feature is inert on Redis, on older Valkey, and on Valkey without zones configured.
+
+**Where it sits.** In every replica choice, the order is:
+
+1. **Usable:** connected, selectable, not loading, and (with `MaxReplicaLag` set) in date.
+2. **Local:** of those, the ones in the client's zone, if there are any.
+3. **Rotation**, as today, over what is left.
+
+So the zone narrows the rotation and never widens it. The lag fallbacks in the routing table (least-lagged
+replica; the primary past `MaxReplicaFallbackLag`) are unchanged and take no account of the zone: they are
+only reached when no replica is in date, and at that point freshness matters more than distance. Two
+replicas are almost never equally lagged, so the zone would rarely decide anything there anyway.
+
+`PreferAny` applies the same step across the primary and the in-date replicas: a local primary is as good as
+a local replica. `DemandMaster` and primary-only commands are unaffected; there is one primary per shard.
+
+**Not inferred from the configured endpoint (for now).** It is tempting to take the client's zone from the
+node the configured endpoint reaches. That would be convenient where each application zone is given an
+endpoint in its own zone. But the common single-endpoint cases are a cluster configuration endpoint, a DNS
+name that resolves round-robin to any node, or a sentinel. There the node reached is arbitrary, so the
+inferred zone would be random: every replica read pinned to one arbitrary zone, mostly still cross-zone, and
+with the load concentrated on that zone's replicas. It is also unstable (DNS re-resolves, the seed node fails
+over), so reads would move for no visible reason. Whoever chooses a zonal endpoint already knows its zone, and
+can put `availabilityZone=...` beside it in the same connection string. If inference is asked for, it can be
+added later as an explicit opt-in value (say `availabilityZone=auto`: the zone of the node the first
+configured endpoint reaches), never as the default.
+
+**Prior art.** Valkey's own client, GLIDE, has the same shape: an availability-zone affinity read strategy,
+with the client's zone supplied in its configuration.
 
 ### Sampling (heartbeat only, never the command path)
 
@@ -374,11 +494,13 @@ Offsets are comparable across the whole chain:
 
 Rules when data is missing:
 
-- **No sample yet, or an endpoint we have not dialled: treated as fresh.** This core connects lazily, so
-  treating unknown as lagging would stop the first replica read from ever reaching a replica. Optionally,
-  the `ROLE` the standalone handshake already sends could seed the offset.
+- **No sample yet, or an endpoint we have not dialled: treated as fresh** (no cutoff set). Under the
+  on-demand connect modes, treating unknown as lagging would stop the first replica read from ever reaching
+  a replica. The handshake's `ROLE` seeds the offset, so a dialled replica is unknown only until its
+  handshake completes.
 - **No primary history for the shard** (primary not connected yet, or just changed): *unknown*, and
-  treated as fresh.
+  treated as fresh (no cutoff set).
+- **With a cutoff set, unknown is treated as past it**; see below.
 - **Treated as lagging (no bound):**
   - the replica reports a state other than `connected` (`connect`, `connecting`, `sync`, `handshake`);
   - the replica's `ROLE` has been outstanding for longer than `MaxReplicaLag`. This catches a stalled
@@ -390,12 +512,31 @@ Rules when data is missing:
 
 Fire-and-forget, like the keep-alive: the heartbeat never waits for a reply.
 
+#### With a cutoff: unknown is not trusted
+
+When `MaxReplicaFallbackLag` is set, the caller has chosen the primary over stale data, so "unknown"
+must not mean "fresh":
+
+- **The first offsets come from the handshake.** The `ROLE` the handshake sends seeds the primary's ring
+  and each replica's offset. A replica slightly behind at that instant reads as lagging until the next
+  heartbeat; that errs the safe way.
+- **Unknown counts as past the cutoff** for `PreferReplica`: no ring for the shard, a replica not yet
+  dialled or sampled, a sample expired, or a role change that cleared the ring. Those reads go to the
+  primary until the replica has been measured: at once under `ConnectMode.Eager`, where every replica is
+  dialled at connect, and after the shard's first replica dial under `Primaries` (see "Connecting").
+- **`DemandReplica` is unchanged**: unknown replicas rank after measured ones but are still used rather
+  than failing the read (decision 7).
+
+The cost is primary load while a shard's replicas are being dialled or re-measured: after connect, the
+first use of a shard under `Primaries`, or a failover in the shard. That is what this caller asked for.
+The cutoff no longer requires every replica to be dialled at connect: under `Primaries` the window is one
+dial per shard in use, resolved toward the primary.
+
 Cost, only when the feature is on: one `ROLE` per connected primary and per connected replica, per
 heartbeat. A replica we read from was going to be sent a keep-alive anyway.
 
-**What this gives up:** the primary's list would also show replicas we have not dialled. Under lazy
-connect those are *unknown* (treated as fresh) until their first heartbeat after the first dial. That is
-one heartbeat of exposure per replica, per connection lifetime.
+**What this gives up:** the primary's list would also show replicas we have not dialled. Those stay
+*unknown* until they are dialled, and are then measured from their handshake.
 
 **Measured accuracy** (the `ROLE` on the replica column above):
 
@@ -420,6 +561,47 @@ connection come from), and by the *replication* port: `replica-announce-port`, e
 - **Standalone behind Docker or NAT**, the IP replication sees is not the IP we dial.
 - **Either way the join fails silently.** It also carried the one-second acknowledgement floor.
 
+### Connecting: primaries up front, replicas on demand
+
+`ConnectMode` (#3575) has two values: `Eager` (the default: every server at connect) and `OnDemand` (one
+server at connect, the rest the first time a command needs them). `OnDemand` suits a client confined to a
+few shards by hash tags (#2852). It is the wrong shape for this feature: a primary that nothing has used
+yet has no offset history, so its replicas cannot be measured, and a write to it waits for a dial.
+
+This adds a third value, provisionally **`ConnectMode.Primaries`** (`connectMode=primaries`), raised in
+#3470: **every primary at connect, and a shard's replicas the first time a read wants one.** It is aimed at
+the common client that uses every shard but reads from replicas rarely or never, which today holds a
+replica connection (and a subscription connection) per replica for nothing.
+
+- **At connect**, exactly as `Eager` for primaries: a bad host, password or TLS setup on a primary still
+  fails the connect, and writes and default reads never wait for a dial. Replicas are known from the slot
+  map (cluster) or from Sentinel, but not dialled, and are handled as #3575 handles any undialled server:
+  skipped by the connect wait, `Inconclusive` to health checks, given their role from the topology.
+- **The unit is the shard's replicas, not one replica.** The first read in a shard that wants a replica
+  (`PreferReplica`, `DemandReplica`, `PreferAny`) dials *all* of that shard's replicas, in the background.
+  Choosing only one would need its zone and lag, which are only known once it is dialled (zone from `HELLO`,
+  lag from `ROLE`), and reads are meant to spread across the replicas in date. So a client pays for the
+  replicas of the shards it reads from replicas in, not for every replica in the deployment.
+- **While they dial:**
+  - `PreferReplica` goes to the primary, rather than waiting. Without a cutoff that is a short, one-off
+    exception to the preference; with one it is what "unknown counts as past the cutoff" already says.
+  - `DemandReplica` waits in the backlog for the dial (and the handshake's `ROLE`), bounded by the command's
+    timeout. It cannot fall back to the primary, and failing it would turn a cold connection into an error.
+  - `PreferAny` uses the primary.
+- **A replica promoted to primary is dialled at once**, when the topology says so, not on the first write
+  to it. Otherwise the first writes after a failover would pay for the dial.
+- **A replica that fails its dial** (certificate, ACL) is reported then, through the usual connection
+  failure and log events, rather than at connect. That is the trade a caller makes by choosing this mode.
+- **Standalone with several configured endpoints**: roles are only learned by connecting, so endpoints are
+  dialled in order until the primary is found (`OnDemand` stops at the first that answers); replicas found by then stay connected,
+  and the rest (and any adopted by "Standalone replica discovery") are dialled on demand.
+- **Availability zone** then limits nothing at connect, but the per-shard dial means a client reading in
+  three shards holds those shards' replicas only, of which reads prefer the same-zone ones.
+
+`Eager` stays the default. `Primaries` changes failover timing (a dial at promotion) and when a broken
+replica is noticed, so it should be chosen, and the default revisited once there are failover
+measurements.
+
 ### Routing
 
 The check reads a flag, in the same way that `_loadingUntil` costs one `IsEmpty` read when nothing is
@@ -428,7 +610,7 @@ loading. `HasLagging` short-circuits the common case.
 | Flags | Pass 1 | If no fresh replica |
 |---|---|---|
 | `DemandReplica` | a fresh replica (rotation as today) | the least-lagged replica, never the primary |
-| `PreferReplica` | a fresh replica | the least-lagged replica while it is under `MaxReplicaFallbackLag` (always, when that is null); else the primary |
+| `PreferReplica` | a fresh replica | the least-lagged replica while it is under `MaxReplicaFallbackLag` (always, when that is null); else the primary. With a cutoff, an unmeasured replica counts as past it |
 | `PreferMaster` | the primary | if the primary is down: fresh replica first, then any replica |
 | `DemandMaster` | unchanged | unchanged |
 | `PreferAny` (#3390, if it lands) | rotation over the primary and the fresh replicas | the primary is always eligible, so there is no fallback question |
@@ -578,11 +760,18 @@ phase 1 of it, since both need the same `ROLE` reply.
 
 ## Phasing
 
+Lag and availability zone ship together, as one change. Within it, the order of work is:
+
 0. (Optional, independent) `DiscoverReplicas`.
-1. Measurement and logging, with the routing unchanged. This lets us check the numbers on real
-   deployments.
+1. Measurement and logging, with the routing unchanged: lag sampling, and reading the zone from `HELLO`.
+   This lets us check the numbers on real deployments.
 2. Routing: `DemandReplica`, `PreferReplica` (with `MaxReplicaFallbackLag`), `PreferMaster`, and
-   keyless.
+   keyless, with the zone step in each.
+   With a cutoff set, this phase also includes seeding from the handshake, since the cutoff is not safe
+   without it.
+3. `ConnectMode.Primaries`, building on #3575's handling of servers not dialled yet: which servers are
+   dialled at connect, the per-shard replica dial on first need, the dial at promotion, and the routing
+   while a dial is in flight.
 
 Not planned: the health-check probe (decision 11); a separate change if it is wanted.
 
@@ -590,16 +779,25 @@ Not planned: the health-check probe (decision 11); a separate change if it is wa
 
 - **Unit:**
   - the ring and time-behind maths;
-  - the rules when data is missing;
+  - the rules when data is missing, with and without a cutoff;
   - the routing table above, using `RespTopology` with flags set directly.
 - **In-process server:** canned `ROLE` replies, including an absent replica, state `sync`, and a
   replica that never answers.
+- **With a cutoff:** a `PreferReplica` read issued immediately after connect goes to the primary until
+  the replica has been measured, and to the replica once it has.
 - **Real servers:**
   - Our compose topology has `DEBUG` disabled. Add a dedicated debug-enabled primary/replica pair
     (new ports) rather than enabling it on 6379/6380, which other tests share.
   - A `DEBUG SLEEP` on the replica must flip it to lagging within `MaxReplicaLag` plus one heartbeat,
     and back within a heartbeat or two once it recovers.
 - **Cluster:** the same on one shard of the 7000–7005 cluster, if a node there can be given `DEBUG`.
+- **Availability zone:**
+  - unit: `HELLO` replies with and without `availability_zone`, on RESP2 and RESP3;
+  - routing: with two replicas, one local, every replica read goes to the local one; with the local one
+    lagging (or loading), reads go to the other; with no zone configured, or no node reporting one, the
+    rotation is unchanged;
+  - real servers: a Valkey 8.1+ primary with two replicas in different zones (`--availability-zone`), in
+    the compose topology or a dedicated container.
 
 ## To verify on a real Redis Enterprise cluster
 
@@ -613,3 +811,8 @@ Not planned: the health-check probe (decision 11); a separate change if it is wa
 1. `DiscoverReplicas`: ship it first and on its own, or together with phase 1?
 2. The 75% hysteresis: is a fixed internal ratio fine, or should it be derived from the heartbeat
    interval?
+3. ~~With a cutoff set, is dialling every replica at connect acceptable on a large cluster?~~ Answered by
+   `ConnectMode.Primaries`: the caller chooses, and under it the cutoff costs one window per shard in use,
+   resolved toward the primary.
+4. The name `ConnectMode.Primaries`: it says what is dialled at connect, but not that replicas follow on
+   demand. Alternatives: `PrimariesFirst`, `ReplicasOnDemand`.
