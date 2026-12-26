@@ -51,12 +51,14 @@ sections that follow have the detail.
    - The cost: replicas we have not dialled are not measured (see 6).
 5. **Measured on the heartbeat; routing reads a flag.** Nothing is added to the command path beyond one
    `IsEmpty` check when nothing is lagging. This is the pattern `-LOADING` suppression already uses.
-6. **Unknown counts as in date, unless a cutoff is set.** This core connects lazily. If unknown counted as
-   lagging, the first replica read could never reach a replica, so it would never be measured. A caller who
-   sets `MaxReplicaFallbackLag` has said they would rather read from the primary than read stale data, and
-   for them "unknown" is the wrong default: the first read after connecting could be of any age. So with a
-   cutoff set, replicas are dialled at connect and measured before they are used, and unknown counts as
-   past the cutoff (see "With a cutoff: unknown is not trusted").
+6. **Unknown counts as in date, unless a cutoff is set; and a dialled replica is never unknown for long.**
+   Every handshake's `ROLE` seeds the offset, so "dialled" means "measured" up to one sample. What is left
+   unknown is a replica not dialled yet (under `ConnectMode.OnDemand` or `Primaries`, see "Connecting"), or a
+   sample that has expired. Without a cutoff, unknown is in date: otherwise a replica that is only dialled on
+   first use could never be reached. A caller who sets `MaxReplicaFallbackLag` has said they would rather
+   read from the primary than read stale data, so for them unknown counts as past the cutoff, and those reads
+   go to the primary until the replica has been dialled and measured (see "With a cutoff: unknown is not
+   trusted").
 7. **`DemandReplica` never fails because of lag.** A lagging replica can still serve, just stale, so the
    least-lagged one is used. This is unlike `-LOADING`, where the replica cannot serve at all. Failing the
    demand would turn replication lag into an outage.
@@ -492,9 +494,10 @@ Offsets are comparable across the whole chain:
 
 Rules when data is missing:
 
-- **No sample yet, or an endpoint we have not dialled: treated as fresh** (no cutoff set). This core
-  connects lazily, so treating unknown as lagging would stop the first replica read from ever reaching a
-  replica. Optionally, the `ROLE` the standalone handshake already sends could seed the offset.
+- **No sample yet, or an endpoint we have not dialled: treated as fresh** (no cutoff set). Under the
+  on-demand connect modes, treating unknown as lagging would stop the first replica read from ever reaching
+  a replica. The handshake's `ROLE` seeds the offset, so a dialled replica is unknown only until its
+  handshake completes.
 - **No primary history for the shard** (primary not connected yet, or just changed): *unknown*, and
   treated as fresh (no cutoff set).
 - **With a cutoff set, unknown is treated as past it**; see below.
@@ -514,27 +517,26 @@ Fire-and-forget, like the keep-alive: the heartbeat never waits for a reply.
 When `MaxReplicaFallbackLag` is set, the caller has chosen the primary over stale data, so "unknown"
 must not mean "fresh":
 
-- **Replicas are dialled at connect**, not on first use, as the primaries are. This is what removes the
-  reason for decision 6's default: there is no longer a replica that can only be measured by first
-  being read from.
 - **The first offsets come from the handshake.** The `ROLE` the handshake sends seeds the primary's ring
-  and each replica's offset (required in this mode, optional otherwise). A replica slightly behind at
-  that instant reads as lagging until the next heartbeat; that errs the safe way.
+  and each replica's offset. A replica slightly behind at that instant reads as lagging until the next
+  heartbeat; that errs the safe way.
 - **Unknown counts as past the cutoff** for `PreferReplica`: no ring for the shard, a replica not yet
-  sampled, a sample expired, or a role change that cleared the ring. Those reads go to the primary until
-  the replica has been measured, which is normally within one heartbeat.
+  dialled or sampled, a sample expired, or a role change that cleared the ring. Those reads go to the
+  primary until the replica has been measured: at once under `ConnectMode.Eager`, where every replica is
+  dialled at connect, and after the shard's first replica dial under `Primaries` (see "Connecting").
 - **`DemandReplica` is unchanged**: unknown replicas rank after measured ones but are still used rather
   than failing the read (decision 7).
 
-The cost is the replica connections being opened up front, and primary load during the first heartbeat
-after connect or after a failover in the shard. Both are what this caller asked for.
+The cost is primary load while a shard's replicas are being dialled or re-measured: after connect, the
+first use of a shard under `Primaries`, or a failover in the shard. That is what this caller asked for.
+The cutoff no longer requires every replica to be dialled at connect: under `Primaries` the window is one
+dial per shard in use, resolved toward the primary.
 
 Cost, only when the feature is on: one `ROLE` per connected primary and per connected replica, per
 heartbeat. A replica we read from was going to be sent a keep-alive anyway.
 
-**What this gives up:** the primary's list would also show replicas we have not dialled. Under lazy
-connect those are *unknown* (treated as fresh) until their first heartbeat after the first dial. That is
-one heartbeat of exposure per replica, per connection lifetime.
+**What this gives up:** the primary's list would also show replicas we have not dialled. Those stay
+*unknown* until they are dialled, and are then measured from their handshake.
 
 **Measured accuracy** (the `ROLE` on the replica column above):
 
@@ -558,6 +560,47 @@ connection come from), and by the *replication* port: `replica-announce-port`, e
 - **In a cluster set to `hostname`**, we route by name and the primary reports by IP.
 - **Standalone behind Docker or NAT**, the IP replication sees is not the IP we dial.
 - **Either way the join fails silently.** It also carried the one-second acknowledgement floor.
+
+### Connecting: primaries up front, replicas on demand
+
+`ConnectMode` (#3575) has two values: `Eager` (the default: every server at connect) and `OnDemand` (one
+server at connect, the rest the first time a command needs them). `OnDemand` suits a client confined to a
+few shards by hash tags (#2852). It is the wrong shape for this feature: a primary that nothing has used
+yet has no offset history, so its replicas cannot be measured, and a write to it waits for a dial.
+
+This adds a third value, provisionally **`ConnectMode.Primaries`** (`connectMode=primaries`), raised in
+#3470: **every primary at connect, and a shard's replicas the first time a read wants one.** It is aimed at
+the common client that uses every shard but reads from replicas rarely or never, which today holds a
+replica connection (and a subscription connection) per replica for nothing.
+
+- **At connect**, exactly as `Eager` for primaries: a bad host, password or TLS setup on a primary still
+  fails the connect, and writes and default reads never wait for a dial. Replicas are known from the slot
+  map (cluster) or from Sentinel, but not dialled, and are handled as #3575 handles any undialled server:
+  skipped by the connect wait, `Inconclusive` to health checks, given their role from the topology.
+- **The unit is the shard's replicas, not one replica.** The first read in a shard that wants a replica
+  (`PreferReplica`, `DemandReplica`, `PreferAny`) dials *all* of that shard's replicas, in the background.
+  Choosing only one would need its zone and lag, which are only known once it is dialled (zone from `HELLO`,
+  lag from `ROLE`), and reads are meant to spread across the replicas in date. So a client pays for the
+  replicas of the shards it reads from replicas in, not for every replica in the deployment.
+- **While they dial:**
+  - `PreferReplica` goes to the primary, rather than waiting. Without a cutoff that is a short, one-off
+    exception to the preference; with one it is what "unknown counts as past the cutoff" already says.
+  - `DemandReplica` waits in the backlog for the dial (and the handshake's `ROLE`), bounded by the command's
+    timeout. It cannot fall back to the primary, and failing it would turn a cold connection into an error.
+  - `PreferAny` uses the primary.
+- **A replica promoted to primary is dialled at once**, when the topology says so, not on the first write
+  to it. Otherwise the first writes after a failover would pay for the dial.
+- **A replica that fails its dial** (certificate, ACL) is reported then, through the usual connection
+  failure and log events, rather than at connect. That is the trade a caller makes by choosing this mode.
+- **Standalone with several configured endpoints**: roles are only learned by connecting, so endpoints are
+  dialled in order until the primary is found (`OnDemand` stops at the first that answers); replicas found by then stay connected,
+  and the rest (and any adopted by "Standalone replica discovery") are dialled on demand.
+- **Availability zone** then limits nothing at connect, but the per-shard dial means a client reading in
+  three shards holds those shards' replicas only, of which reads prefer the same-zone ones.
+
+`Eager` stays the default. `Primaries` changes failover timing (a dial at promotion) and when a broken
+replica is noticed, so it should be chosen, and the default revisited once there are failover
+measurements.
 
 ### Routing
 
@@ -724,8 +767,11 @@ Lag and availability zone ship together, as one change. Within it, the order of 
    This lets us check the numbers on real deployments.
 2. Routing: `DemandReplica`, `PreferReplica` (with `MaxReplicaFallbackLag`), `PreferMaster`, and
    keyless, with the zone step in each.
-   With a cutoff set, this phase also includes dialling replicas at connect and seeding from the
-   handshake, since the cutoff is not safe without them.
+   With a cutoff set, this phase also includes seeding from the handshake, since the cutoff is not safe
+   without it.
+3. `ConnectMode.Primaries`, building on #3575's handling of servers not dialled yet: which servers are
+   dialled at connect, the per-shard replica dial on first need, the dial at promotion, and the routing
+   while a dial is in flight.
 
 Not planned: the health-check probe (decision 11); a separate change if it is wanted.
 
@@ -765,6 +811,8 @@ Not planned: the health-check probe (decision 11); a separate change if it is wa
 1. `DiscoverReplicas`: ship it first and on its own, or together with phase 1?
 2. The 75% hysteresis: is a fixed internal ratio fine, or should it be derived from the heartbeat
    interval?
-3. With a cutoff set, is dialling every replica at connect acceptable on a large cluster, or should it be
-   limited to the replicas of shards the caller actually reads from (which reintroduces one unknown
-   window per shard, now resolved toward the primary)?
+3. ~~With a cutoff set, is dialling every replica at connect acceptable on a large cluster?~~ Answered by
+   `ConnectMode.Primaries`: the caller chooses, and under it the cutoff costs one window per shard in use,
+   resolved toward the primary.
+4. The name `ConnectMode.Primaries`: it says what is dialled at connect, but not that replicas follow on
+   demand. Alternatives: `PrimariesFirst`, `ReplicasOnDemand`.
