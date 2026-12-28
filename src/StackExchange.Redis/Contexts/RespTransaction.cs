@@ -994,6 +994,25 @@ namespace StackExchange.Redis
             => ExceptionFactory.PerCommand(fault, _flags, (CommandStatus)Diagnostics.Status);
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// <b>The library's own timeout type, as a single command throws.</b> The base answers with a bare
+        /// <see cref="TimeoutException"/>, which nobody catches, and which drops the flags the retry layer
+        /// reads (#3585).
+        /// </remarks>
+        protected override Exception CreateTimeoutException()
+        {
+            var detail = $"elapsed: {(int)Diagnostics.Age.TotalMilliseconds}ms";
+            if ((Diagnostics.EnqueuedTo as RespClientConnection)?.Server is { Multiplexer: { } multiplexer } server)
+            {
+                // the timeout that APPLIED, raised by any maintenance window, as RespPayloadOperation reports it
+                var configured = IsAwaited ? multiplexer.AsyncTimeoutMilliseconds : multiplexer.TimeoutMilliseconds;
+                detail = $"timeout: {server.GetEffectiveTimeoutMilliseconds(configured)}ms, {detail}, endpoint: {Format.ToString(server.EndPoint)}";
+            }
+
+            return new RedisTimeoutException(_flags, $"Timeout awaiting response, command=EXEC ({detail})", (CommandStatus)Diagnostics.Status);
+        }
+
+        /// <inheritdoc/>
         protected override void OnFinished(Exception? fault) => Profile?.SetCompleted();
 
         internal void Attach(
