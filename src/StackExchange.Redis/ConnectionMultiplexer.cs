@@ -1109,7 +1109,14 @@ namespace StackExchange.Redis
         /// Records which servers the freshly-applied topology listed, and retires those which have been absent
         /// long enough - and which nothing depends on.
         /// </summary>
-        internal async Task ApplyTopologyGenerationAsync(ClusterTopology topology, ILogger? log = null)
+        /// <param name="topology">The slot map (CLUSTER SLOTS / SHARDS) just applied.</param>
+        /// <param name="log">Where to log.</param>
+        /// <param name="nodes">
+        /// The CLUSTER NODES view, when there is one. A node that serves no slots - a replica of nothing, or a
+        /// primary between reshards - is absent from the slot map but still a member of the cluster, so it is
+        /// seen here too; otherwise it would be pruned as "absent" a few refreshes after being registered.
+        /// </param>
+        internal async Task ApplyTopologyGenerationAsync(ClusterTopology topology, ILogger? log = null, ClusterConfiguration? nodes = null)
         {
             if (topology is null) return;
 
@@ -1177,6 +1184,19 @@ namespace StackExchange.Redis
                     foreach (var identity in node.Identities)
                     {
                         if (servers[identity] is null) _serverIdentities[identity] = survivor;
+                    }
+                }
+            }
+
+            // ...and the members serving no slots, which only NODES lists
+            if (nodes is not null)
+            {
+                foreach (var node in nodes.Nodes)
+                {
+                    if (node.EndPoint is null || node.IgnoreFromClient) continue;
+                    if (TryResolveServerEndPoint(node.EndPoint) is { } member && seen.Add(member))
+                    {
+                        member.OnSeenInTopology(generation);
                     }
                 }
             }
@@ -2639,7 +2659,7 @@ namespace StackExchange.Redis
                 // ...and now that the topology is applied, age out anything it has stopped listing
                 if (topology is not null)
                 {
-                    await ApplyTopologyGenerationAsync(topology, log).ForAwait();
+                    await ApplyTopologyGenerationAsync(topology, log, clusterConfig).ForAwait();
                 }
                 return clusterEndpoints;
             }
