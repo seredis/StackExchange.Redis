@@ -24,7 +24,9 @@ namespace StackExchange.Redis
     /// <para>
     /// <b>One socket, one server.</b> Nothing on a lease is routed: <c>MOVED</c> and <c>ASK</c> surface as errors, as
     /// they would for any connection pinned to a server, and there is no client-side caching and no pub/sub. A lease
-    /// whose connection is lost is not re-dialled: its next command fails, and the caller takes a new lease.
+    /// whose connection is lost is not re-dialled: its next command fails, and the caller takes a new lease. A
+    /// maintenance handoff or a demotion does not close a lease in use (the server closes it when the handoff
+    /// completes), but its connection is closed when the lease is disposed, rather than pooled.
     /// </para>
     /// <para>
     /// <b>Commands on one lease share its socket, in order.</b> They may be sent concurrently and are pipelined, but a

@@ -2275,6 +2275,10 @@ namespace StackExchange.Redis
 
             if (_endpoints.TryGetValue(endpoint, out var interactive)) interactive.BeginHandoffHold();
             if (_subscriptions.TryGetValue(endpoint, out var subscription)) subscription.BeginHandoffHold();
+
+            // pooled leases are not held, they are closed: the hold is for work queued to the replacement connection,
+            // and a lease is one socket to one server, which is the old one
+            LeasePoolIfCreated(endpoint)?.Retire();
         }
 
         /// <summary>Ends an endpoint's handoff hold; its connections have been replaced (or there were none).</summary>
@@ -2328,6 +2332,11 @@ namespace StackExchange.Redis
                 Report(endpoint, ConnectionType.Subscription);
                 recycled = true;
             }
+
+            // leases are not recycled (see LeasePool.Retire), and not counted: none is re-dialled behind its caller.
+            // Again here, not only when a MOVING's hold begins: a lease dialled during the drain may have reached the
+            // old server, and a demotion has no hold at all
+            LeasePoolIfCreated(endpoint)?.Retire();
 
             return recycled;
 
