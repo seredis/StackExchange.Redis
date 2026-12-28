@@ -19,7 +19,8 @@ the `AUTH` credentials sent at the start of every connection, which tend to stay
 ## Who decides
 
 The key exchange is negotiated by the platform's TLS stack, not by this library. StackExchange.Redis uses
-`SslStream`, and .NET has no API to choose key-exchange groups, so:
+`SslStream`, and .NET has no API to choose key-exchange groups (proposed in
+[dotnet/runtime#139970](https://github.com/dotnet/runtime/issues/139970)), so:
 
 - **Linux:** the system's OpenSSL decides. OpenSSL 3.5 and later offer and prefer `X25519MLKEM768` by default;
   earlier versions don't support it.
@@ -73,6 +74,6 @@ on (`PostQuantumTlsTests`).
   service (Azure Managed Redis, Amazon ElastiCache, Redis Cloud and others), the provider's TLS endpoint decides; check
   their documentation.
 
-The client can't report which group a TLS 1.3 connection used, because `SslStream` doesn't expose it yet (a proposal
-for .NET 12 would add one). The negotiated
+The client can't report which group a TLS 1.3 connection used, because `SslStream` doesn't expose it yet
+([dotnet/runtime#132239](https://github.com/dotnet/runtime/issues/132239), proposed for .NET 12). The negotiated
 protocol and cipher suite are logged when each connection is established.
