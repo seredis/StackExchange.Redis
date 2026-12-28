@@ -30,15 +30,6 @@ namespace StackExchange.Redis
 
         internal readonly byte[]? ChannelPrefix;
 
-        private const int DefaultRedisDatabaseCount = 16;
-
-        private static readonly Message[] ReusableChangeDatabaseCommands = Enumerable.Range(0, DefaultRedisDatabaseCount).Select(
-            i => Message.Create(i, CommandFlags.FireAndForget, RedisCommand.SELECT)).ToArray();
-
-        private static readonly Message
-            ReusableReadOnlyCommand = Message.Create(-1, CommandFlags.FireAndForget, RedisCommand.READONLY),
-            ReusableReadWriteCommand = Message.Create(-1, CommandFlags.FireAndForget, RedisCommand.READWRITE);
-
         private static int totalCount;
 
         private readonly ConnectionType connectionType;
@@ -929,8 +920,8 @@ namespace StackExchange.Redis
                     currentReadMode = requiredReadMode;
                     switch (requiredReadMode)
                     {
-                        case ReadMode.ReadOnly: return ReusableReadOnlyCommand;
-                        case ReadMode.ReadWrite: return ReusableReadWriteCommand;
+                        case ReadMode.ReadOnly: return CreatePrefixCommand(RedisCommand.READONLY);
+                        case ReadMode.ReadWrite: return CreatePrefixCommand(RedisCommand.READWRITE);
                     }
                 }
             }
@@ -939,7 +930,7 @@ namespace StackExchange.Redis
                 // we don't need it (because we're not a cluster, or not a replica),
                 // but we are in read-only mode; switch to read-write
                 currentReadMode = ReadMode.ReadWrite;
-                return ReusableReadWriteCommand;
+                return CreatePrefixCommand(RedisCommand.READWRITE);
             }
             return null;
         }
@@ -992,12 +983,17 @@ namespace StackExchange.Redis
             return GetSelectDatabaseCommand(targetDatabase);
         }
 
+        /// <summary>
+        /// A new <c>SELECT</c> every time, never a shared instance: a prefix carries its own write time while it waits
+        /// for its reply, and one instance queued several times would have every copy re-stamped by each new write,
+        /// which hides everything queued behind it from the timeout sweep (#3585).
+        /// </summary>
         internal static Message GetSelectDatabaseCommand(int targetDatabase)
-        {
-            return targetDatabase < DefaultRedisDatabaseCount
-                   ? ReusableChangeDatabaseCommands[targetDatabase] // 0-15 by default
-                   : Message.Create(targetDatabase, CommandFlags.FireAndForget, RedisCommand.SELECT);
-        }
+            => Message.Create(targetDatabase, CommandFlags.FireAndForget, RedisCommand.SELECT);
+
+        /// <summary>A new prefix command (<c>READONLY</c>, <c>READWRITE</c>, <c>ASKING</c>); see <see cref="GetSelectDatabaseCommand(int)"/> for why it is never shared.</summary>
+        internal static Message CreatePrefixCommand(RedisCommand command)
+            => Message.Create(-1, CommandFlags.FireAndForget, command);
 
         // HIMPORT field-set tracking; only ever called inside the bridge write lock, so no synchronization is needed.
         // Returns true when the id was not already prepared on this connection (i.e. the caller must inject a PREPARE).

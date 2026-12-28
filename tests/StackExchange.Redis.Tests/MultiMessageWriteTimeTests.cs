@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -50,6 +51,48 @@ public class MultiMessageWriteTimeTests(ITestOutputHelper output) : TestBase(out
         Assert.DoesNotContain(logs.Lines, l => l.Contains("Dead socket", StringComparison.Ordinal));
         Assert.True(committed, "the transaction should have committed");
         Assert.Equal("after", await db.StringGetAsync(key));
+    }
+
+    [Fact]
+    public async Task TransactionsStillTimeOutWhileMoreAreBeingSent()
+    {
+        // every EXEC leaves the database unknown, so each transaction is written behind a SELECT; when that SELECT
+        // was one shared instance, each new transaction re-stamped every queued copy of it, the heartbeat stopped at
+        // the (always young) SELECT at the head of the queue, and nothing behind it ever timed out (#3585)
+        const int Timeout = 500;
+        using var server = new InProcessTestServer(Output);
+        var config = server.GetClientConfig(defaultOnly: true);
+        config.SyncTimeout = config.AsyncTimeout = Timeout;
+        config.HeartbeatInterval = TimeSpan.FromHours(1); // only the heartbeat this test issues
+
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(config);
+        var db = conn.GetDatabase();
+        var key = Me();
+        Assert.True(await ExecuteAsync()); // a completed EXEC, so the next transaction is written behind a SELECT
+
+        server.SetLatency(TimeSpan.FromSeconds(10)); // the server stops answering, but the socket stays open
+        var first = ExecuteAsync();
+        var later = new List<Task>();
+        var watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < 2 * Timeout)
+        {
+            later.Add(ExecuteAsync());
+            await Task.Delay(10);
+        }
+        conn.OnHeartbeat();
+
+        var winner = await Task.WhenAny(first, Task.Delay(5_000));
+        Assert.True(ReferenceEquals(winner, first), "the first transaction should have timed out by now");
+        await Assert.ThrowsAsync<RedisTimeoutException>(() => first);
+
+        foreach (var task in later) _ = task.ContinueWith(static t => t.Exception, TaskScheduler.Default); // observed
+
+        Task<bool> ExecuteAsync()
+        {
+            var tran = db.CreateTransaction();
+            _ = tran.StringSetAsync(key, "value");
+            return tran.ExecuteAsync();
+        }
     }
 
     private sealed class CapturingLoggerFactory : ILoggerFactory, ILogger

@@ -19,8 +19,6 @@ namespace StackExchange.Redis
 
         private const double ProfileLogSeconds = (1000 /* ms */ * ProfileLogSamples) / 1000.0;
 
-        private static readonly Message ReusableAskingCommand = Message.Create(-1, CommandFlags.FireAndForget, RedisCommand.ASKING);
-
         private readonly long[] profileLog = new long[ProfileLogSamples];
 
         /// <summary>
@@ -1723,9 +1721,9 @@ namespace StackExchange.Redis
 
         /// <summary>
         /// Writes a fire-and-forget command that is injected ahead of a caller's message (SELECT, READONLY, ASKING, PREPARE).
-        /// These never pass through <see cref="Message.SetEnqueued"/>, so the write time is stamped here; some of them are
-        /// shared static instances, so the stamp can be overwritten by another connection, but only ever with a later time,
-        /// which can make a pending prefix look younger than it is - never older (#3292).
+        /// These never pass through <see cref="Message.SetEnqueued"/>, so the write time is stamped here (#3292). Each
+        /// is a new instance: a shared one, queued more than once, would be re-stamped by every later write, and the
+        /// heartbeat stops at the first message that has not timed out, so nothing behind it would ever time out (#3585).
         /// </summary>
         private void WritePrefixCommandInsideWriteLock(PhysicalConnection connection, Message prefix)
         {
@@ -1828,7 +1826,7 @@ namespace StackExchange.Redis
                     }
                     if (message.IsAsking)
                     {
-                        WritePrefixCommandInsideWriteLock(connection, ReusableAskingCommand);
+                        WritePrefixCommandInsideWriteLock(connection, PhysicalConnection.CreatePrefixCommand(RedisCommand.ASKING));
                     }
                 }
                 switch (cmd)
