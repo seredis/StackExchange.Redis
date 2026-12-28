@@ -1867,10 +1867,12 @@ namespace StackExchange.Redis
             // explicit ActivateServer dialling nothing at all, so a waiter on an undialled server could
             // never be completed (InertClusterNodeUnitTests.WaitingOnAnUndialledServerCannotComplete).
             //
-            // Eager only: OnDemand wants exactly one connection for the whole deployment, and which one
+            // Not OnDemand: that wants exactly one connection for the whole deployment, and which one
             // is a decision for the pass that can see them all (ConnectEagerlyAsync, in ReconfigureAsync). An
-            // inert node never reaches here, which is what keeps it undialled.
-            if (server.Multiplexer.RawConfig.ConnectMode is ConnectMode.Eager)
+            // inert node never reaches here, which is what keeps it undialled. ReplicasOnDemand dials
+            // everything except a known replica; a server whose role is not known yet is dialled, because
+            // it may be a primary, and finding out costs the same dial
+            if (server.Multiplexer.Connections.DialsAtConnect(server.EndPoint))
             {
                 server.Multiplexer.Connections.DialEndpointSoon(server.EndPoint);
             }
@@ -2013,7 +2015,9 @@ namespace StackExchange.Redis
                     // under Eager. Everything that is still undialled after this is deferred, and the wait below
                     // skips it rather than spending the whole ConnectTimeout on servers nobody has asked for.
                     // Idempotent: a reconfigure with a live connection returns at once.
-                    if (RawConfig.ConnectMode is ConnectMode.OnDemand)
+                    // ReplicasOnDemand starts the same way: the first connection's handshake is what says which
+                    // servers are replicas, so it has to come up before ActivateServer can tell what to skip
+                    if (RawConfig.ConnectMode is ConnectMode.OnDemand or ConnectMode.ReplicasOnDemand)
                     {
                         // ...out of the same ConnectTimeout as the wait, not before it: a first endpoint that is
                         // down spends some of the budget here, and the wait gets what is left

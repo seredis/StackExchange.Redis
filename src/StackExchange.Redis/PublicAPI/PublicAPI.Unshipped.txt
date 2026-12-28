@@ -960,3 +960,4 @@ StackExchange.Redis.ConfigurationOptions.ConnectMode.set -> void
 StackExchange.Redis.ConnectMode
 StackExchange.Redis.ConnectMode.Eager = 0 -> StackExchange.Redis.ConnectMode
 StackExchange.Redis.ConnectMode.OnDemand = 1 -> StackExchange.Redis.ConnectMode
+StackExchange.Redis.ConnectMode.ReplicasOnDemand = 2 -> StackExchange.Redis.ConnectMode

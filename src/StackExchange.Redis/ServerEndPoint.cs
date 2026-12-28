@@ -174,15 +174,20 @@ namespace StackExchange.Redis
 
         /// <summary>
         /// Whether this server has been left undialled because nothing has needed it yet, under
-        /// <see cref="ConnectMode.OnDemand"/>.
+        /// <see cref="ConnectMode.OnDemand"/>, or (for a replica) <see cref="ConnectMode.ReplicasOnDemand"/>.
         /// </summary>
         /// <remarks>
         /// <b>Not a failure</b>, and never reported as one: connect waits, connection-failed events and health checks
         /// all skip it. A server that was dialled and then lost is not deferred.
         /// </remarks>
         internal bool IsDeferred
-            => Multiplexer.RawConfig.ConnectMode is ConnectMode.OnDemand
-            && (Multiplexer.ConnectionsIfCreated is not { } core || core.IsDeferred(EndPoint));
+            => Multiplexer.RawConfig.ConnectMode switch
+            {
+                ConnectMode.OnDemand => Multiplexer.ConnectionsIfCreated is not { } core || core.IsDeferred(EndPoint),
+                ConnectMode.ReplicasOnDemand => Multiplexer.ConnectionsIfCreated is { } core
+                    && !core.DialsAtConnect(EndPoint) && core.IsDeferred(EndPoint),
+                _ => false,
+            };
 
         /// <summary>
         /// Whether the subscription side of this endpoint is as connected as it needs to be: subscriptions are not
