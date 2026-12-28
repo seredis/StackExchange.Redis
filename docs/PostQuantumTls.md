@@ -26,7 +26,8 @@ The key exchange is negotiated by the platform's TLS stack, not by this library.
 - **Windows** (.NET and .NET Framework alike): SChannel decides. Recent Windows 11 and Windows Server 2025 updates
   support hybrid groups, but they are **off by default**. An administrator enables them machine-wide, through Group
   Policy (*Network > SSL Configuration Settings > ECC Curve Order*) or PowerShell
-  (`Enable-TlsEccCurve -Name "X25519_MLKEM768" -Position 0`); see Microsoft's
+  (`Enable-TlsEccCurve -Name "X25519_MLKEM768" -Position 0`), and from then on .NET and .NET Framework applications
+  both offer it, with no change to the application; see Microsoft's
   [TLS supported groups](https://learn.microsoft.com/windows/win32/secauthn/tls-supported-groups-in-windows-11-24h2-and-later).
 - **macOS:** the default `SslStream` implementation doesn't offer it. .NET 10 added an opt-in Network.framework
   implementation (`System.Net.Security.UseNetworkFramework`), and Apple documents macOS 26's Network.framework as
@@ -48,6 +49,7 @@ With default settings, against a server that accepts *only* `X25519MLKEM768` (De
 | .NET 10 on Ubuntu 24.04 (the default .NET container image) | OpenSSL 3.0 | No |
 | .NET 10 on Azure Linux 3.0 | OpenSSL 3.3 | No |
 | .NET 10 and 11, .NET Framework 4.8, on Windows 11 (default settings) | SChannel | No |
+| .NET 10 and 11, .NET Framework 4.8, on Windows 11 with `X25519_MLKEM768` enabled | SChannel | Yes |
 
 Every one of them connected to a classical TLS 1.3 server. The test suite records this for whichever platform it runs
 on (`PostQuantumTlsTests`).
