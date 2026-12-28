@@ -73,8 +73,11 @@ public class TcpTestFixture : IDisposable
 #elif NET6_0_OR_GREATER
         port += 3;
 #endif
-        var host = Environment.MachineName;
-        var ip = System.Net.Dns.GetHostEntry(host).AddressList.First(x => x.AddressFamily is AddressFamily.InterNetwork);
+        // loopback, not the machine's own address: a listener on a real interface makes Windows Firewall prompt for
+        // every new copy of the test executable (one per checkout or worktree), and nothing here needs the network.
+        // "localhost" still exercises a DnsEndPoint that has to be resolved
+        const string host = "localhost";
+        var ip = IPAddress.Loopback;
 
         IP = new(ip, port);
         Dns = new(host, port, AddressFamily.InterNetwork);
