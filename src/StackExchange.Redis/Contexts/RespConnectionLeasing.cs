@@ -107,12 +107,15 @@ namespace StackExchange.Redis
 
                 // the server's own multiplexer where routing names one: under a multi-group connection that is the
                 // member it was routed through, which the group's active member may no longer be by the time we ask
-                var (endpoint, muxer) = executor.ResolveFor(in prefixed, command, flags) switch
+                // (no tuple here: the library must not reference System.ValueTuple; see SanityChecks)
+                var resolved = executor.ResolveFor(in prefixed, command, flags) switch
                 {
-                    RespEndpointExecutor direct => (direct.EndPoint, direct.Multiplexer),
-                    RespDatabaseExecutor view => (view.Inner.EndPoint, view.Inner.Multiplexer),
-                    _ => (null, null),
+                    RespEndpointExecutor direct => direct,
+                    RespDatabaseExecutor view => view.Inner,
+                    _ => null,
                 };
+                var endpoint = resolved?.EndPoint;
+                var muxer = resolved?.Multiplexer;
 
                 if (endpoint is null)
                 {
