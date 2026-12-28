@@ -183,8 +183,12 @@ public class ClusterFailoverRolesUnitTests(ITestOutputHelper log)
             server.Dark = primary;
             Assert.True(conn.ConnectionsIfCreated!.SimulateConnectionFailure(primary, SimulatedFailureType.AllInteractive));
 
+            // the slot map and the new owner's role are learned separately; until both have caught up, a
+            // write is refused client-side as primary-only (retryably, but this test does not retry), so wait
+            // for both rather than the slot map alone
             var healed = await Poll.UntilAsync(() =>
-                Equals(conn.ConnectionsIfCreated!.SlotOwnerForTest(slot), replica));
+                Equals(conn.ConnectionsIfCreated!.SlotOwnerForTest(slot), replica)
+                && !conn.GetServer(replica).IsReplica);
             if (!healed) log.WriteLine("CAPTURED:\n" + capture.All);
             Assert.True(healed);
             await db.StringSetAsync("after", "2");
