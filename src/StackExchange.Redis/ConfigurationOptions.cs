@@ -770,6 +770,16 @@ namespace StackExchange.Redis
         /// Zero or negative means no configured limit; whatever the setting, a single reply can never be larger than the
         /// largest array .NET supports (just under 2 GiB), and a larger one fails the connection too.
         /// </para>
+        /// <para>
+        /// The limit is on bytes received, not on the memory the parsed reply uses. A reply read as a tree of
+        /// <see cref="RedisResult"/> (from <c>Execute</c> or a script, for example) holds one object per element, and an
+        /// aggregate of very small elements can use many times its wire size: roughly 16x for empty strings. Typed
+        /// replies such as <see cref="RedisValue"/> arrays cost less, but still more than the wire bytes. Prefer the APIs
+        /// that read the reply where it landed rather than building a tree: <c>RespResult</c> and <c>RespReader</c>
+        /// (from <c>ExecuteResp</c>, <c>SendAsync&lt;RespResult&gt;</c> or the script methods), or a typed
+        /// <c>IRespHandler&lt;T&gt;</c>. If the server is not fully trusted, also set this well below the memory a single
+        /// reply may use.
+        /// </para>
         /// </remarks>
         public long MaxReplySize
         {

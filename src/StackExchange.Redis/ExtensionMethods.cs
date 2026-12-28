@@ -447,5 +447,33 @@ namespace StackExchange.Redis
             return -1;
         }
 #endif
+
+        /// <summary>
+        /// Moves <paramref name="key"/> to the end of <paramref name="keys"/>, shifting the keys after it forward by one,
+        /// so that the key a blocking pop was just answered by is tried last next time.
+        /// </summary>
+        /// <param name="keys">The keys a worker passes to a multi-key blocking pop, in the order they are tried.</param>
+        /// <param name="key">The key that answered, typically <see cref="ListPopResult.Key"/> or <see cref="SortedSetPopResult.Key"/>.</param>
+        /// <returns><see langword="true"/> if <paramref name="key"/> was found (and is now last); <see langword="false"/> if it is
+        /// null (the wait timed out) or not in <paramref name="keys"/>, in which case nothing is changed.</returns>
+        /// <remarks>
+        /// Multi-key pops such as <c>BLPOP</c> take from the first key in the order given that has an item, so a busy first key
+        /// starves the rest. Moving each winner to the end serves the sources least-recently-served first instead. Use this
+        /// only when the order is not meant as a priority, and keep one array per worker.
+        /// </remarks>
+        [Experimental(Experiments.LeasedConnections, UrlFormat = Experiments.UrlFormat)]
+        public static bool MoveToEnd(this Span<RedisKey> keys, RedisKey key)
+        {
+            if (key.IsNull) return false;
+            int index = keys.IndexOf(key);
+            if (index < 0) return false;
+            var found = keys[index];
+            for (int i = index + 1; i < keys.Length; i++)
+            {
+                keys[i - 1] = keys[i];
+            }
+            keys[keys.Length - 1] = found;
+            return true;
+        }
     }
 }
