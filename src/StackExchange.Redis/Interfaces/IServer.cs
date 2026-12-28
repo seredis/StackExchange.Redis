@@ -33,6 +33,10 @@ namespace StackExchange.Redis
         /// <summary>
         /// Gets whether the connection to the server is active and usable.
         /// </summary>
+        /// <remarks>
+        /// Under <see cref="ConnectMode.OnDemand"/>, this is also <see langword="false"/> for a server that has not
+        /// been connected to because nothing has needed it yet; that is not a failure.
+        /// </remarks>
         bool IsConnected { get; }
 
         /// <summary>

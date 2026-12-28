@@ -24,15 +24,12 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     {
         Skip.IfNoCluster();
 
-        // Discover, which is the only mode that states this test's premise: exactly one of six endpoints
-        // dialled, five not. Lazy would do it on the shipped engine - the PING below dials one - but under
-        // an engine that dials at connect it leaves the multiplexer with nothing open at all, the connect
-        // burns its full timeout, and six disconnected nodes have no slot map to defer against. Eager, the
-        // other direction, leaves nothing undialled to be deferred.
+        // OnDemand, which is the only mode that states this test's premise: exactly one of six endpoints
+        // dialled, five not. Eager, the other direction, leaves nothing undialled to be deferred.
         await using var conn = Create(
             allowAdmin: true,
             configuration: TestConfig.Current.ClusterServersAndPorts,
-            connectMode: ConnectMode.Discover,
+            connectMode: ConnectMode.OnDemand,
             log: Writer);
         var db = AsRedisDatabase(conn.GetDatabase());
         await db.PingAsync();
@@ -285,36 +282,27 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     /// answers the rest for the whole deployment - <c>CLUSTER SLOTS</c> names every node. So a six-node
     /// cluster is fully mapped here having opened one socket, which is the property under test.
     /// </para>
-    /// <para>
-    /// Not yet called from <c>Connect</c>: while v3 still dials every endpoint of its own,
-    /// doing this at startup adds a socket rather than replacing one, and tests that count connections say
-    /// so. It lands with the step that stops the other core dialling; see design notes 9d.
-    /// </para>
     /// </remarks>
     [Fact]
     public async Task EagerConnectMapsTheWholeClusterFromOneConnection()
     {
         Skip.IfNoCluster();
 
-        // ...with the configuration channel off, because the core now dials for it at activation: that
-        // channel can only live on a subscription socket under RESP2, and nothing else would ever ask for
-        // it. Leaving it on makes "nothing has dialled" false before the test starts, which would be
-        // measuring the default configuration rather than the thing under test. Lazy for the same reason,
-        // and more directly: this test calls ConnectEagerlyAsync itself and then asks what it opened, so
-        // it has to start from nothing opened whatever the default mode is.
+        // ...with the configuration channel off, because it opens a subscription socket on the dialled node, and
+        // the count below is of interactive connections only - but the point is that connecting under OnDemand is
+        // what did the mapping, so nothing here calls ConnectEagerlyAsync before asking
         await using var conn = Create(
             allowAdmin: true,
             configuration: $"{TestConfig.Current.ClusterServersAndPorts},configChannel=",
-            connectMode: ConnectMode.Lazy,
+            connectMode: ConnectMode.OnDemand,
             log: Writer);
         var core = ((ConnectionMultiplexer)conn).Connections;
 
-        // nothing has been sent, so nothing has dialled
-        Assert.False(core.HasSlotMapForTest, "no command has been issued, so nothing should have connected");
-
-        Assert.True(await core.ConnectEagerlyAsync(ConnectMode.Discover), "eager connect should have brought an endpoint up");
-
         Assert.True(core.HasSlotMapForTest, "one handshake should have mapped the deployment");
+        Assert.Equal(1, core.ConnectedEndpointCountForTest);
+
+        // ...and asking again is idempotent: it already has its one
+        Assert.True(await core.ConnectEagerlyAsync(ConnectMode.OnDemand), "an endpoint should still be up");
         Assert.Equal(1, core.ConnectedEndpointCountForTest);
 
         var config = conn.GetServer(conn.GetEndPoints()[0]).ClusterConfiguration;
@@ -333,7 +321,7 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     }
 
     /// <summary>
-    /// The mode is a real choice: nothing, one, or everything.
+    /// The mode is a real choice: one, or everything.
     /// </summary>
     /// <remarks>
     /// <b>Why it is a setting rather than a default.</b> A caller who places keys deliberately - hash tags,
@@ -347,18 +335,14 @@ public class RespConnectionStateTests(ITestOutputHelper output) : TestBase(outpu
     {
         Skip.IfNoCluster();
 
-        // the mode under test is the ARGUMENT below, so the multiplexer's own mode has to be the one that
-        // opens nothing - otherwise "Lazy should open nothing" is asked of a core that already opened
-        // something for its own reasons
         await using var conn = Create(
             allowAdmin: true,
             configuration: TestConfig.Current.ClusterServersAndPorts,
-            connectMode: ConnectMode.Lazy,
+            connectMode: ConnectMode.OnDemand,
             log: Writer);
         var core = ((ConnectionMultiplexer)conn).Connections;
 
-        Assert.False(await core.ConnectEagerlyAsync(ConnectMode.Lazy), "Lazy should open nothing");
-        Assert.Equal(0, core.ConnectedEndpointCountForTest);
+        Assert.Equal(1, core.ConnectedEndpointCountForTest);
 
         Assert.True(await core.ConnectEagerlyAsync(ConnectMode.Eager), "Eager should open the endpoints");
         Assert.Equal(conn.GetEndPoints().Length, core.ConnectedEndpointCountForTest);

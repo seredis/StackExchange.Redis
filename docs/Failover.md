@@ -340,6 +340,8 @@ which for a notice that is not repeated (such as `MOVING`) is the more expensive
 
 Configurable health checking monitors the health of all endpoints and automatically routes traffic away from unhealthy instances.
 
+A member connected with [`connectMode=onDemand`](Configuration#connecting-on-demand) has servers it has not connected to yet, because nothing has needed them. Those are not checked, and do not count as unhealthy; the member's health comes from the servers it is using.
+
 ### Basic Health Check Configuration
 
 Health checks are configured for all members via `MultiGroupOptions`, and can be overridden per member. Every knob is shown here for orientation, with **the value it already defaults to** - in real code you would set only the ones you want to change:
