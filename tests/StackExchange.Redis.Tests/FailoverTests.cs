@@ -248,11 +248,14 @@ public class FailoverTests(ITestOutputHelper output) : TestBase(output), IAsyncL
         // Now reconnect...
         conn.AllowConnect = true;
         Log("Waiting on reconnect");
-        // Wait until we're reconnected
-        await UntilConditionAsync(TimeSpan.FromSeconds(10), () => sub.IsConnected(channel));
+        // Wait until we're reconnected: the subscription, and the primary too, since the publish below goes to the
+        // primary (#3358). The subscription can come back first, on the replica, while the primary's interactive
+        // connection is still waiting out its reconnect backoff.
+        await UntilConditionAsync(TimeSpan.FromSeconds(10), () => sub.IsConnected(channel) && server.IsConnected);
         Log("Reconnected");
         // Ensure we're reconnected
         Assert.True(sub.IsConnected(channel));
+        Assert.True(server.IsConnected, "the primary should have reconnected");
 
         // Ensure we've sent the subscribe command after reconnecting
         var profile2 = Log(profiler);
@@ -274,8 +277,10 @@ public class FailoverTests(ITestOutputHelper output) : TestBase(output), IAsyncL
         Log("Publishing");
         var published = await sub.PublishAsync(channel, "abc").ConfigureAwait(false);
 
+        // Not asserted: PUBLISH counts only the subscribers of the node that received it. The publish goes to the
+        // primary (#3358), but the subscription may have come back on the replica, where replication delivers it, and
+        // then the count is 0. Delivery, below, is what proves the subscription survived.
         Log($"Published to {published} subscriber(s).");
-        Assert.Equal(1, published);
 
         // Give it a few seconds to get our messages
         Log("Waiting for 2 messages");

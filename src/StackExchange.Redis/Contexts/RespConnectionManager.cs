@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Text;
 using System.Threading;
@@ -1120,8 +1121,14 @@ namespace StackExchange.Redis
                 .WithExecutor(SubscriptionEndpoint(endpoint));
 
         /// <summary>An endpoint executor whose connection delivers RESP2 pub/sub arrays.</summary>
-        private RespEndpointExecutor CreateSubscription(EndPoint endpoint) => new(
-            token => ConnectAsync(_defaultDatabase, endpoint, subscription: true, token),
+        private RespEndpointExecutor CreateSubscription(EndPoint endpoint)
+        {
+            var owner = new StrongBox<RespEndpointExecutor?>();
+            return owner.Value = CreateSubscription(endpoint, owner);
+        }
+
+        private RespEndpointExecutor CreateSubscription(EndPoint endpoint, StrongBox<RespEndpointExecutor?> owner) => new(
+            token => ConnectAsync(_defaultDatabase, endpoint, subscription: true, owner, token),
             _defaultDatabase,
             endpoint,
             _multiplexer.RawConfig.BacklogPolicy.QueueWhileDisconnected,
@@ -1189,8 +1196,14 @@ namespace StackExchange.Redis
                 ? existing
                 : _endpoints.GetOrAdd(endpoint, Create(_defaultDatabase, endpoint));
 
-        private RespEndpointExecutor Create(int database, EndPoint endpoint) => new(
-            token => ConnectAsync(database, endpoint, token),
+        private RespEndpointExecutor Create(int database, EndPoint endpoint)
+        {
+            var owner = new StrongBox<RespEndpointExecutor?>();
+            return owner.Value = Create(database, endpoint, owner);
+        }
+
+        private RespEndpointExecutor Create(int database, EndPoint endpoint, StrongBox<RespEndpointExecutor?> owner) => new(
+            token => ConnectAsync(database, endpoint, subscription: false, owner, token),
             database,
             endpoint,
             _multiplexer.RawConfig.BacklogPolicy.QueueWhileDisconnected,
@@ -1265,11 +1278,18 @@ namespace StackExchange.Redis
         /// moment this completes, and a backlog draining against an unset topology is the window that
         /// loses per-slot ordering. See design notes 7h.
         /// </remarks>
-        private Task<RespConnection> ConnectAsync(int database, EndPoint endpoint, CancellationToken cancellationToken)
-            => ConnectAsync(database, endpoint, subscription: false, cancellationToken);
-
+        /// <param name="database">The database the connection selects.</param>
+        /// <param name="endpoint">The endpoint to dial.</param>
+        /// <param name="subscription">Whether this is the dedicated subscription connection.</param>
+        /// <param name="owner">
+        /// The executor this dial belongs to, which is what decides whether a cancelled attempt was abandoned (that
+        /// executor was disposed) or timed out. Looking the endpoint up instead asked whichever executor was registered
+        /// when the cancellation landed: once an endpoint had been retired and a fresh executor created for it, an
+        /// abandoned attempt was reported as a timeout.
+        /// </param>
+        /// <param name="cancellationToken">Cancelled by the owner's connect timeout, or by its disposal.</param>
         private async Task<RespConnection> ConnectAsync(
-            int database, EndPoint endpoint, bool subscription, CancellationToken cancellationToken)
+            int database, EndPoint endpoint, bool subscription, StrongBox<RespEndpointExecutor?> owner, CancellationToken cancellationToken)
         {
             var config = _multiplexer.RawConfig;
 
@@ -1306,14 +1326,24 @@ namespace StackExchange.Redis
             var attempt = ConnectionAttempt.Begin(_multiplexer, endpoint, connectionType);
             using var cancelled = attempt is null || !cancellationToken.CanBeCanceled
                 ? default
-                : cancellationToken.Register(() => OnAttemptCancelled(attempt, endpoint, subscription, logName));
+                : cancellationToken.Register(() => OnAttemptCancelled(attempt, owner.Value, endpoint, logName));
             try
             {
                 return await ConnectCoreAsync(database, endpoint, subscription, connectionType, logName, attempt, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                attempt?.Failed(ex, logName); // once-only: a cancellation already reported takes precedence
+                if (attempt is not null)
+                {
+                    // once-only, so whichever report lands first is the one kept. Cancelling runs the token's
+                    // callbacks newest first: the transport's own (registered after ours) aborts the read, and
+                    // that failure can surface here, on another thread, before our callback above has run - so
+                    // an attempt the library gave up on was reported as a SocketFailure. A failure that arrives
+                    // after cancellation was requested is that cancellation's doing, whatever it looks like, and
+                    // is reported the way the callback would have reported it.
+                    if (cancellationToken.IsCancellationRequested) OnAttemptCancelled(attempt, owner.Value, endpoint, logName);
+                    else attempt.Failed(ex, logName);
+                }
                 throw;
             }
         }
@@ -1338,11 +1368,9 @@ namespace StackExchange.Redis
         }
 
         /// <summary>Report an attempt the library gave up on: abandoned by its executor's disposal, or timed out.</summary>
-        private void OnAttemptCancelled(ConnectionAttempt attempt, EndPoint endpoint, bool subscription, string logName)
+        private void OnAttemptCancelled(ConnectionAttempt attempt, RespEndpointExecutor? owner, EndPoint endpoint, string logName)
         {
-            var owner = subscription
-                ? (_subscriptions.TryGetValue(endpoint, out var dedicated) ? dedicated : null)
-                : (_endpoints.TryGetValue(endpoint, out var interactive) ? interactive : null);
+            // the executor's disposal sets its flag before it cancels, so a disposal is always seen as one
             if (owner is null || owner.IsDisposed)
             {
                 attempt.Abandoned(logName);
@@ -2488,6 +2516,10 @@ namespace StackExchange.Redis
 
             if (_endpoints.TryGetValue(endpoint, out var interactive)) interactive.BeginHandoffHold();
             if (_subscriptions.TryGetValue(endpoint, out var subscription)) subscription.BeginHandoffHold();
+
+            // pooled leases are not held, they are closed: the hold is for work queued to the replacement connection,
+            // and a lease is one socket to one server, which is the old one
+            LeasePoolIfCreated(endpoint)?.Retire();
         }
 
         /// <summary>Ends an endpoint's handoff hold; its connections have been replaced (or there were none).</summary>
@@ -2541,6 +2573,11 @@ namespace StackExchange.Redis
                 Report(endpoint, ConnectionType.Subscription);
                 recycled = true;
             }
+
+            // leases are not recycled (see LeasePool.Retire), and not counted: none is re-dialled behind its caller.
+            // Again here, not only when a MOVING's hold begins: a lease dialled during the drain may have reached the
+            // old server, and a demotion has no hold at all
+            LeasePoolIfCreated(endpoint)?.Retire();
 
             return recycled;
 

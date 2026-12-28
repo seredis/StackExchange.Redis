@@ -1,6 +1,6 @@
 ﻿# Where a command goes
 
-**Status: describes what is built, as of 2026-10-29.** Unlike `message-core-replacement.md`, which is a
+**Status: describes what is built, as of 2026-12-26.** Unlike `message-core-replacement.md`, which is a
 plan, this is a map of the code as it stands - so where the two disagree, this one is the one that is
 wrong, and should be fixed.
 
@@ -40,7 +40,8 @@ RespExecutor.SendAsync         cache probe, then hand the frame (borrowed or own
 RespExecutorBase               a COMPOSITION, not a fixed chain:
   RespMultiplexerExecutor        routes - slot, role, selectability
   RespDatabaseExecutor           names a database over a shared connection
-  RespEndpointExecutor           owns one endpoint's connection: backlog, write slot, reconnect
+  RespEndpointExecutor           owns one endpoint's connection: backlog, write slot, reconnect;
+                                 in leased mode, one dedicated connection - see "Leased connections"
   (RespTransactionExecutor, RespOperationBatchExecutor, RespGroupExecutor, RespRetryExecutor,
    RespConnectionExecutor wrap or replace parts of this)
         |
@@ -103,7 +104,13 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
 5. **Route.** `RespMultiplexerExecutor.Route` reads the request's slot. Not a cluster, or no key: any
    acceptable endpoint. A slot: `RespTopology`'s own map names the owner, roles decide primary versus
    replica, and selectability decides whether that endpoint may be used at all. The answer is another
-   `RespExecutorBase`.
+   `RespExecutorBase`. Keys in more than one slot (`ServerSelectionStrategy.MultipleSlots`) are refused here
+   with a `RedisCommandException`, before anything is sent - a command that can be split, `MGET`, never gets
+   this far as one request (see "Cross-slot reads and whole-database commands"). The request is marked as
+   routed (`Routed`), which matters if the endpoint then refuses it: a write that reaches a node learned a moment ago
+   to be a replica is a retryable `RedisConnectionException` (`UnableToResolvePhysicalConnection`, never
+   sent) when routing chose the node, and a `RedisCommandException` only when the caller did (`IServer`, a
+   pinned context).
 
 6. **Database.** If the command's database is not the one the connection selected, a
    `RespDatabaseExecutor` view wraps the endpoint executor and a `SELECT` is injected as a preamble at
@@ -113,7 +120,7 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
    type's pool, carrying the handler. `Attach` copies a request of up to 512 bytes into a buffer the
    operation keeps across its pooled lives (so a typical command allocates nothing for its bytes, and
    nothing of the caller's is retained); a larger one is shared, or copied into a rented array if it was
-   borrowed. The operation is stamped with what will be needed after the bytes are gone: slot, database,
+   borrowed. Batched and transacted commands, and redirect preambles, attach the same way. The operation is stamped with what will be needed after the bytes are gone: slot, database,
    command, the profiling record, and who observes the outcome. The task handed back is
    `new ValueTask<T>(operation, token)` - **one object per send**, where an `async` parse-after-await would
    have boxed a state machine as well. A command whose only result is success (`SendVoidAsync`) uses the
@@ -179,6 +186,7 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
 | `PhysicalBridge` | `RespEndpointExecutor` | backlog, write slot, reconnect, circuit breaker |
 | `PhysicalConnection` | `RespClientConnection` / `RespConnection` | pending queue, write lock, close notice |
 | `TaskResultBox` / `ResultBox<T>` | `RespPayloadOperation<T>` | pooled; the operation is the awaitable |
+| (none: every connection was shared) | `RespConnectionLease`, `LeasePool` | dedicated connections, for blocking commands and `WAIT` |
 | framing/parsing in the connection | `RespRequestBuilder` (requests), `RespScanState`, `RespReader` (replies) | RESPite owns reply framing |
 
 ## The paths that are not the straight line
@@ -190,6 +198,30 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
 - **Batches and transactions.** `RespOperationBatchExecutor` and `RespTransactionExecutor` accumulate
   operations and write them as one run, taking the write slot first so nothing interleaves. A
   transaction additionally expects `+QUEUED` receipts and distributes the positional `EXEC` array.
+  A batch groups its commands by slot and by replica preference, and routes each group with its own flags,
+  keeping the order within a group: writes and `DemandMaster` stay with the primary, and the primary's groups
+  are sent first, so a replica that is down or still connecting does not hold up the writes. One consequence
+  is documented on `RespBatch`: a replica read may not see a write queued before it in the same batch. A
+  command in a batch or transaction whose keys span slots fails at once with the cross-slot error, rather
+  than waiting out its timeout, and a batch's other groups still run. Both refuse what cannot be queued:
+  blocking commands, leases, and the whole-database commands below.
+- **Cross-slot reads and whole-database commands.** Two cluster cases need more than one request, and both
+  are composed by the *group method*, above the executor, out of ordinary sends - so redirects, retries,
+  timeouts, cancellation and the cache apply to each part as to any other:
+  - **`MGET` across slots** (`Strings.GetAsync(keys)`, and so `IDatabase.StringGet(RedisKey[])`). Only when the
+    executor says it splits (`SplitsCrossSlot`: the multiplexer's router while it routes by slot; the retry
+    and group executors pass it through). `RespSlotSplit` hashes keys only until a second slot appears, so a
+    single-slot `MGET` is still one request rendered with its slot known; otherwise it groups the keys by slot
+    (slot and index packed into one sortable integer), sends one `MGET` per slot at once, and puts the values
+    back in the caller's order. Any part failing fails the call, after every part has been awaited and
+    released. Transactions, batches, leases and pinned contexts keep the cross-slot error.
+  - **`DBSIZE`, `FLUSHDB`, `SCAN` on the database** (`Keys.CountAsync`, `FlushAsync`, `ScanAsync`).
+    `RespShards.Resolve` turns the slot map into one context per shard, each pinned to the node the caller's
+    flags would choose for a key in that shard (as `WithServerFor` pins), so a shard is asked once however many
+    replicas it has, and nodes that serve no slots are never asked. A map with a gap, or none yet, is refused
+    rather than answered in part. Counts are summed and scans run shard after shard - not atomic, as the API
+    docs say. A pattern that can only match one slot scans one shard. On a single server each is one command.
+  Design: `keyspace-utilities.md`.
 - **Redirects.** Handled on the IO loop, in reply order, so commands redirected together keep their
   order; the map is updated for `MOVED` and not for `ASK`. An `ASK` re-send is `ASKING` and the command as
   one write, and **neither framing extra may sit between them**: `ASKING`, `CLIENT CACHING` and a sequence
@@ -200,7 +232,11 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
   (`RefusedUntracked`), and the `ASKING` is exempt from the sequence check, which lands behind the command.
   A `MOVED` re-send is the whole operation on the new node, prefix and check included.
 - **Backlog.** Commands wait here when there is no connection. They survive a failed connect (subject to
-  `BacklogPolicy`), are swept against their timeout, and drain in arrival order.
+  `BacklogPolicy`), are swept against their timeout, and drain in arrival order. Each entry records the token
+  of the operation's life that was queued (`QueuedOperation`, as batches use), and every path that takes from
+  the backlog - drain, write-slot hand-over, expiry, connect failure, dispose - acts through it: an operation
+  that completed while it waited (cancelled, timed out, failed by a close) may already be back in its pool
+  and serving someone else, so a stale entry is skipped rather than written or faulted.
 - **Client-side caching, end to end.** One `RespClientCache` per multiplexer (configured by
   `ConfigurationOptions.ClientCache`, or for a connection group once by `MultiGroupOptions.ClientCache`,
   which every member inherits), reached through the context: a group resolves the active member's cache
@@ -229,6 +265,46 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
   the server applies its pub/sub output-buffer limit to any connection with a live subscription, and an
   ordinary large reply could get a shared connection closed. `SharedSubscriptionConnection` opts back into
   sharing under RESP3.
+- **Leased connections** (`[Experimental("SER104")]`; design in `leased-connections.md`). Blocking commands
+  (`BLPOP`, `BZPOPMIN`, `XREAD ... BLOCK`, ...) and `WAIT`/`WAITAOF` would park whichever connection they are
+  sent on, so they never go on a shared one. `RespConnectionLeasing.LeaseAsync` routes as the command would
+  (`ResolveFor`, falling back to `IdentifyEndpointAsync`) and takes a connection from that endpoint's
+  `LeasePool` (`RespConnectionManager.Leases.cs`): a `SemaphoreSlim` capped by `MaxLeasedConnections`, a slot
+  taken *before* the dial, and an idle stack. A lease is a `RespEndpointExecutor` in leased mode
+  (`Leased = true`) over that one connection: it never redials, queues nothing while disconnected, sends no
+  keep-alive, raises no connection events, follows no redirects, and has no client-side command timeout - the
+  server's block time is the deadline and the token is the way out. The dial shares the transport factory and
+  the handshake, but publishes nothing to the topology and enables no tracking or maintenance notifications.
+  - **`Blocking*` group methods** (`BlockingCommands.SendAsync`) lease, send, and dispose the lease in a
+    `finally`. If the context is already on a lease (`RespConnectionLease.Of`), `LeaseAsync` hands back a
+    *borrowed* view of it (`Borrow`) that owns nothing, so the helper's dispose is a no-op and the caller's
+    lease stays theirs.
+  - **Disposing with a command still pending** (a cancelled blocking call) sends `CLIENT UNBLOCK <id> TIMEOUT`
+    on the multiplexer's *shared* connection to that server, waits a bounded time for the reply to drain, then
+    pools the connection if it is clean and closes it if not. Disposal is when the backing executor is
+    detached (`DetachLeased`), so a context fetched from a lease cannot send once the lease is given back.
+  - **Leaks** are found by the heartbeat: the pool holds each lease weakly and its connection strongly, and a
+    collected lease's connection is closed (never pooled), its slot released, and the leak counted and logged.
+    The leased executor holds its lease, so a context still in use keeps it alive.
+  - **Re-authentication** reaches leases through a per-pool credential generation: pooled connections are
+    re-`AUTH`ed before reuse, in-use ones get `AUTH` pipelined, and a connection behind the generation when its
+    lease is disposed is closed.
+- **Connecting, and roles that change.** `RespConnectionManager` dials each endpoint's interactive and
+  subscription connections concurrently, and `RespHandshake` runs on each: `AUTH`/`HELLO`, `CLIENT ID`, the
+  client name and library identity, `CLIENT TRACKING` for the cache, `SELECT`, `READONLY` on a connection to
+  a cluster node known to be a replica (from `HELLO`'s role, or else the slot map), and the maintenance
+  notification opt-in. Each attempt's outcome is reported through `ConnectionAttemptCompleted` when someone
+  is listening (below). Roles are then
+  watched rather than assumed:
+  - a connection put in `READONLY` mode records it (`InReadOnlyMode`), and when that node is learned to be a
+    primary the manager sends `READWRITE` on it (`LeaveReadOnlyMode`), so a later demotion is answered with
+    `-MOVED` instead of a script write failing with `READONLY`;
+  - a `READONLY` error from a node believed to be a primary triggers an immediate role re-read (rate-limited),
+    in cluster mode as well as standalone;
+  - on a standalone deployment without Sentinel, a primary configured by *host name* that is demoted while no
+    primary is known has its connections replaced (`OnDemoted`, `ConnectionFailureType.PrimaryDemoted`), with
+    backoff, so the name is looked up again - the managed-service failover where the name moves and the old
+    primary stays up.
 - **A connection the server closes.** The transport's end-of-stream closes the `RespConnection`, which
   faults what it had pending (`RedisConnectionException`, `SocketClosed`) and raises `Closed`. The
   endpoint executor subscribes before publishing the connection - holding itself weakly, so the delegate
@@ -247,7 +323,9 @@ caller *takes* the result - `RespPayloadOperation<T>.GetResult` - not on the rea
   window. A swept operation is completed but **stays in the pending queue**, because replies are matched
   to that queue positionally. The fault itself is built by `ExceptionFactory`, the same place the shipped
   core builds one, via `IFaultSubject` - which is why a timeout from this core carries the same `qs`,
-  `in`, `last-in` and thread-pool tail that callers have been reading for years. The heartbeat also
+  `in`, `last-in` and thread-pool figures that callers have been reading for years. Since 4.0 they come
+  after a fixed prefix, in one parenthesised group (so log and APM tools group identical timeouts as one
+  error), and `IncludeDetailInExceptions` decides how much of the diagnostic detail is included. The heartbeat also
   declares a connection dead when commands time out and nothing at all has arrived for four timeouts.
   RESPite's own `OperationBackstop` - a cancellation clock on every operation - is **off by default**:
   the heartbeat is the timeout, as it was in v3, and the backstop's per-operation registration was a

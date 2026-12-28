@@ -961,3 +961,4 @@ StackExchange.Redis.ConnectMode
 StackExchange.Redis.ConnectMode.Eager = 0 -> StackExchange.Redis.ConnectMode
 StackExchange.Redis.ConnectMode.OnDemand = 1 -> StackExchange.Redis.ConnectMode
 StackExchange.Redis.ConnectMode.ReplicasOnDemand = 2 -> StackExchange.Redis.ConnectMode
+[SER104]static StackExchange.Redis.ExtensionMethods.MoveToEnd(this System.Span<StackExchange.Redis.RedisKey> keys, StackExchange.Redis.RedisKey key) -> bool
