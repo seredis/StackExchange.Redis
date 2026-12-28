@@ -261,8 +261,14 @@ public class ConnectionAttemptUnitTests(ITestOutputHelper output)
         }
     }
 
-    [Fact]
-    public async Task AbandonedAttemptIsNotReportedAsAFailureToConnect()
+    /// <param name="reRegister">
+    /// Whether something asks for the endpoint again straight after it is retired, as anything routing to it would: that
+    /// registers a fresh executor, which an attempt cancelled by the old one's disposal must not be classified against.
+    /// </param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AbandonedAttemptIsNotReportedAsAFailureToConnect(bool reRegister)
     {
         // accepts TCP (via the backlog) but never answers the TLS handshake, so every attempt stays in flight
         // until the library abandons it; that is the library's decision, and says nothing about the server
@@ -277,6 +283,7 @@ public class ConnectionAttemptUnitTests(ITestOutputHelper output)
                 Ssl = true,
                 AbortOnConnectFail = false,
                 ConnectTimeout = 3000, // a wide window for the retire below to land inside an attempt
+                ConfigurationChannel = "", // no dedicated subscription dial: its own abandoned attempt used to pass this test for the interactive one
             };
             var attempts = Observe(options);
 
@@ -290,13 +297,20 @@ public class ConnectionAttemptUnitTests(ITestOutputHelper output)
             var executor = conn.Connections.InteractiveEndpoint(endpoint);
             await WaitForAsync(() => !executor.IsDialling);
             await WaitForAsync(() => executor.IsDialling, 20000);
+            var retiredAt = DateTime.UtcNow;
             await conn.Connections.RetireEndpointAsync(endpoint);
+            if (reRegister) _ = conn.Connections.InteractiveEndpoint(endpoint);
 
             await WaitForAsync(() => attempts.Any(a => a.FailureType == ConnectionFailureType.ConnectionDisposed));
             var abandoned = attempts.First(a => a.FailureType == ConnectionFailureType.ConnectionDisposed);
             Assert.False(abandoned.IsSuccess);
             Assert.Contains("abandoned", abandoned.Exception?.Message);
             Assert.DoesNotContain(attempts, a => a.FailureType == ConnectionFailureType.UnableToConnect && a.Exception is null);
+
+            // and nothing the retire cut short is reported as anything else: not a timeout (classified against the
+            // fresh executor), and not the transport's own abort (a SocketFailure that beat the cancellation's report)
+            await Task.Delay(200);
+            Assert.DoesNotContain(attempts, a => a.CompletedTimeUtc >= retiredAt && a.FailureType != ConnectionFailureType.ConnectionDisposed);
         }
         finally
         {

@@ -30,6 +30,9 @@ namespace StackExchange.Redis
 
         private readonly ServerEndPoint server;
 
+        /// <summary>Whether this server is undialled because nothing has needed it yet; see <see cref="ServerEndPoint.IsDeferred"/>.</summary>
+        internal bool IsDeferred => server.IsDeferred;
+
         internal RedisServer(ServerEndPoint server, object? asyncState) : base(server.Multiplexer, asyncState)
         {
             this.server = server; // definitely can't be null because .Multiplexer in base call

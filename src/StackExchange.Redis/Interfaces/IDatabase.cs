@@ -1666,7 +1666,7 @@ namespace StackExchange.Redis
         /// </summary>
         /// <param name="command">The command to run.</param>
         /// <param name="args">The arguments to pass for the command.</param>
-        /// <returns>A dynamic representation of the command's result.</returns>
+        /// <returns>A dynamic representation of the command's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>ExecuteResp</c>, or <c>Context.SendAsync</c> with a typed handler, which read the reply where it landed.</returns>
         /// <remarks>This API should be considered an advanced feature; inappropriate use can be harmful.</remarks>
         RedisResult Execute(string command, params object[] args);
 
@@ -1677,7 +1677,7 @@ namespace StackExchange.Redis
         /// <param name="command">The command to run.</param>
         /// <param name="args">The arguments to pass for the command.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the command's result.</returns>
+        /// <returns>A dynamic representation of the command's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>ExecuteResp</c>, or <c>Context.SendAsync</c> with a typed handler, which read the reply where it landed.</returns>
         /// <remarks>This API should be considered an advanced feature; inappropriate use can be harmful.</remarks>
         RedisResult Execute(string command, ICollection<object> args, CommandFlags flags = CommandFlags.None);
 
@@ -1703,7 +1703,7 @@ namespace StackExchange.Redis
         /// <param name="keys">The keys to execute against.</param>
         /// <param name="values">The values to execute against.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the script's result.</returns>
+        /// <returns>A dynamic representation of the script's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>ScriptEvaluateResp</c> or <c>Scripts.EvaluateAsync</c>, which return a <see cref="RespResult"/> read where it landed.</returns>
         /// <remarks>
         /// See
         /// <seealso href="https://redis.io/commands/eval"/>,
@@ -1718,7 +1718,7 @@ namespace StackExchange.Redis
         /// <param name="keys">The keys to execute against.</param>
         /// <param name="values">The values to execute against.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the script's result.</returns>
+        /// <returns>A dynamic representation of the script's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>ScriptEvaluateResp</c> or <c>Scripts.EvaluateAsync</c>, which return a <see cref="RespResult"/> read where it landed.</returns>
         /// <remarks>
         /// Be aware that this method is not resilient to Redis server restarts. Use <see cref="ScriptEvaluate(string, RedisKey[], RedisValue[], CommandFlags)"/> instead.
         /// <seealso href="https://redis.io/commands/evalsha"/>
@@ -1733,7 +1733,7 @@ namespace StackExchange.Redis
         /// <param name="script">The script to execute.</param>
         /// <param name="parameters">The parameters to pass to the script.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the script's result.</returns>
+        /// <returns>A dynamic representation of the script's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>ScriptEvaluateResp</c> or <c>Scripts.EvaluateAsync</c>, which return a <see cref="RespResult"/> read where it landed.</returns>
         /// <remarks><seealso href="https://redis.io/commands/eval"/></remarks>
         RedisResult ScriptEvaluate(LuaScript script, object? parameters = null, CommandFlags flags = CommandFlags.None);
 
@@ -1745,7 +1745,7 @@ namespace StackExchange.Redis
         /// <param name="script">The already-loaded script to execute.</param>
         /// <param name="parameters">The parameters to pass to the script.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the script's result.</returns>
+        /// <returns>A dynamic representation of the script's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>ScriptEvaluateResp</c> or <c>Scripts.EvaluateAsync</c>, which return a <see cref="RespResult"/> read where it landed.</returns>
         /// <remarks><seealso href="https://redis.io/commands/eval"/></remarks>
         RedisResult ScriptEvaluate(LoadedLuaScript script, object? parameters = null, CommandFlags flags = CommandFlags.None);
 
@@ -1756,7 +1756,7 @@ namespace StackExchange.Redis
         /// <param name="keys">The keys to execute against.</param>
         /// <param name="values">The values to execute against.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the script's result.</returns>
+        /// <returns>A dynamic representation of the script's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>ScriptEvaluateResp</c> or <c>Scripts.EvaluateAsync</c>, which return a <see cref="RespResult"/> read where it landed.</returns>
         /// <remarks>
         /// See
         /// <seealso href="https://redis.io/commands/eval_ro"/>,
@@ -1771,7 +1771,7 @@ namespace StackExchange.Redis
         /// <param name="keys">The keys to execute against.</param>
         /// <param name="values">The values to execute against.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the script's result.</returns>
+        /// <returns>A dynamic representation of the script's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>ScriptEvaluateResp</c> or <c>Scripts.EvaluateAsync</c>, which return a <see cref="RespResult"/> read where it landed.</returns>
         /// <remarks><seealso href="https://redis.io/commands/evalsha_ro"/></remarks>
         RedisResult ScriptEvaluateReadOnly(byte[] hash, RedisKey[]? keys = null, RedisValue[]? values = null, CommandFlags flags = CommandFlags.None);
 

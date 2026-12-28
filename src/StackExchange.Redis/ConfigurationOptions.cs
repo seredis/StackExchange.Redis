@@ -80,6 +80,15 @@ namespace StackExchange.Redis
                 return tmp;
             }
 
+            internal static ConnectMode ParseConnectMode(string key, string value)
+            {
+                if (!Enum.TryParse(value, true, out ConnectMode tmp) || !Enum.IsDefined(typeof(ConnectMode), tmp))
+                {
+                    throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a connect mode ('eager' or 'onDemand'); the value '{value}' is not recognised.");
+                }
+                return tmp;
+            }
+
             internal static DefaultOptionsProvider ParseDefaultsProvider(string key, string value)
             {
                 if (!DefaultOptionsProvider.TryGetByName(value, out var provider))
@@ -157,6 +166,7 @@ namespace StackExchange.Redis
                 AsyncTimeout = "asyncTimeout",
                 ChannelPrefix = "channelPrefix",
                 KeyPrefix = "keyPrefix",
+                ConnectMode = "connectMode",
                 ConfigChannel = "configChannel",
                 ConfigCheckSeconds = "configCheckSeconds",
                 TopologyRefreshSeconds = "topologyRefreshSeconds",
@@ -205,6 +215,7 @@ namespace StackExchange.Redis
                 AsyncTimeout,
                 ChannelPrefix,
                 KeyPrefix,
+                ConnectMode,
                 ClientName,
                 ConfigChannel,
                 ConfigCheckSeconds,
@@ -769,6 +780,16 @@ namespace StackExchange.Redis
         /// The default (<see cref="DefaultOptionsProvider.MaxReplySize"/>) is 2 GiB. Lower it to be more cautious.
         /// Zero or negative means no configured limit; whatever the setting, a single reply can never be larger than the
         /// largest array .NET supports (just under 2 GiB), and a larger one fails the connection too.
+        /// </para>
+        /// <para>
+        /// The limit is on bytes received, not on the memory the parsed reply uses. A reply read as a tree of
+        /// <see cref="RedisResult"/> (from <c>Execute</c> or a script, for example) holds one object per element, and an
+        /// aggregate of very small elements can use many times its wire size: roughly 16x for empty strings. Typed
+        /// replies such as <see cref="RedisValue"/> arrays cost less, but still more than the wire bytes. Prefer the APIs
+        /// that read the reply where it landed rather than building a tree: <c>RespResult</c> and <c>RespReader</c>
+        /// (from <c>ExecuteResp</c>, <c>SendAsync&lt;RespResult&gt;</c> or the script methods), or a typed
+        /// <c>IRespHandler&lt;T&gt;</c>. If the server is not fully trusted, also set this well below the memory a single
+        /// reply may use.
         /// </para>
         /// </remarks>
         public long MaxReplySize
@@ -1450,6 +1471,11 @@ namespace StackExchange.Redis
             Append(sb, OptionKeys.ResolveDns, OptionFlags.ResolveDnsHasValue, OptionFlags.ResolveDnsValue);
             AppendText(sb, OptionKeys.ChannelPrefix, (string?)ChannelPrefix, encode);
             AppendText(sb, OptionKeys.KeyPrefix, (string?)KeyPrefix, encode);
+            switch (ConnectMode)
+            {
+                case ConnectMode.OnDemand: Append(sb, OptionKeys.ConnectMode, "onDemand"); break;
+                case ConnectMode.ReplicasOnDemand: Append(sb, OptionKeys.ConnectMode, "replicasOnDemand"); break;
+            }
             Append(sb, OptionKeys.ConnectRetry, OptionFlags.ConnectRetryHasValue, in connectRetry);
             Append(sb, OptionKeys.Proxy, OptionFlags.ProxyHasValue, in proxy);
             Append(sb, OptionKeys.ConfigCheckSeconds, OptionFlags.ConfigCheckSecondsHasValue, in configCheckSeconds);
@@ -1592,6 +1618,7 @@ namespace StackExchange.Redis
             BeforeSocketConnect = null;
             ChannelPrefix = default;
             KeyPrefix = default;
+            ConnectMode = ConnectMode.Eager;
             LibraryName = null;
 #pragma warning disable CS0618 // Type or member is obsolete
             SocketManager = null;
@@ -1707,6 +1734,9 @@ namespace StackExchange.Redis
                             break;
                         case OptionKeys.KeyPrefix:
                             KeyPrefix = value;
+                            break;
+                        case OptionKeys.ConnectMode:
+                            ConnectMode = OptionKeys.ParseConnectMode(key, value);
                             break;
                         case OptionKeys.ConfigChannel:
                             ConfigurationChannel = value;
@@ -2096,21 +2126,15 @@ namespace StackExchange.Redis
         public MemoryPool<byte>? ResponseBufferPool { get; set; }
 
         /// <summary>
-        /// How eagerly connections to the configured endpoints are opened.
+        /// Which servers are dialled while connecting: all of them (<see cref="ConnectMode.Eager"/>, the default),
+        /// or one, with the rest dialled when a command first needs them (<see cref="ConnectMode.OnDemand"/>);
+        /// <c>connectMode=</c> in a configuration string.
         /// </summary>
         /// <remarks>
-        /// <b>Internal, for now.</b> It was kept internal while it was a promise the client could not keep:
-        /// it governs the core's connections, and the v3 core dialled every endpoint regardless, so a
-        /// caller asking for <see cref="ConnectMode.Lazy"/> still got every socket opened. With that core
-        /// gone the promise can be kept, and making it public is a separate decision; see design notes 9d.
+        /// <see cref="ConnectMode.OnDemand"/> suits a client that uses a small part of a large cluster, typically
+        /// because its keys share a hash tag; see <see cref="ConnectMode.OnDemand"/> for what changes.
         /// </remarks>
-        internal ConnectMode ConnectMode { get; set; }
-            // Eager, not Discover - the v3 core activated EVERY endpoint at connect,
-            // and the move is meant to preserve behaviour rather than improve on it. Discover is a real
-            // mode worth offering, but as a default it silently changes what a caller sees: with one
-            // socket open, a non-routed pub/sub probe lands on the same endpoint ten times out of ten,
-            // which ClusterTests.ClusterPubSub reads as "the channel is being routed when it should not be".
-            = ConnectMode.Eager;
+        public ConnectMode ConnectMode { get; set; }
 
         /// <summary>
         /// The buffer pool to use when buffering requests.
