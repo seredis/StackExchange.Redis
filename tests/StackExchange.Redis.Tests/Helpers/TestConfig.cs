@@ -172,6 +172,10 @@ public static class TestConfig
         public int SslPort { get; set; } = 6384;
         public string SslServerAndPort => SslServer + ":" + SslPort.ToString();
 
+        // TLS 1.3 only, and only the hybrid post-quantum key-exchange group (X25519MLKEM768); same server as SslServer
+        public int PostQuantumTlsPort { get; set; } = 6385;
+        public string PostQuantumTlsServerAndPort => SslServer + ":" + PostQuantumTlsPort.ToString();
+
         public string? RedisLabsSslServer { get; set; }
         public int RedisLabsSslPort { get; set; } = 6379;
         public string? RedisLabsPfxPath { get; set; }

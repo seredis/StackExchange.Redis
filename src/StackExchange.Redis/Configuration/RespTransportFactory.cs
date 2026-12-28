@@ -248,6 +248,10 @@ namespace StackExchange.Redis
 #else
                     log?.LogInformationTLSConnectionEstablished(ssl.SslProtocol);
 #endif
+                    if (log is not null && IsBelowTls13(ssl.SslProtocol))
+                    {
+                        log.LogInformationTlsNotPostQuantum(new(endpoint), ssl.SslProtocol);
+                    }
                     stream = ssl;
                 }
 
@@ -402,6 +406,11 @@ namespace StackExchange.Redis
         /// that refuses a client certificate does so with a TLS alert, which surfaces as an
         /// <see cref="AuthenticationException"/>, so this does not hide that case.
         /// </remarks>
+        // SslProtocols.Tls13 (0x3000) is not declared on every target (net461, net472, netstandard2.0), so
+        // compare by value: every older protocol has a smaller value
+        internal static bool IsBelowTls13(SslProtocols negotiated)
+            => negotiated is not SslProtocols.None && (int)negotiated < 0x3000;
+
         internal static bool IsAuthSuspect(Exception exception)
             => exception is not (IOException or SocketException or ObjectDisposedException or OperationCanceledException or TimeoutException);
 

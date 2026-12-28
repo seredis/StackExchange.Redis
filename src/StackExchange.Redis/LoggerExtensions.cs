@@ -281,6 +281,14 @@ internal static partial class LoggerExtensions
         Message = "{EndPoint}: Connecting, because a read may use it (connectMode=onDemand)")]
     internal static partial void LogInformationDialledOnDemand(this ILogger logger, EndPointLogValue endPoint);
 
+    // the client cannot see which key-exchange group a TLS 1.3 handshake chose (SslStream does not expose it), so
+    // this is the one post-quantum fact it can state for certain: below TLS 1.3 there is no hybrid key exchange
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 151,
+        Message = "{EndPoint}: TLS negotiated {SslProtocol}; its key exchange cannot be post-quantum, which needs TLS 1.3")]
+    internal static partial void LogInformationTlsNotPostQuantum(this ILogger logger, EndPointLogValue endPoint, System.Security.Authentication.SslProtocols sslProtocol);
+
     [LoggerMessage(
         Level = LogLevel.Information,
         EventId = 32,
