@@ -69,7 +69,7 @@ namespace StackExchange.Redis
             if (multiplexer is null) throw new ArgumentNullException(nameof(multiplexer));
             if (endpoint is null) throw new ArgumentNullException(nameof(endpoint));
             var template = multiplexer.GetDatabaseContext().Raw;
-            var muxer = template.Executor?.Multiplexer ?? throw NoMultiplexer();
+            var muxer = template.Executor?.LeasingMultiplexer ?? throw NoMultiplexer();
             if (Array.IndexOf(muxer.GetEndPoints(), endpoint) < 0)
             {
                 throw new ArgumentException($"{Format.ToString(endpoint)} is not one of this multiplexer's servers.", nameof(endpoint));
@@ -102,20 +102,40 @@ namespace StackExchange.Redis
             static async ValueTask<RespConnectionLease> AcquireAsync(
                 RespContext context, RespExecutorBase executor, RedisKey key, RedisCommand command, CommandFlags flags, TimeSpan? timeout, CancellationToken cancellationToken)
             {
-                var muxer = executor.Multiplexer ?? throw NoMultiplexer();
+                if (executor.LeasingMultiplexer is null) throw NoMultiplexer();
                 var prefixed = context.PrefixKey(in key);
-                var endpoint = executor.ResolveFor(in prefixed, command, flags) switch
+
+                // the server's own multiplexer where routing names one: under a multi-group connection that is the
+                // member it was routed through, which the group's active member may no longer be by the time we ask
+                // (no tuple here: the library must not reference System.ValueTuple; see SanityChecks)
+                var resolved = executor.ResolveFor(in prefixed, command, flags) switch
                 {
-                    RespEndpointExecutor direct => direct.EndPoint,
-                    RespDatabaseExecutor view => view.Inner.EndPoint,
+                    RespEndpointExecutor direct => direct,
+                    RespDatabaseExecutor view => view.Inner,
                     _ => null,
-                } ?? await executor.IdentifyEndpointAsync(prefixed, flags, cancellationToken).ConfigureAwait(false)
-                    ?? throw new RedisConnectionException(
+                };
+                var endpoint = resolved?.EndPoint;
+                var muxer = resolved?.Multiplexer;
+
+                if (endpoint is null)
+                {
+                    endpoint = await executor.IdentifyEndpointAsync(prefixed, flags, cancellationToken).ConfigureAwait(false);
+                    muxer = executor.LeasingMultiplexer;
+
+                    // a group that moved on between the two questions: the endpoint is not this member's to lease
+                    if (muxer is not null && endpoint is not null && Array.IndexOf(muxer.GetEndPoints(), endpoint) < 0) endpoint = null;
+                }
+
+                if (endpoint is null || muxer is null)
+                {
+                    throw new RedisConnectionException(
                         ConnectionFailureType.UnableToResolvePhysicalConnection,
                         flags,
                         "No server is available to lease a connection to.",
                         null,
                         CommandStatus.WaitingToBeSent);
+                }
+
                 return await muxer.Connections.LeasePoolFor(endpoint).AcquireAsync(context, timeout, cancellationToken).ConfigureAwait(false);
             }
         }

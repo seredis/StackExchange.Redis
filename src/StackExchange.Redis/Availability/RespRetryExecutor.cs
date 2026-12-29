@@ -116,6 +116,10 @@ internal sealed class RespRetryExecutor : RespExecutorBase
     internal override IConnectionMultiplexer? ExposedMultiplexer => _inner.ExposedMultiplexer;
 
     /// <inheritdoc/>
+    /// <remarks>A lease is never retried: it is one socket to one server, so this only says where to take it.</remarks>
+    internal override ConnectionMultiplexer? LeasingMultiplexer => _inner.LeasingMultiplexer;
+
+    /// <inheritdoc/>
     /// <remarks>Forwarded, like the other capabilities: a decorator over a batch still accumulates.</remarks>
     internal override bool Accumulates => _inner.Accumulates;
 
