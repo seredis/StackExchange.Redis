@@ -47,6 +47,8 @@ An error message carries ThreadPool statistics alongside the connection state (s
 
 The message opens with what happened and to which command, and everything that varies between occurrences follows in one pair of parentheses, so that log and APM tools which group errors by message see identical timeouts as one issue. With `IncludeDetailInExceptions` off, that group keeps only the timings, the bytes moved and the endpoint.
 
+How errors are grouped is up to the tool, and tools differ. Some also merge messages that differ only slightly, so timeouts on different commands (`GET` and `SET`, say) can still end up in one issue. Default grouping can also change over time, as the tool's rules change. If you need a stable split, set it yourself: in Datadog, for example, set `error.fingerprint` on the span; different values are kept as separate issues.
+
 In the above example, there are 6 operations currently awaiting replies from redis ("`qs`") and 0 bytes waiting to be read from the input stream from redis ("`in`"). You can also see that for IOCP thread there are 6 busy threads and the system is configured to allow 4 minimum threads. (`POOL` is reported on .NET 5 and above; elsewhere it reads `n/a`.)
 
 Note that StackExchange.Redis can hit timeouts if either the IOCP threads or the worker threads become saturated without the ability to grow.
