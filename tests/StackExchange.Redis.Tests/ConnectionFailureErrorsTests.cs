@@ -61,6 +61,10 @@ public class ConnectionFailureErrorsTests(ITestOutputHelper output) : TestBase(o
     public async Task ATlsHandshakeFailureIsDescribedAsTls()
     {
         Skip.IfNoConfig(nameof(TestConfig.Config.SslServer), TestConfig.Current.SslServer);
+        if (!TestConfig.IsServerRunning(TestConfig.Current.SslServer, TestConfig.Current.SslPort))
+        {
+            Assert.Skip($"TLS server not running at {TestConfig.Current.SslServerAndPort}");
+        }
 
         var options = new ConfigurationOptions
         {
@@ -76,7 +80,6 @@ public class ConnectionFailureErrorsTests(ITestOutputHelper output) : TestBase(o
             await using var conn = await ConnectionMultiplexer.ConnectAsync(options, Writer);
         });
         Log($"Exception ({ex.FailureType}): {ex.Message}");
-        if (ex.Message.Contains("UnableToConnect") || ex.FailureType == ConnectionFailureType.SocketFailure) Assert.Skip("TLS test server not reachable");
         Assert.Equal(ConnectionFailureType.AuthenticationFailure, ex.FailureType);
         Assert.StartsWith("It was not possible to connect to the redis server(s). The TLS handshake failed; ", ex.Message);
         Assert.DoesNotContain("password", ex.Message);
