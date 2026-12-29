@@ -88,7 +88,9 @@ public class FailedSubscribeUnitTests(ITestOutputHelper log)
 
         // ...but the subscription comes up anyway, with the connection never having dropped
         Assert.Equal(1, await PublishUntil(subscriber, channel, static received => received == 1));
-        Assert.NotNull(subscriber.SubscribedEndpoint(channel));
+        // PUBLISH counting us proves the server registered the SUBSCRIBE, not that the client has processed
+        // the confirmation yet - so the client-side view is waited for, rather than read once
+        await UntilAsync(() => subscriber.SubscribedEndpoint(channel) is not null, "never recorded as subscribed");
         await UntilAsync(() => Volatile.Read(ref delivered) > 0, "handler received nothing");
     }
 
