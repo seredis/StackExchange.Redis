@@ -171,6 +171,8 @@ RedisResult tree = result.Read().ReadRedisResult();
 var values = (RedisValue[])tree!;
 ```
 
+Prefer the direct forms below whenever the reply can be large. A `RedisResult` tree allocates an object per element, so an aggregate of many small elements can take many times its size on the wire in memory (roughly 16x for an array of empty strings); `MaxReplySize` limits the bytes received, not that expansion.
+
 For that same reply, walking it directly via `AggregateChildren()` avoids materializing the `RedisResult` tree at all - each child is a `RespReader` in its own right, so the usual scalar accessors (`ReadRedisValue`, `ReadLease`, `CopyTo`, ...) apply per element:
 
 ```csharp

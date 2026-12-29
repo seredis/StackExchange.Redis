@@ -760,7 +760,7 @@ namespace StackExchange.Redis
         /// <b>The core's sockets are the only ones the client opens</b>, so this is what decides how many
         /// exist after connecting. While the v3 core still dialled every endpoint of its own, anything
         /// opened here was a socket IN ADDITION to that, which is why the default was
-        /// <see cref="ConnectMode.Lazy"/> until the v3 core stopped dialling; see design notes 9d, D2.1/D2.8
+        /// "nothing at connect" until the v3 core stopped dialling; see design notes 9d, D2.1/D2.8
         /// and <c>ConfigurationOptions.ConnectMode</c> for the default now.
         /// <para>
         /// Never allowed to fail the connect: <c>ReconfigureAsync</c> has already decided whether this
@@ -1109,7 +1109,14 @@ namespace StackExchange.Redis
         /// Records which servers the freshly-applied topology listed, and retires those which have been absent
         /// long enough - and which nothing depends on.
         /// </summary>
-        internal async Task ApplyTopologyGenerationAsync(ClusterTopology topology, ILogger? log = null)
+        /// <param name="topology">The slot map (CLUSTER SLOTS / SHARDS) just applied.</param>
+        /// <param name="log">Where to log.</param>
+        /// <param name="nodes">
+        /// The CLUSTER NODES view, when there is one. A node that serves no slots - a replica of nothing, or a
+        /// primary between reshards - is absent from the slot map but still a member of the cluster, so it is
+        /// seen here too; otherwise it would be pruned as "absent" a few refreshes after being registered.
+        /// </param>
+        internal async Task ApplyTopologyGenerationAsync(ClusterTopology topology, ILogger? log = null, ClusterConfiguration? nodes = null)
         {
             if (topology is null) return;
 
@@ -1177,6 +1184,19 @@ namespace StackExchange.Redis
                     foreach (var identity in node.Identities)
                     {
                         if (servers[identity] is null) _serverIdentities[identity] = survivor;
+                    }
+                }
+            }
+
+            // ...and the members serving no slots, which only NODES lists
+            if (nodes is not null)
+            {
+                foreach (var node in nodes.Nodes)
+                {
+                    if (node.EndPoint is null || node.IgnoreFromClient) continue;
+                    if (TryResolveServerEndPoint(node.EndPoint) is { } member && seen.Add(member))
+                    {
+                        member.OnSeenInTopology(generation);
                     }
                 }
             }
@@ -1838,6 +1858,9 @@ namespace StackExchange.Redis
             }
         }
 
+        /// <summary>The connect-wait entry for a server that <see cref="ConnectMode.OnDemand"/> has not dialled.</summary>
+        private static readonly Task<string> DeferredConnect = Task.FromResult("Deferred");
+
         /// <summary>
         /// Starts establishing the connections for a server, as far as <c>ConnectMode</c> asks.
         /// </summary>
@@ -1864,10 +1887,12 @@ namespace StackExchange.Redis
             // explicit ActivateServer dialling nothing at all, so a waiter on an undialled server could
             // never be completed (InertClusterNodeUnitTests.WaitingOnAnUndialledServerCannotComplete).
             //
-            // Eager only: Discover wants exactly one connection for the whole deployment, and which one
-            // is a decision for the pass that can see them all, so that case stays in the loop. An inert
-            // node never reaches here, which is what keeps it undialled.
-            if (server.Multiplexer.RawConfig.ConnectMode == ConnectMode.Eager)
+            // Not OnDemand: that wants exactly one connection for the whole deployment, and which one
+            // is a decision for the pass that can see them all (ConnectEagerlyAsync, in ReconfigureAsync). An
+            // inert node never reaches here, which is what keeps it undialled. ReplicasOnDemand dials
+            // everything except a known replica; a server whose role is not known yet is dialled, because
+            // it may be a primary, and finding out costs the same dial
+            if (server.Multiplexer.Connections.DialsAtConnect(server.EndPoint))
             {
                 server.Multiplexer.Connections.DialEndpointSoon(server.EndPoint);
             }
@@ -2005,6 +2030,29 @@ namespace StackExchange.Redis
                     bool encounteredConnectedClusterServer = false;
                     ValueStopwatch? watch = null;
 
+                    // OnDemand: make sure ONE server is up before waiting on any of them, trying the configured
+                    // endpoints in order until one answers - so a first endpoint that is down is ordinary, as it is
+                    // under Eager. Everything that is still undialled after this is deferred, and the wait below
+                    // skips it rather than spending the whole ConnectTimeout on servers nobody has asked for.
+                    // Idempotent: a reconfigure with a live connection returns at once.
+                    // ReplicasOnDemand starts the same way: the first connection's handshake is what says which
+                    // servers are replicas, so it has to come up before ActivateServer can tell what to skip
+                    if (RawConfig.ConnectMode is ConnectMode.OnDemand or ConnectMode.ReplicasOnDemand)
+                    {
+                        // ...out of the same ConnectTimeout as the wait, not before it: a first endpoint that is
+                        // down spends some of the budget here, and the wait gets what is left
+                        watch = ValueStopwatch.StartNew();
+                        using var budget = new CancellationTokenSource(Math.Max(RawConfig.ConnectTimeout, 1));
+                        try
+                        {
+                            await Connections.ConnectEagerlyAsync(ConnectMode.OnDemand, budget.Token).ForAwait();
+                        }
+                        catch (OperationCanceledException) when (budget.IsCancellationRequested)
+                        {
+                            // nothing answered in time; the wait below reports each server as it stands
+                        }
+                    }
+
                     int iterCount = first ? 2 : 1;
                     // This is fix for https://github.com/seredis/StackExchange.Redis/issues/300
                     // auto discoverability of cluster nodes is made synchronous.
@@ -2018,11 +2066,6 @@ namespace StackExchange.Redis
 
                         var available = new Task<string>[endpoints.Count];
                         servers = new ServerEndPoint[available.Length];
-
-                        // Discover means ONE connection for the whole pass, and the dial below is
-                        // fire-and-forget - so "has anything connected yet?" cannot be the test; by the
-                        // time the second endpoint is reached the first one's socket is still opening
-                        var dialledOne = false;
 
                         for (int i = 0; i < available.Length; i++)
                         {
@@ -2051,25 +2094,12 @@ namespace StackExchange.Redis
                             // (InertClusterNodeUnitTests asserts the absence of exactly this line).
                             ActivateServer(server, log);
 
-                            // ...and the core's connection for this endpoint, which is the one that
-                            // will carry the commands. It has to be kicked HERE and nowhere earlier: the
-                            // multiplexer has no endpoints until this method has resolved them, so an
-                            // eager dial before this point iterates an empty list and silently does
-                            // nothing - measured as `muxerEndpoints=0`. Fire-and-forget, because the wait
-                            // below is the thing that waits, and its establish completes the waiter that
-                            // `OnConnectedAsync` is about to hand out.
-                            //
-                            // ...and only as much as ConnectMode asked for. Lazy means nothing is opened
-                            // until a command needs it, and Discover means ONE connection - which is
-                            // enough, because one handshake maps the whole deployment. Dialling every
-                            // endpoint regardless made Lazy unobservable, which RespConnectionStateTests
-                            // reads as "Lazy should open nothing" against a core that had opened six.
-                            // Eager is handled inside ActivateServer above; this is only the Discover
-                            // case, which needs the whole pass in view to pick one endpoint
-                            if (RawConfig.ConnectMode == ConnectMode.Discover && !dialledOne)
+                            // ...under OnDemand, a server nothing has needed yet is not waited on: it has not failed,
+                            // and waiting would only spend the ConnectTimeout and then mark it as not responding
+                            if (server.IsDeferred)
                             {
-                                dialledOne = true;
-                                Connections.DialEndpointSoon(server.EndPoint);
+                                available[i] = DeferredConnect;
+                                continue;
                             }
 
                             // This awaits either the endpoint's initial connection, or a tracer if we're already connected
@@ -2167,6 +2197,12 @@ namespace StackExchange.Redis
                             {
                                 server.SetUnselectable(UnselectableFlags.DidNotRespond);
                                 log?.LogInformationConnectTaskCanceled(new(server));
+                            }
+                            else if (task.IsCompleted && ReferenceEquals(task, DeferredConnect))
+                            {
+                                // not dialled by choice (OnDemand): neither a success to count nor a failure
+                                server.ClearUnselectable(UnselectableFlags.DidNotRespond);
+                                log?.LogInformationServerDeferred(new(server));
                             }
                             else if (task.IsCompleted)
                             {
@@ -2623,7 +2659,7 @@ namespace StackExchange.Redis
                 // ...and now that the topology is applied, age out anything it has stopped listing
                 if (topology is not null)
                 {
-                    await ApplyTopologyGenerationAsync(topology, log).ForAwait();
+                    await ApplyTopologyGenerationAsync(topology, log, clusterConfig).ForAwait();
                 }
                 return clusterEndpoints;
             }

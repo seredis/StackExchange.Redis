@@ -33,6 +33,10 @@ namespace StackExchange.Redis
         /// <summary>
         /// Gets whether the connection to the server is active and usable.
         /// </summary>
+        /// <remarks>
+        /// Under <see cref="ConnectMode.OnDemand"/>, this is also <see langword="false"/> for a server that has not
+        /// been connected to because nothing has needed it yet; that is not a failure.
+        /// </remarks>
         bool IsConnected { get; }
 
         /// <summary>
@@ -268,7 +272,7 @@ namespace StackExchange.Redis
         /// </summary>
         /// <param name="command">The command to run.</param>
         /// <param name="args">The arguments to pass for the command.</param>
-        /// <returns>A dynamic representation of the command's result.</returns>
+        /// <returns>A dynamic representation of the command's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>Context.SendAsync</c> with a typed handler or <see cref="RespResult"/>, which read the reply where it landed.</returns>
         /// <remarks>This API should be considered an advanced feature; inappropriate use can be harmful.</remarks>
         RedisResult Execute(string command, params object[] args);
 
@@ -288,7 +292,7 @@ namespace StackExchange.Redis
         /// <param name="command">The command to run.</param>
         /// <param name="args">The arguments to pass for the command.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the command's result.</returns>
+        /// <returns>A dynamic representation of the command's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>Context.SendAsync</c> with a typed handler or <see cref="RespResult"/>, which read the reply where it landed.</returns>
         /// <remarks>This API should be considered an advanced feature; inappropriate use can be harmful.</remarks>
         RedisResult Execute(string command, ICollection<object> args, CommandFlags flags = CommandFlags.None);
 
@@ -305,7 +309,7 @@ namespace StackExchange.Redis
         /// <param name="command">The command to run.</param>
         /// <param name="args">The arguments to pass for the command.</param>
         /// <param name="flags">The flags to use for this operation.</param>
-        /// <returns>A dynamic representation of the command's result.</returns>
+        /// <returns>A dynamic representation of the command's result. This builds the whole reply as a tree of <see cref="RedisResult"/>, one object per element, which can use many times its wire size in memory; prefer <c>Context.SendAsync</c> with a typed handler or <see cref="RespResult"/>, which read the reply where it landed.</returns>
         /// <remarks>This API should be considered an advanced feature; inappropriate use can be harmful.</remarks>
         RedisResult Execute(int? database, string command, ICollection<object> args, CommandFlags flags = CommandFlags.None);
 

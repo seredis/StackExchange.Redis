@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
 using Xunit;
@@ -325,9 +326,41 @@ public class ClusterTopologyUnitTests(ITestOutputHelper log)
 
         var api = conn.GetServer(idle);
 
-        // ...and using it activates it, so nothing is lost by not dialling eagerly
+        // ...and using it activates it, so nothing is lost by not dialling eagerly. The PING answering
+        // proves the dial happened; IsConnected is a separate read of the endpoint's state, so it is
+        // waited for (with a bound) rather than read once (#3402)
         await api.PingAsync();
-        Assert.True(api.IsConnected);
+        Assert.True(await EventuallyAsync(() => api.IsConnected), $"{idle} never reported connected");
+    }
+
+    [Fact]
+    public async Task SlotLessNodesSurviveRepeatedRefreshes()
+    {
+        // a node serving no slots is absent from CLUSTER SLOTS on every refresh, but CLUSTER NODES still lists
+        // it: it is a member, not a departed node, so pruning must not retire it once the absence threshold
+        // passes (it used to, after three refreshes, leaving GetServer pointing at a disposed connection)
+        using var server = CreateServer(log, announceHostname: false);
+        var idle = server.AddEmptyNode(); // no slots
+
+        await using var conn = await server.ConnectAsync(defaultOnly: true);
+        var mux = TestMultiplexer.Unwrap(conn);
+        for (int i = 0; i < 5; i++)
+        {
+            await mux.ConfigureAsync();
+        }
+
+        Assert.NotNull(mux.TryResolveServerEndPoint(idle));
+        Assert.Contains(idle, conn.GetEndPoints());
+
+        var api = conn.GetServer(idle);
+        await api.PingAsync();
+        for (int i = 0; i < 5; i++)
+        {
+            await mux.ConfigureAsync();
+        }
+
+        Assert.NotNull(mux.TryResolveServerEndPoint(idle));
+        await api.PingAsync();
     }
 
     [Fact]
@@ -342,7 +375,22 @@ public class ClusterTopologyUnitTests(ITestOutputHelper log)
         await using var conn = await server.ConnectAsync();
         await conn.GetServer(server.DefaultEndPoint).PingAsync();
 
-        Assert.True(conn.GetServer(owner).IsConnected);
+        // the PING went to the other node, so it says nothing about when this one finished dialling:
+        // wait for it, with a bound, rather than read it once (#3402)
+        var eager = conn.GetServer(owner);
+        Assert.True(await EventuallyAsync(() => eager.IsConnected), $"{owner} never reported connected");
+    }
+
+    private static async Task<bool> EventuallyAsync(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= until) return false;
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        return true;
     }
 
     [Fact]

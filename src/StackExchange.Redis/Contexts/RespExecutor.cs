@@ -60,6 +60,13 @@ namespace StackExchange.Redis
         /// </remarks>
         internal virtual ConnectionMultiplexer? Multiplexer => null;
 
+        /// <summary>The multiplexer whose lease pools a lease taken through this executor comes from.</summary>
+        /// <remarks>
+        /// <b>Usually <see cref="Multiplexer"/>, but not for a multi-group connection</b>, which has no multiplexer
+        /// of its own to lease from: there it is the active member, read at the time of asking. Wrappers forward it.
+        /// </remarks>
+        internal virtual ConnectionMultiplexer? LeasingMultiplexer => Multiplexer;
+
         /// <summary>Where a large request's own copy is rented from: the configured <c>RequestBufferPool</c>, or null.</summary>
         /// <remarks>
         /// Null means <see cref="System.Buffers.ArrayPool{T}.Shared"/>, as before. Only what an operation holds until

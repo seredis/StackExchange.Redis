@@ -172,12 +172,19 @@ public sealed partial class HealthCheck
     /// <summary>
     /// Evaluate the health of an endpoint.
     /// </summary>
+    /// <remarks>
+    /// Under <see cref="ConnectMode.OnDemand"/>, a server that nothing has needed yet, so has never been connected,
+    /// is <see cref="HealthCheckResult.Inconclusive"/> rather than unhealthy: it has not failed. It is not
+    /// connected to for the check either, which would undo the mode. Once connected, it is checked like any other.
+    /// </remarks>
     public Task<HealthCheckResult> CheckHealthAsync(IServer server)
         => !IsEnabled
             ? HealthCheckProbe.InconclusiveTask
             : server.IsConnected
                 ? CheckHealthCoreAsync(server)
-                : HealthCheckProbe.UnhealthyTask;
+                : server is RedisServer { IsDeferred: true }
+                    ? HealthCheckProbe.InconclusiveTask
+                    : HealthCheckProbe.UnhealthyTask;
 
     private async Task<HealthCheckResult> CheckHealthCoreAsync(IServer server)
     {

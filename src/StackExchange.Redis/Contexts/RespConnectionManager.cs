@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Text;
 using System.Threading;
@@ -165,6 +166,97 @@ namespace StackExchange.Redis
 
         internal bool IsSelectableForTest(EndPoint endpoint) => _topology.IsSelectable(endpoint);
 
+        /// <summary>Whether nothing has ever needed this endpoint, so it has never been dialled.</summary>
+        /// <remarks>
+        /// <b>Not a fault, and must never be reported as one.</b> Under <see cref="ConnectMode.OnDemand"/> this is
+        /// the ordinary state of most of a cluster; an endpoint that was dialled and then lost is not deferred,
+        /// and is reported as down.
+        /// </remarks>
+        internal bool IsDeferred(EndPoint endpoint)
+            => !_endpoints.TryGetValue(endpoint, out var executor)
+            || executor.ConnectionStateNow(default, CommandFlags.None) is RespConnectionState.Deferred;
+
+        /// <summary>Whether <see cref="ConnectMode"/> dials this endpoint while connecting, rather than when it is first needed.</summary>
+        /// <remarks>
+        /// <para>
+        /// Under <see cref="ConnectMode.ReplicasOnDemand"/>, everything except a KNOWN replica: an endpoint whose role
+        /// nobody has reported yet may be a primary, and dialling it is how to find out.
+        /// </para>
+        /// <para>
+        /// <b>Nothing at all until some connection is up.</b> Until a server has answered, the roles the core holds
+        /// are <see cref="SeedRoles"/>'s, and for a server nobody has dialled those are the multiplexer's defaults,
+        /// which call everything a primary; acting on them dialled every replica. The first connection is made by
+        /// <c>ReconfigureAsync</c>, as for <see cref="ConnectMode.OnDemand"/>, and its handshake replaces the guesses.
+        /// </para>
+        /// </remarks>
+        internal bool DialsAtConnect(EndPoint endpoint) => _multiplexer.RawConfig.ConnectMode switch
+        {
+            ConnectMode.Eager => true,
+            ConnectMode.ReplicasOnDemand => AnyConnectedNow && _topology.RoleOf(endpoint) is not RespEndpointRole.Replica,
+            _ => false,
+        };
+
+        /// <summary>Whether any interactive connection is up, so the roles held are a server's report rather than defaults.</summary>
+        private bool AnyConnectedNow
+        {
+            get
+            {
+                foreach (var pair in _endpoints)
+                {
+                    if (pair.Value.IsConnectedNow) return true;
+                }
+
+                return false;
+            }
+        }
+
+        /// <summary>Whether servers are dialled when something first needs them, rather than all while connecting.</summary>
+        private bool DialsOnDemand => _multiplexer.RawConfig.ConnectMode is not ConnectMode.Eager;
+
+        /// <summary>Whether the interactive connection to an endpoint is up now.</summary>
+        private bool IsConnectedNow(EndPoint? endpoint)
+            => endpoint is not null && _endpoints.TryGetValue(endpoint, out var executor) && executor.IsConnectedNow;
+
+        /// <summary>Whether an endpoint is being dialled now: neither connected nor waiting for someone to need it.</summary>
+        private bool IsConnecting(EndPoint endpoint)
+            => _endpoints.TryGetValue(endpoint, out var executor)
+                && executor.ConnectionStateNow(default, CommandFlags.None) is RespConnectionState.Connecting;
+
+        /// <summary>Start dialling an endpoint nothing has dialled yet, without waiting for it.</summary>
+        /// <remarks>
+        /// <b>One dial per endpoint at a time.</b> Routing asks on every read, and queueing a dial for each would
+        /// flood the pool while the first is still opening. An endpoint that was dialled and lost is not deferred;
+        /// its own reconnect owns it.
+        /// </remarks>
+        private void DialIfDeferred(EndPoint endpoint)
+        {
+            if (!IsDeferred(endpoint) || !_onDemandDials.TryAdd(endpoint, true)) return;
+
+            _multiplexer.Logger?.LogInformationDialledOnDemand(new(endpoint));
+            ThreadPool.QueueUserWorkItem(
+                static async state =>
+                {
+                    var dial = (SubscriptionDial)state!;
+                    var core = dial.Core;
+                    try
+                    {
+                        await core.Endpoint(dial.Endpoint).ConnectNowAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        core.ReportUnlessOrdinaryClosure(ex, dial.Endpoint);
+                    }
+                    finally
+                    {
+                        core._onDemandDials.TryRemove(dial.Endpoint, out _);
+                    }
+                },
+                new SubscriptionDial(this, endpoint, holdPublishes: false));
+        }
+
+        /// <summary>The endpoints <see cref="DialIfDeferred"/> is dialling now.</summary>
+        private readonly ConcurrentDictionary<EndPoint, bool> _onDemandDials = new();
+
         internal int ConnectedEndpointCountForTest
         {
             get
@@ -180,6 +272,16 @@ namespace StackExchange.Redis
         }
 
         internal string TopologyStateForTest => _topology.State.ToString();
+
+        /// <summary>Which endpoint a keyed command would be routed to; see <see cref="EndpointForSlot"/>.</summary>
+        internal EndPoint? EndpointForSlotForTest(int slot, RedisCommand command, CommandFlags flags)
+            => EndpointForSlot(slot, command, flags);
+
+        internal bool IsConnectedForTest(EndPoint endpoint) => IsConnectedNow(endpoint);
+
+        /// <summary>Which endpoint a keyless command would be routed to; see <see cref="EndpointForAny"/>.</summary>
+        internal EndPoint? EndpointForAnyForTest(RedisCommand command, CommandFlags flags)
+            => EndpointForAny(command, flags);
 
         /// <summary>Whether the ordinary connection to an endpoint checks reply sequence (high integrity); null if there is none.</summary>
         internal bool? IsHighIntegrityForTest(EndPoint endpoint)
@@ -329,7 +431,7 @@ namespace StackExchange.Redis
             // Still the selector when our map cannot answer, and the reason is now down to ONE thing: the
             // map is empty until the core has dialled something, because CLUSTER SLOTS is read by its own
             // handshake. Measured - with the fallback removed, every cluster-routing casualty disappears
-            // under ConnectMode.Discover, which opens one socket at connect and fills the map from it. See
+            // under ConnectMode.OnDemand, which opens one socket at connect and fills the map from it. See
             // section 9d, D2.3: what is left is the mode default, and that waits on D2.8.
             var server = _multiplexer.ServerSelectionStrategy.Select(slot, command, flags, allowDisconnected: true);
             if (server is not null) return server.EndPoint;
@@ -365,9 +467,16 @@ namespace StackExchange.Redis
             switch (CommandFlagsInternal.GetPrimaryReplicaFlags(flags))
             {
                 case CommandFlags.DemandReplica:
-                    return Usable(PickReplica(owners.Replicas));
+                    return Usable(PickReplica(owners.Replicas, wholeShard: true, out var mustWaitOn) ?? mustWaitOn);
                 case CommandFlags.PreferReplica:
-                    return Usable(PickReplica(owners.Replicas)) ?? Usable(owners.Primary);
+                    if (Usable(PickReplica(owners.Replicas, wholeShard: true, out var waitOn)) is { } replica) return replica;
+
+                    // ConnectMode.OnDemand, and no replica of this shard is up yet (they are being dialled). A primary
+                    // that is up serves the read rather than it waiting for a dial; when nothing in the shard is up,
+                    // something has to be waited for, and that may as well be what was asked for.
+                    return IsConnectedNow(owners.Primary)
+                        ? Usable(owners.Primary) ?? Usable(waitOn)
+                        : Usable(waitOn) ?? Usable(owners.Primary);
                 case CommandFlags.PreferAny:
                     // the primary is one more candidate, not the fallback (main #3390)
                     return Usable(PickAny(owners.Primary, owners.Replicas)) ?? Usable(owners.Primary);
@@ -424,7 +533,18 @@ namespace StackExchange.Redis
 
         /// <summary>Choose one of a set of replicas.</summary>
         /// <param name="replicas">The candidates; may be empty.</param>
-        /// <returns>The chosen endpoint, or null when there are none.</returns>
+        /// <param name="wholeShard">
+        /// Under <see cref="ConnectMode.OnDemand"/>, whether the candidates are one shard's replicas, all of which are
+        /// dialled together; false for every replica known (a keyless read), where one is dialled at a time.
+        /// </param>
+        /// <param name="waitOn">
+        /// Under <see cref="ConnectMode.OnDemand"/>, when none is connected: the replica to wait for if the read
+        /// cannot go anywhere else. Null otherwise.
+        /// </param>
+        /// <returns>
+        /// The chosen endpoint, or null when there are none - and, under <see cref="ConnectMode.OnDemand"/>, when none
+        /// is connected yet, so that the caller can decide whether to wait (<paramref name="waitOn"/>) or go elsewhere.
+        /// </returns>
         /// <remarks>
         /// <b>Round-robin from a rotating offset, preferring one already connected.</b> Taking the first
         /// every time would put every replica read of a range on one node, which is most of what asking for
@@ -435,23 +555,62 @@ namespace StackExchange.Redis
         /// and while none is up it still advances, so the replicas get dialled rather than one of them
         /// being picked forever.
         /// </para>
+        /// <para>
+        /// <b>Under <see cref="ConnectMode.OnDemand"/>, that last half is not true</b>: nothing else dials the others,
+        /// so once one replica of a shard was up, every replica read of that shard went to it, for the life of the
+        /// multiplexer. So the first replica read of a shard dials ALL of its replicas, in the background - and
+        /// all, rather than the one being waited for, because which of them is in the client's zone, or how far
+        /// each is behind, is only known once each has been dialled. A read never waits for that while one is up.
+        /// </para>
+        /// <para>
+        /// A keyless read has no shard; "every replica" there is the whole deployment, so it dials one at a time.
+        /// </para>
         /// </remarks>
-        private EndPoint? PickReplica(EndPoint[] replicas)
+        private EndPoint? PickReplica(EndPoint[] replicas, bool wholeShard, out EndPoint? waitOn)
         {
+            waitOn = null;
             if (replicas.Length == 0) return null;
 
             var offset = (uint)Interlocked.Increment(ref _replicaRotation);
-            EndPoint? usable = null;
+            EndPoint? usable = null, connected = null;
+            bool notConnected = false, connecting = false;
             for (var i = 0; i < replicas.Length; i++)
             {
                 var candidate = replicas[(offset + (uint)i) % (uint)replicas.Length];
                 if (!_topology.IsSelectable(candidate)) continue; // retiring, redundant, being migrated from
 
                 usable ??= candidate;
-                if (_endpoints.TryGetValue(candidate, out var dialled) && dialled.IsConnectedNow) return candidate;
+                if (IsConnectedNow(candidate))
+                {
+                    connected ??= candidate;
+                    if (!DialsOnDemand) break; // nothing to dial; the first found is the answer, as it always was
+                }
+                else
+                {
+                    notConnected = true;
+                    connecting |= DialsOnDemand && IsConnecting(candidate);
+                }
             }
 
-            return usable;
+            if (!DialsOnDemand) return connected ?? usable;
+
+            if (notConnected)
+            {
+                if (wholeShard)
+                {
+                    foreach (var candidate in replicas)
+                    {
+                        if (_topology.IsSelectable(candidate)) DialIfDeferred(candidate);
+                    }
+                }
+                else if (connected is null && !connecting && usable is not null)
+                {
+                    DialIfDeferred(usable);
+                }
+            }
+
+            if (connected is null) waitOn = usable;
+            return connected;
         }
 
         /// <summary>Advances every time a replica is chosen; see <see cref="PickReplica"/>.</summary>
@@ -466,25 +625,45 @@ namespace StackExchange.Redis
         /// the reads is the whole request, and preferring whichever node is already dialled would keep them on it:
         /// the core connects lazily, so the first node used would be the only one ever connected.
         /// </remarks>
+        /// <remarks>
+        /// <para>
+        /// <b>Under <see cref="ConnectMode.OnDemand"/>, round-robin over the ones that are up</b>, and the shard's
+        /// replicas are dialled in the background the first time, as for <see cref="PickReplica"/>; plain round-robin
+        /// would make a read wait for each node's dial in turn. Nothing up at all: the primary, which is dialled
+        /// and waited for (writes to this shard need it anyway).
+        /// </para>
+        /// </remarks>
         private EndPoint? PickAny(EndPoint? primary, EndPoint[] replicas)
         {
             var count = replicas.Length + (primary is null ? 0 : 1);
             if (count == 0) return null;
 
+            if (DialsOnDemand)
+            {
+                foreach (var replica in replicas)
+                {
+                    if (_topology.IsSelectable(replica)) DialIfDeferred(replica);
+                }
+            }
+
             var offset = (uint)Interlocked.Increment(ref _replicaRotation);
+            EndPoint? first = null;
             for (var i = 0; i < count; i++)
             {
                 var index = (int)((offset + (uint)i) % (uint)count);
                 var candidate = primary is null ? replicas[index] : index == 0 ? primary : replicas[index - 1];
-                if (_topology.IsSelectable(candidate) && !IsKnownDown(candidate)) return candidate;
+                if (!_topology.IsSelectable(candidate) || IsKnownDown(candidate)) continue;
+
+                if (!DialsOnDemand || IsConnectedNow(candidate)) return candidate;
+                first ??= candidate;
             }
 
-            return null;
+            return primary is not null && _topology.IsSelectable(primary) && !IsKnownDown(primary) ? primary : first;
         }
 
         /// <summary>Choose any endpoint whose role is known, primary or replica, for a keyless <see cref="CommandFlags.PreferAny"/>.</summary>
         /// <returns>The chosen endpoint, or null when no roles are known, so the selector decides as before.</returns>
-        /// <remarks>Round-robin, for the reason <see cref="PickAny"/> gives.</remarks>
+        /// <remarks>Round-robin, for the reason <see cref="PickAny"/> gives; under <see cref="ConnectMode.OnDemand"/>, over those that are up.</remarks>
         private EndPoint? PickAnyKnown()
         {
             if (!_topology.HasRoles) return null;
@@ -493,17 +672,35 @@ namespace StackExchange.Redis
             if (endpoints.Length == 0) return null;
 
             var offset = (uint)Interlocked.Increment(ref _replicaRotation);
+            EndPoint? first = null;
             for (var i = 0; i < endpoints.Length; i++)
             {
                 var candidate = endpoints[(offset + (uint)i) % (uint)endpoints.Length];
                 if (_topology.RoleOf(candidate) is RespEndpointRole.Primary or RespEndpointRole.Replica
                     && _topology.IsSelectable(candidate) && !IsKnownDown(candidate))
                 {
-                    return candidate;
+                    // under ConnectMode.OnDemand, round-robin over the ones that are up: a keyless read has no shard
+                    // to warm, and dialling the whole deployment one read at a time is not what PreferAny asked for
+                    if (!DialsOnDemand || IsConnectedNow(candidate)) return candidate;
+                    first ??= candidate;
                 }
             }
 
-            return null;
+            return first;
+        }
+
+        /// <summary>Whether any endpoint known to be a primary is connected now.</summary>
+        private bool AnyPrimaryConnectedNow
+        {
+            get
+            {
+                foreach (var pair in _endpoints)
+                {
+                    if (pair.Value.IsConnectedNow && _topology.RoleOf(pair.Key) is not RespEndpointRole.Replica) return true;
+                }
+
+                return false;
+            }
         }
 
         /// <summary>The executor for a command with no key, which any acceptable server could serve.</summary>
@@ -542,7 +739,18 @@ namespace StackExchange.Redis
             var wantsReplica = !command.IsPrimaryOnly()
                 && CommandFlagsInternal.GetPrimaryReplicaFlags(flags) is CommandFlags.DemandReplica or CommandFlags.PreferReplica;
 
-            if (wantsReplica && PickReplica(_topology.Replicas) is { } replica) return replica;
+            if (wantsReplica)
+            {
+                if (PickReplica(_topology.Replicas, wholeShard: false, out var waitOn) is { } replica) return replica;
+
+                // ConnectMode.OnDemand with no replica up yet (one is being dialled): a demand waits for it, and a
+                // preference is served by a primary below, unless no primary is up either
+                if (waitOn is not null
+                    && (CommandFlagsInternal.GetPrimaryReplicaFlags(flags) is CommandFlags.DemandReplica || !AnyPrimaryConnectedNow))
+                {
+                    return waitOn;
+                }
+            }
 
             // PreferAny: every endpoint whose role we know is a candidate, primaries and replicas alike (main #3390)
             if (!command.IsPrimaryOnly() && CommandFlagsInternal.GetPrimaryReplicaFlags(flags) == CommandFlags.PreferAny
@@ -913,8 +1121,14 @@ namespace StackExchange.Redis
                 .WithExecutor(SubscriptionEndpoint(endpoint));
 
         /// <summary>An endpoint executor whose connection delivers RESP2 pub/sub arrays.</summary>
-        private RespEndpointExecutor CreateSubscription(EndPoint endpoint) => new(
-            token => ConnectAsync(_defaultDatabase, endpoint, subscription: true, token),
+        private RespEndpointExecutor CreateSubscription(EndPoint endpoint)
+        {
+            var owner = new StrongBox<RespEndpointExecutor?>();
+            return owner.Value = CreateSubscription(endpoint, owner);
+        }
+
+        private RespEndpointExecutor CreateSubscription(EndPoint endpoint, StrongBox<RespEndpointExecutor?> owner) => new(
+            token => ConnectAsync(_defaultDatabase, endpoint, subscription: true, owner, token),
             _defaultDatabase,
             endpoint,
             _multiplexer.RawConfig.BacklogPolicy.QueueWhileDisconnected,
@@ -982,8 +1196,14 @@ namespace StackExchange.Redis
                 ? existing
                 : _endpoints.GetOrAdd(endpoint, Create(_defaultDatabase, endpoint));
 
-        private RespEndpointExecutor Create(int database, EndPoint endpoint) => new(
-            token => ConnectAsync(database, endpoint, token),
+        private RespEndpointExecutor Create(int database, EndPoint endpoint)
+        {
+            var owner = new StrongBox<RespEndpointExecutor?>();
+            return owner.Value = Create(database, endpoint, owner);
+        }
+
+        private RespEndpointExecutor Create(int database, EndPoint endpoint, StrongBox<RespEndpointExecutor?> owner) => new(
+            token => ConnectAsync(database, endpoint, subscription: false, owner, token),
             database,
             endpoint,
             _multiplexer.RawConfig.BacklogPolicy.QueueWhileDisconnected,
@@ -1058,11 +1278,18 @@ namespace StackExchange.Redis
         /// moment this completes, and a backlog draining against an unset topology is the window that
         /// loses per-slot ordering. See design notes 7h.
         /// </remarks>
-        private Task<RespConnection> ConnectAsync(int database, EndPoint endpoint, CancellationToken cancellationToken)
-            => ConnectAsync(database, endpoint, subscription: false, cancellationToken);
-
+        /// <param name="database">The database the connection selects.</param>
+        /// <param name="endpoint">The endpoint to dial.</param>
+        /// <param name="subscription">Whether this is the dedicated subscription connection.</param>
+        /// <param name="owner">
+        /// The executor this dial belongs to, which is what decides whether a cancelled attempt was abandoned (that
+        /// executor was disposed) or timed out. Looking the endpoint up instead asked whichever executor was registered
+        /// when the cancellation landed: once an endpoint had been retired and a fresh executor created for it, an
+        /// abandoned attempt was reported as a timeout.
+        /// </param>
+        /// <param name="cancellationToken">Cancelled by the owner's connect timeout, or by its disposal.</param>
         private async Task<RespConnection> ConnectAsync(
-            int database, EndPoint endpoint, bool subscription, CancellationToken cancellationToken)
+            int database, EndPoint endpoint, bool subscription, StrongBox<RespEndpointExecutor?> owner, CancellationToken cancellationToken)
         {
             var config = _multiplexer.RawConfig;
 
@@ -1099,14 +1326,24 @@ namespace StackExchange.Redis
             var attempt = ConnectionAttempt.Begin(_multiplexer, endpoint, connectionType);
             using var cancelled = attempt is null || !cancellationToken.CanBeCanceled
                 ? default
-                : cancellationToken.Register(() => OnAttemptCancelled(attempt, endpoint, subscription, logName));
+                : cancellationToken.Register(() => OnAttemptCancelled(attempt, owner.Value, endpoint, logName));
             try
             {
                 return await ConnectCoreAsync(database, endpoint, subscription, connectionType, logName, attempt, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                attempt?.Failed(ex, logName); // once-only: a cancellation already reported takes precedence
+                if (attempt is not null)
+                {
+                    // once-only, so whichever report lands first is the one kept. Cancelling runs the token's
+                    // callbacks newest first: the transport's own (registered after ours) aborts the read, and
+                    // that failure can surface here, on another thread, before our callback above has run - so
+                    // an attempt the library gave up on was reported as a SocketFailure. A failure that arrives
+                    // after cancellation was requested is that cancellation's doing, whatever it looks like, and
+                    // is reported the way the callback would have reported it.
+                    if (cancellationToken.IsCancellationRequested) OnAttemptCancelled(attempt, owner.Value, endpoint, logName);
+                    else attempt.Failed(ex, logName);
+                }
                 throw;
             }
         }
@@ -1131,11 +1368,9 @@ namespace StackExchange.Redis
         }
 
         /// <summary>Report an attempt the library gave up on: abandoned by its executor's disposal, or timed out.</summary>
-        private void OnAttemptCancelled(ConnectionAttempt attempt, EndPoint endpoint, bool subscription, string logName)
+        private void OnAttemptCancelled(ConnectionAttempt attempt, RespEndpointExecutor? owner, EndPoint endpoint, string logName)
         {
-            var owner = subscription
-                ? (_subscriptions.TryGetValue(endpoint, out var dedicated) ? dedicated : null)
-                : (_endpoints.TryGetValue(endpoint, out var interactive) ? interactive : null);
+            // the executor's disposal sets its flag before it cancels, so a disposal is always seen as one
             if (owner is null || owner.IsDisposed)
             {
                 attempt.Abandoned(logName);
@@ -2041,12 +2276,12 @@ namespace StackExchange.Redis
         }
 
         /// <summary>Bring connections up, so the deployment has described itself before anybody asks.</summary>
-        /// <param name="mode">How much to open; <see cref="ConnectMode.Lazy"/> opens nothing.</param>
+        /// <param name="mode">How much to open.</param>
         /// <param name="cancellationToken">Abandons the wait.</param>
         /// <returns>Whether an endpoint came up.</returns>
         /// <remarks>
         /// <para>
-        /// <b>Under <see cref="ConnectMode.Discover"/>: one, not all.</b> The configured endpoints are dial
+        /// <b>Under <see cref="ConnectMode.OnDemand"/>: one, not all.</b> The configured endpoints are dial
         /// targets and need no discovering; what needs discovering is where the slots live and which
         /// servers are replicas, and a single connection's handshake answers both for the WHOLE deployment
         /// (<c>CLUSTER SLOTS</c> names every node, <c>ROLE</c> names the other side of a pair). So a
@@ -2067,10 +2302,8 @@ namespace StackExchange.Redis
         /// </para>
         /// </remarks>
         internal async Task<bool> ConnectEagerlyAsync(
-            ConnectMode mode = ConnectMode.Discover, CancellationToken cancellationToken = default)
+            ConnectMode mode = ConnectMode.OnDemand, CancellationToken cancellationToken = default)
         {
-            if (mode == ConnectMode.Lazy) return false;
-
             var any = false;
             foreach (var endpoint in _multiplexer.GetEndPoints())
             {
@@ -2081,9 +2314,17 @@ namespace StackExchange.Redis
                 // ClusterTopologyUnitTests.SlotLessNodesAreKnownButNotConnected caught as a node that was
                 // connected without anyone having asked for it. A configured endpoint is always dialled,
                 // whatever it serves: it is a seed the caller named.
-                if (mode == ConnectMode.Eager
+                if (mode is ConnectMode.Eager or ConnectMode.ReplicasOnDemand
                     && _multiplexer.TryResolveServerEndPoint(endpoint) is { Provenance: ServerProvenance.ClusterTopology }
                     && !_topology.ServesAnySlot(endpoint))
+                {
+                    continue;
+                }
+
+                // ReplicasOnDemand: not a replica the handshakes so far have identified. The first endpoint is
+                // dialled whatever it is, because until something answers no role is known; from then on the
+                // slot map (or ROLE) names the replicas, and they wait until a read wants one
+                if (mode is ConnectMode.ReplicasOnDemand && _topology.RoleOf(endpoint) is RespEndpointRole.Replica)
                 {
                     continue;
                 }
@@ -2095,9 +2336,9 @@ namespace StackExchange.Redis
                     {
                         any = true;
 
-                        // Discover stops at the first success, because that connection's handshake has
+                        // OnDemand stops at the first success, because that connection's handshake has
                         // already described the whole deployment; Eager goes on to open the rest
-                        if (mode == ConnectMode.Discover) return true;
+                        if (mode is ConnectMode.OnDemand) return true;
                     }
                 }
                 catch (Exception ex)
@@ -2275,6 +2516,10 @@ namespace StackExchange.Redis
 
             if (_endpoints.TryGetValue(endpoint, out var interactive)) interactive.BeginHandoffHold();
             if (_subscriptions.TryGetValue(endpoint, out var subscription)) subscription.BeginHandoffHold();
+
+            // pooled leases are not held, they are closed: the hold is for work queued to the replacement connection,
+            // and a lease is one socket to one server, which is the old one
+            LeasePoolIfCreated(endpoint)?.Retire();
         }
 
         /// <summary>Ends an endpoint's handoff hold; its connections have been replaced (or there were none).</summary>
@@ -2328,6 +2573,11 @@ namespace StackExchange.Redis
                 Report(endpoint, ConnectionType.Subscription);
                 recycled = true;
             }
+
+            // leases are not recycled (see LeasePool.Retire), and not counted: none is re-dialled behind its caller.
+            // Again here, not only when a MOVING's hold begins: a lease dialled during the drain may have reached the
+            // old server, and a demotion has no hold at all
+            LeasePoolIfCreated(endpoint)?.Retire();
 
             return recycled;
 
@@ -2874,6 +3124,14 @@ namespace StackExchange.Redis
             {
                 _seenAsPrimary.TryAdd(endpoint, true);
                 LeaveReadOnlyMode(endpoint);
+
+                // ReplicasOnDemand: a replica we never dialled has just been promoted (or a primary has just been
+                // learned from a peer's handshake). Dial it now, so the first writes after a failover do not wait
+                // for a connection that Eager would already have had
+                if (_multiplexer.RawConfig.ConnectMode is ConnectMode.ReplicasOnDemand && AnyConnectedNow && IsDeferred(endpoint))
+                {
+                    DialEndpointSoon(endpoint);
+                }
             }
             else if (_seenAsPrimary.TryRemove(endpoint, out _))
             {

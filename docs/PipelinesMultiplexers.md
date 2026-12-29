@@ -76,6 +76,8 @@ Pipelining is all well and good, but often any single block of code only wants a
 
 For this reason, the "blocking" commands ([BLPOP](https://redis.io/commands/blpop), [BRPOP](https://redis.io/commands/brpop), [BLMOVE](https://redis.io/commands/blmove), `XREAD ... BLOCK` and friends) never run on the multiplexed connection - a single caller would stall the entire multiplexer, blocking all other callers. Instead, they are available as `Blocking*` methods on the command groups (`db.Lists.BlockingLeftPopAsync(...)`, and so on), each of which runs on a dedicated connection leased for the duration of the call, from a small pool per server; this is currently experimental ([SER104](exp/SER104)). Each waiting call holds a socket, so the number at once is capped (`maxLeased`, default 5 per server). The only other time that StackExchange.Redis needs to hold work is when verifying pre-conditions for a transaction, which is why StackExchange.Redis encapsulates such conditions into internally managed `Condition` instances. [Read more about transactions here](Transactions).
 
+Use them sparingly: one dedicated worker loop per queue is fine, but a blocking call per HTTP request (or per user, or per message) is not. Each holds a socket for its whole wait, calls in one process queue for a small number of them, and raising that number adds connections on the server for every instance of the application, so it doesn't scale horizontally. See [SER104](exp/SER104#use-them-sparingly).
+
 If you have many consumers waiting for work, a socket each does not scale, and I strongly suggest you consider pub/sub instead:
 
 ```csharp

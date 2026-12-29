@@ -420,6 +420,10 @@ namespace StackExchange.Redis
                     {
                         // successful swap; flag the old one as failed-over
                         oldObj.Cancel(false);
+
+                        // and retire its leases: pooled ones close now, and those in use (a BLPOP blocked on the old
+                        // member, say) finish where they are and close on release, rather than going back to its pool
+                        oldObj.Active?.ConnectionsIfCreated?.RetireLeases();
                         return;
                     }
 

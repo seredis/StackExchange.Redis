@@ -495,8 +495,10 @@ public class BacklogTests(ITestOutputHelper output) : TestBase(output)
             var server = conn.GetServerSnapshot()[0];
             Assert.SkipUnless(server.CanSimulateConnectionFailure, "Skipping because server cannot simulate connection failure");
 
-            // Verify TotalOutstanding is 0 when connected and idle
+            // Verify TotalOutstanding is 0 when connected and idle. The PING's awaiter can resume before the
+            // reply is taken off the outstanding count, so wait for it to settle rather than read it once (#3402)
             Log("Test: asserting connected counters");
+            await UntilConditionAsync(TimeSpan.FromSeconds(5), () => server.GetCounters().Interactive.TotalOutstanding == 0 && conn.GetCounters().TotalOutstanding == 0).ForAwait();
             var connectedServerCounters = server.GetCounters();
             var connectedConnCounters = conn.GetCounters();
             Assert.Equal(0, connectedServerCounters.Interactive.TotalOutstanding);

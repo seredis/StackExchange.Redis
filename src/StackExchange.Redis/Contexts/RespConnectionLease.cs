@@ -24,7 +24,9 @@ namespace StackExchange.Redis
     /// <para>
     /// <b>One socket, one server.</b> Nothing on a lease is routed: <c>MOVED</c> and <c>ASK</c> surface as errors, as
     /// they would for any connection pinned to a server, and there is no client-side caching and no pub/sub. A lease
-    /// whose connection is lost is not re-dialled: its next command fails, and the caller takes a new lease.
+    /// whose connection is lost is not re-dialled: its next command fails, and the caller takes a new lease. A
+    /// maintenance handoff or a demotion does not close a lease in use (the server closes it when the handoff
+    /// completes), but its connection is closed when the lease is disposed, rather than pooled.
     /// </para>
     /// <para>
     /// <b>Commands on one lease share its socket, in order.</b> They may be sent concurrently and are pipelined, but a
@@ -57,7 +59,7 @@ namespace StackExchange.Redis
             _pool = pool;
             _id = id;
             _executor = executor;
-            _template = template.WithoutCache();
+            _template = Template(template);
             EndPoint = pool.EndPoint;
 
             // the executor holds the lease, so that every context handed out keeps it alive: the leak sweep must not
@@ -69,9 +71,16 @@ namespace StackExchange.Redis
         {
             _pool = null;
             _executor = owner._executor;
-            _template = template.WithoutCache();
+            _template = Template(template);
             EndPoint = owner.EndPoint;
         }
+
+        /// <summary>
+        /// The caller's context, kept for its database, key prefix and command map, without its cache or its executor:
+        /// <see cref="Build"/> supplies the lease's own executor. Keeping the caller's would mean re-pointing it at
+        /// another database first, which a multi-group connection's executor cannot do.
+        /// </summary>
+        private static RespContext Template(RespContext template) => template.WithoutCache().WithExecutor(null);
 
         /// <summary>The server this lease is connected to.</summary>
         public EndPoint EndPoint { get; }
