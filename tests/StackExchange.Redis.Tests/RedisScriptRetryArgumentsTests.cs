@@ -16,7 +16,7 @@ namespace StackExchange.Redis.Tests;
 /// <see cref="RedisValue"/>s but not the memory under them - so a <c>NOSCRIPT</c> re-sent whatever the pool
 /// had put there in the meantime. It now re-reads the rendered <c>EVALSHA</c>, which owns its own copy.
 /// </remarks>
-public class RespScriptRetryArgumentsTests
+public class RedisScriptRetryArgumentsTests
 {
     private const string Script = "return redis.call('GET', KEYS[1])";
 

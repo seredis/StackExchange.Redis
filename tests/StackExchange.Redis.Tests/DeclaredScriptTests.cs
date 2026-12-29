@@ -82,7 +82,7 @@ public class DeclaredScriptTests(ITestOutputHelper output, SharedConnectionFixtu
     [InlineData(CommandFlags.CommandRetryNever, CommandFlags.CommandRetryNever)]
     public void AHandBuiltScriptCarriesItsCategory(CommandFlags declared, CommandFlags expected)
     {
-        var script = new RespScript("return 1", declared);
+        var script = new RedisScript("return 1", declared);
         Assert.Equal(expected, script.Retry);
         Assert.Equal(expected is CommandFlags.CommandRetryReadOnly, script.IsReadOnly);
     }
@@ -93,12 +93,12 @@ public class DeclaredScriptTests(ITestOutputHelper output, SharedConnectionFixtu
     [InlineData(CommandFlags.CommandRetryReadOnly | CommandFlags.PreferReplica)]
     [InlineData(CommandFlags.FireAndForget)]
     public void AHandBuiltScriptRefusesAnythingButOneCategory(CommandFlags declared)
-        => Assert.Throws<ArgumentOutOfRangeException>(() => new RespScript("return 1", declared));
+        => Assert.Throws<ArgumentOutOfRangeException>(() => new RedisScript("return 1", declared));
 
     [Fact]
     public async Task MultiplexersSharingAScriptEachLookItsTextUpOnce()
     {
-        // the members of a connection group share the static RespScript; calling them alternately used to have each
+        // the members of a connection group share the static RedisScript; calling them alternately used to have each
         // replace the other's entry on the script, so every call fell back to looking the text up
         await using var a = Create(require: RedisFeatures.v7_0_0_rc1, shared: false);
         await using var b = Create(require: RedisFeatures.v7_0_0_rc1, shared: false);

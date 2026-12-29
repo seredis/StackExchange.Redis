@@ -19,7 +19,7 @@ namespace StackExchange.Redis.Build;
 /// converts by the parameter's type: <c>KEYS[i]</c> for a key, <c>tonumber(ARGV[j])</c> for a number, and so on.
 /// </para>
 /// <para>
-/// <b>Everything constant is done here, once:</b> the rewritten script goes in a static <c>RespScript</c>, which
+/// <b>Everything constant is done here, once:</b> the rewritten script goes in a static <c>RedisScript</c>, which
 /// hashes it once per process. Each call renders <c>EVALSHA &lt;sha&gt; numkeys keys... args...</c> from spans on
 /// the stack (collection expressions, hence C# 12), so a method with no list parameters allocates nothing beyond
 /// what sending needs.
@@ -423,7 +423,7 @@ public sealed class RedisScriptGenerator : IIncrementalGenerator
 
         // the script, once: a field per declaration, its name mangled with the location so overloads don't collide
         var field = $"__RedisScript_{method.Name}_{StableHash(syntax.SyntaxTree.FilePath, syntax.SpanStart):x8}";
-        writer.Append("private static readonly ").Append(Ns).Append("RespScript ").Append(field).Append(" = new(")
+        writer.Append("private static readonly ").Append(Ns).Append("RedisScript ").Append(field).Append(" = new(")
               .Append(Literal(body)).Append(retry is null ? "" : ", retry: " + Ns + "CommandFlags." + retry).Append(");").NewLine();
 
         // the signature, as declared: modifiers, then each parameter without its default (the declaring part owns those)

@@ -82,7 +82,7 @@ namespace StackExchange.Redis
         /// v3 did.
         /// </para>
         /// </remarks>
-        internal static Message Capture(RedisCommand command, ReadOnlySpan<byte> request, ulong keyMarks, Caching.RespScriptCache? scripts = null)
+        internal static Message Capture(RedisCommand command, ReadOnlySpan<byte> request, ulong keyMarks, Caching.RedisScriptCache? scripts = null)
         {
             byte[]? key = null;
             string? script = null;

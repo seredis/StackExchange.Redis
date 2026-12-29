@@ -63,7 +63,7 @@ namespace StackExchange.Redis
             // of that into field reads; the chain remains for the niche lookups that are not worth a field.
             Database = executor?.Database ?? database;
             _cache = TryGetService<RespClientCache>(out var cache) ? cache : null;
-            ScriptCache = TryGetService<RespScriptCache>(out var scripts) ? scripts : null;
+            ScriptCache = TryGetService<RedisScriptCache>(out var scripts) ? scripts : null;
             ChannelPrefix = TryGetService<ChannelPrefixService>(out var prefix) ? prefix.Channel : default;
             CachePolicy = TryGetService<CachePolicy>(out var policy) ? policy : null;
             IsBlocking = TryGetService<BlockingService>(out _);
@@ -328,7 +328,7 @@ namespace StackExchange.Redis
         /// where that holds <i>responses</i> and is invalidated constantly. Sharing a type would mean one
         /// of the two lying about its lifetime.
         /// </remarks>
-        internal RespScriptCache? ScriptCache { get; }
+        internal RedisScriptCache? ScriptCache { get; }
 
         private readonly CommandMap? _commandMap;
 
@@ -708,8 +708,8 @@ namespace StackExchange.Redis
         /// <param name="scripts">The registry to use, or <c>null</c> for none.</param>
         /// <remarks>Without one, a script's <c>SCRIPT LOAD</c> is rendered afresh on every call - correct,
         /// and wasteful for anything used more than once.</remarks>
-        internal RespContext WithScriptCache(RespScriptCache? scripts)
-            => scripts is null ? WithoutService(typeof(RespScriptCache)) : WithServices(scripts);
+        internal RespContext WithScriptCache(RedisScriptCache? scripts)
+            => scripts is null ? WithoutService(typeof(RedisScriptCache)) : WithServices(scripts);
 
         /// <summary>
         /// Run an arbitrary command and return the raw reply - the escape hatch, for commands this library

@@ -94,7 +94,7 @@ namespace StackExchange.Redis
         /// <see cref="CommandFlags.NoScriptCache"/> is what keeps generated-per-call scripts out of it.
         /// </para>
         /// </remarks>
-        internal RespScriptCache ScriptCache { get; } = new();
+        internal RedisScriptCache ScriptCache { get; } = new();
 
         /// <summary>
         /// When this multiplexer is a member of a connection group, the group resolves the effective

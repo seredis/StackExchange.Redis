@@ -73,7 +73,7 @@ namespace StackExchange.Redis
     /// <remarks>
     /// <para>
     /// What a <see cref="RedisScriptAttribute"/> method holds, once, in a static field. It can be used by hand too,
-    /// with <see cref="Scripts.EvaluateAsync{TResult}(RedisScripts, RespScript, ReadOnlySpan{RedisKey}, ReadOnlySpan{RedisValue}, IRespHandler{TResult}, CommandFlags, CancellationToken)"/>.
+    /// with <see cref="Scripts.EvaluateAsync{TResult}(RedisScripts, RedisScript, ReadOnlySpan{RedisKey}, ReadOnlySpan{RedisValue}, IRespHandler{TResult}, CommandFlags, CancellationToken)"/>.
     /// </para>
     /// <para>
     /// Sending one works as <c>Scripts.EvaluateAsync(string, ...)</c> does: <c>EVALSHA</c>, preceded by
@@ -87,7 +87,7 @@ namespace StackExchange.Redis
     /// </para>
     /// </remarks>
     [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
-    public sealed class RespScript
+    public sealed class RedisScript
     {
         /// <summary>Describe a script.</summary>
         /// <param name="script">The Lua script, exactly as it should be sent.</param>
@@ -95,7 +95,7 @@ namespace StackExchange.Redis
         /// What the script does, as a retry category; see <see cref="RedisScriptAttribute.Retry"/>.
         /// <see cref="CommandFlags.None"/> means <see cref="CommandFlags.CommandRetryWriteAccumulating"/>.
         /// </param>
-        public RespScript(string script, CommandFlags retry = CommandFlags.None)
+        public RedisScript(string script, CommandFlags retry = CommandFlags.None)
         {
             Script = script ?? throw new ArgumentNullException(nameof(script));
             Retry = retry switch
@@ -125,13 +125,13 @@ namespace StackExchange.Redis
 
         /// <summary>
         /// The script-cache entry of the first multiplexer to run this script, so its calls skip looking the text up;
-        /// any other multiplexer keeps its entry in its own cache. See <c>RespScriptCache.Find</c>.
+        /// any other multiplexer keeps its entry in its own cache. See <c>RedisScriptCache.Find</c>.
         /// </summary>
         internal object? CachedEntry;
     }
 
     /// <content>
-    /// Sending a <see cref="RespScript"/>: what generated <see cref="RedisScriptAttribute"/> methods call.
+    /// Sending a <see cref="RedisScript"/>: what generated <see cref="RedisScriptAttribute"/> methods call.
     /// </content>
     public static partial class Scripts
     {
@@ -145,14 +145,14 @@ namespace StackExchange.Redis
         /// <param name="flags">Command flags.</param>
         /// <param name="cancellationToken">Cancels the request: one not yet written is never sent; one already written still runs on the server, and its reply is discarded.</param>
         /// <remarks>
-        /// <c>EVALSHA</c>, or <c>EVALSHA_RO</c> when <see cref="RespScript.IsReadOnly"/>, preceded by <c>SCRIPT LOAD</c>
+        /// <c>EVALSHA</c>, or <c>EVALSHA_RO</c> when <see cref="RedisScript.IsReadOnly"/>, preceded by <c>SCRIPT LOAD</c>
         /// when needed: the same path as <c>EvaluateAsync(string, ...)</c>, with a typed reply. The script's
-        /// <see cref="RespScript.Retry"/> category applies unless <paramref name="flags"/> names one.
+        /// <see cref="RedisScript.Retry"/> category applies unless <paramref name="flags"/> names one.
         /// </remarks>
         [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
         public static ValueTask<TResult> EvaluateAsync<TResult>(
             this RedisScripts scripts,
-            RespScript script,
+            RedisScript script,
             ReadOnlySpan<RedisKey> keys,
             ReadOnlySpan<RedisValue> args,
             IRespHandler<TResult> handler,
@@ -175,7 +175,7 @@ namespace StackExchange.Redis
         [Experimental(Experiments.DeclaredScripts, UrlFormat = Experiments.UrlFormat)]
         public static ValueTask ExecuteAsync(
             this RedisScripts scripts,
-            RespScript script,
+            RedisScript script,
             ReadOnlySpan<RedisKey> keys,
             ReadOnlySpan<RedisValue> args,
             CommandFlags flags = CommandFlags.None,

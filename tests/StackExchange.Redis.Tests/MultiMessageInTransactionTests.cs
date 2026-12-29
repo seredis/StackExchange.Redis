@@ -107,7 +107,7 @@ public class MultiMessageInTransactionTests(ITestOutputHelper output, SharedConn
     /// worth not repeating: a map that covers four of five is a map that reads as covering five.
     /// </remarks>
     [Fact]
-    public async Task TheRespScriptPathDegradesTheSameWay()
+    public async Task TheRedisScriptPathDegradesTheSameWay()
     {
         await using var muxer = Create();
         var tran = muxer.GetDatabase().CreateTransaction();
@@ -132,7 +132,7 @@ public class MultiMessageInTransactionTests(ITestOutputHelper output, SharedConn
     /// field and checks that first. Two copies of one rule, and only one of them right.
     /// </remarks>
     [Fact]
-    public async Task TheRespScriptPathWithAnUnknownHashFailsInsideExec()
+    public async Task TheRedisScriptPathWithAnUnknownHashFailsInsideExec()
     {
         await using var muxer = Create();
         var tran = muxer.GetDatabase().CreateTransaction();

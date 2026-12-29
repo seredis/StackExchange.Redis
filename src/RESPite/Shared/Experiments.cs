@@ -79,7 +79,7 @@
 
         /// <summary>
         /// Declared scripts: <c>[RedisScript]</c> on a partial method, the generator that implements it, and the
-        /// <c>RespScript</c> descriptor and send methods the generated code calls.
+        /// <c>RedisScript</c> descriptor and send methods the generated code calls.
         /// </summary>
         /// <remarks>
         /// The declaration is meant to replace <c>LuaScript</c>, <c>LoadedLuaScript</c> and passing script text

@@ -59,7 +59,7 @@ public static partial class Scripts
         bool readOnly,
         IRespHandler<TResult> handler,
         CancellationToken cancellationToken,
-        RespScript? declared = null)
+        RedisScript? declared = null)
     {
         if (script is null) throw new ArgumentNullException(nameof(script));
 

@@ -35,16 +35,16 @@ namespace StackExchange.Redis.Caching
     /// its rendering. A well-behaved application has a handful of scripts.
     /// </para>
     /// </remarks>
-    internal sealed class RespScriptCache
+    internal sealed class RedisScriptCache
     {
         private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
         /// <summary>
-        /// This cache's entries for declared scripts, keyed by the <see cref="RespScript"/> object rather than its text,
+        /// This cache's entries for declared scripts, keyed by the <see cref="RedisScript"/> object rather than its text,
         /// so finding one costs a reference hash however long the script is. Only for scripts whose own slot
-        /// (<see cref="RespScript.CachedEntry"/>) another cache claimed first.
+        /// (<see cref="RedisScript.CachedEntry"/>) another cache claimed first.
         /// </summary>
-        private readonly ConcurrentDictionary<RespScript, Entry> _declared = new(ByReference.Instance);
+        private readonly ConcurrentDictionary<RedisScript, Entry> _declared = new(ByReference.Instance);
 
         /// <summary>The number of scripts whose rendering is held.</summary>
         public int Count => _entries.Count;
@@ -96,9 +96,9 @@ namespace StackExchange.Redis.Caching
 
         /// <summary>
         /// As <see cref="GetPreamble(RespContext, string, out string, out IRespPreambleGate)"/>, for a declared script:
-        /// the entry is kept on the <see cref="RespScript"/>, so a call does not hash and compare the whole text.
+        /// the entry is kept on the <see cref="RedisScript"/>, so a call does not hash and compare the whole text.
         /// </summary>
-        internal RespRequest GetPreamble(RespContext context, RespScript script, out string hash, out IRespPreambleGate gate)
+        internal RespRequest GetPreamble(RespContext context, RedisScript script, out string hash, out IRespPreambleGate gate)
         {
             var entry = Find(context, script);
             hash = entry.Hash;
@@ -120,7 +120,7 @@ namespace StackExchange.Redis.Caching
         /// <c>NOSCRIPT</c> is one multiplexer's business. A forgotten entry is found again by text, once.
         /// </para>
         /// </remarks>
-        private Entry Find(RespContext context, RespScript script)
+        private Entry Find(RespContext context, RedisScript script)
         {
             var claimed = script.CachedEntry as Entry;
             if (claimed is not null && ReferenceEquals(claimed.Owner, this) && !claimed.Forgotten) return claimed;
@@ -214,18 +214,18 @@ namespace StackExchange.Redis.Caching
         }
 
         /// <summary>Reference identity, whatever the type says equality is; for keying by the script object.</summary>
-        private sealed class ByReference : System.Collections.Generic.IEqualityComparer<RespScript>
+        private sealed class ByReference : System.Collections.Generic.IEqualityComparer<RedisScript>
         {
             public static readonly ByReference Instance = new();
 
-            public bool Equals(RespScript? x, RespScript? y) => ReferenceEquals(x, y);
+            public bool Equals(RedisScript? x, RedisScript? y) => ReferenceEquals(x, y);
 
-            public int GetHashCode(RespScript obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+            public int GetHashCode(RedisScript obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
         }
 
-        private sealed class Entry(RespScriptCache owner, string script, string hash, byte[] bytes, int argCount)
+        private sealed class Entry(RedisScriptCache owner, string script, string hash, byte[] bytes, int argCount)
         {
-            internal RespScriptCache Owner { get; } = owner;
+            internal RedisScriptCache Owner { get; } = owner;
 
             internal volatile bool Forgotten;
 
@@ -239,7 +239,7 @@ namespace StackExchange.Redis.Caching
             /// </remarks>
             internal IRespPreambleGate Gate { get; } = new ScriptLoadGate(script, hash);
 
-            /// <summary>The exact size of the rendering; see <see cref="RespScriptCache.Bytes"/>.</summary>
+            /// <summary>The exact size of the rendering; see <see cref="RedisScriptCache.Bytes"/>.</summary>
             internal int Length => bytes.Length;
 
             /// <remarks>

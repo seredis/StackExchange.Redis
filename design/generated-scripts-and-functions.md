@@ -300,7 +300,7 @@ For each method:
 
 - a **static descriptor** holding what is constant: the call id (the SHA1 hex for a script, the function name
   for a function) and the read-only flag; and, for a script only, the rewritten body and a lazily-rendered
-  `SCRIPT LOAD` frame (much as `RespScriptCache` holds one today);
+  `SCRIPT LOAD` frame (much as `RedisScriptCache` holds one today);
 - the **method body**: build `<call> <id> numkeys`, append each key with `AppendFormatted(RedisKey)` and each
   argument with the matching `AppendFormatted` overload, then hand the frame and descriptor to a runtime entry
   point that sends it.
@@ -323,7 +323,7 @@ than from the caller's arguments, which is what #3398 does for `Scripts.Evaluate
 calls, so the generated method never captures its parameters.
 
 **The runtime entry point is new public API**, because generated code lives in the consumer's assembly.
-Something like a public `RespScript` / `RespFunction` descriptor type plus a send method on `RespScripts`, taking
+Something like a public `RedisScript` / `RedisFunction` descriptor type plus a send method on `RedisScripts`, taking
 the descriptor and a builder. It needs to be usable by hand too, rather than `EditorBrowsable(Never)` scaffolding,
 and it is the main API-review surface of this work. It reuses what exists internally: the per-endpoint
 `ScriptLoadGate`, the preamble pairing, `ForReadOnlyScript`, and the frame-based repair.
@@ -542,8 +542,8 @@ are two cases to generalise from, rather than adding a second case to code writt
 
 ## 11. Open questions
 
-1. *(Scripts done in #3574: `RespScript`, `Scripts.EvaluateAsync<T>(RespScript, ..., IRespHandler<T>)` and `ExecuteAsync`, all public and experimental.)* The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
-   `RespScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
+1. *(Scripts done in #3574: `RedisScript`, `Scripts.EvaluateAsync<T>(RedisScript, ..., IRespHandler<T>)` and `ExecuteAsync`, all public and experimental.)* The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
+   `RedisScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
 2. Lists (§4): `params` on a final list parameter?
 3. `RedisResult` as a supported reply type, or `RespResult` only?
 4. *(Unused parameter settled by #3574: an error, SER353; `long` still binds as a number.)* Unused script parameter as error vs warning. And whether `long` / `ulong` parameters should bind as numbers at
