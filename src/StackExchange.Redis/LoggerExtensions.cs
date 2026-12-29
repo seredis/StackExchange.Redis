@@ -681,7 +681,7 @@ internal static partial class LoggerExtensions
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        EventId = 149,
+        EventId = 151,
         Message = "{Server}: Auto-configured (HELLO) pub/sub can share the interactive connection: {Allowed}")]
     internal static partial void LogInformationAutoConfiguredHelloSubscriptionSharing(this ILogger logger, ServerEndPointLogValue server, bool allowed);
 
