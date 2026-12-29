@@ -139,7 +139,7 @@ namespace StackExchange.Redis
                 throw new RedisConnectionException(
                     ConnectionFailureType.UnableToConnect,
                     CommandFlags.None,
-                    $"The connection attempt to {Format.ToString(endpoint)} for a lease did not complete within {config.ConnectTimeout}ms.",
+                    $"The connection attempt for a lease did not complete in time (endpoint: {Format.ToString(endpoint)}, timeout: {config.ConnectTimeout}ms).",
                     null,
                     CommandStatus.WaitingToBeSent);
             }

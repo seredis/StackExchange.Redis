@@ -2851,7 +2851,7 @@ namespace StackExchange.Redis
             cancel.Cancel();
             Abandon(pending, cancel);
             throw new TimeoutException(
-                $"The connection attempt to {(_endpoint is null ? "the endpoint" : Format.ToString(_endpoint))} did not complete within {timeoutMilliseconds}ms.");
+                $"The connection attempt did not complete in time (endpoint: {(_endpoint is null ? "unknown" : Format.ToString(_endpoint))}, timeout: {timeoutMilliseconds}ms).");
 
             static void Abandon(Task<RespConnection> pending, CancellationTokenSource cancel)
                 => _ = pending.ContinueWith(
@@ -3052,7 +3052,7 @@ namespace StackExchange.Redis
                 : new RedisConnectionException(
                     ConnectionFailureType.UnableToConnect,
                     CommandFlags.CommandRetryAlways,
-                    $"It was not possible to connect to the redis server(s): {Format.ToString(_endpoint)}. {ex.Message}",
+                    $"It was not possible to connect to the redis server(s) (endpoint: {Format.ToString(_endpoint)}). {ex.Message}",
                     ex,
                     CommandStatus.WaitingToBeSent);
 
