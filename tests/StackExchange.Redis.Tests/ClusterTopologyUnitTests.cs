@@ -322,6 +322,36 @@ public class ClusterTopologyUnitTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task SlotLessNodesSurviveRepeatedRefreshes()
+    {
+        // a node serving no slots is absent from CLUSTER SLOTS on every refresh, but CLUSTER NODES still lists
+        // it: it is a member, not a departed node, so pruning must not retire it once the absence threshold
+        // passes (it used to, after three refreshes)
+        using var server = CreateServer(log, announceHostname: false);
+        var idle = server.AddEmptyNode(); // no slots
+
+        await using var conn = await server.ConnectAsync(defaultOnly: true);
+        var mux = (ConnectionMultiplexer)conn;
+        for (int i = 0; i < 5; i++)
+        {
+            await mux.ConfigureAsync();
+        }
+
+        Assert.NotNull(mux.TryResolveServerEndPoint(idle));
+        Assert.Contains(idle, conn.GetEndPoints());
+
+        var api = conn.GetServer(idle);
+        await api.PingAsync();
+        for (int i = 0; i < 5; i++)
+        {
+            await mux.ConfigureAsync();
+        }
+
+        Assert.NotNull(mux.TryResolveServerEndPoint(idle));
+        await api.PingAsync();
+    }
+
+    [Fact]
     public async Task SlotServingNodesAreConnectedEagerly()
     {
         // the counterpart: a node that owns slots is in the SLOTS view and so is connected as before
