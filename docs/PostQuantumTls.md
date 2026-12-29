@@ -58,8 +58,7 @@ on (`PostQuantumTlsTests`).
 ## What to do
 
 - **Don't pin TLS 1.2.** Leave `SslProtocols` (`sslProtocols=`) unset, which lets the platform choose, or include TLS
-  1.3. A connection that negotiates TLS 1.2 is logged at information level, saying that its key exchange can't be
-  post-quantum.
+  1.3.
 - **On Windows, enable the hybrid groups** as described above, if your security policy calls for it. It is a
   machine-wide setting, so it affects every SChannel client on the machine, not just this library.
 - **On Linux, use OpenSSL 3.5 or later.** That usually means the base image or distribution: for example Alpine 3.22+,

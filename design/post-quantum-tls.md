@@ -24,8 +24,11 @@ the negotiated one. What we can do:
 
 - Not prevent it: don't pin TLS 1.2. `SslProtocols` that excludes TLS 1.3 rules out a post-quantum exchange; the
   docs for `sslProtocols` say so.
-- Log it: a connection that negotiates below TLS 1.3 is logged (`LogInformationTlsNotPostQuantum`, event 151) as
-  unable to be post-quantum. Above that, we can't tell which group was used.
+- Not log it (yet): we can't tell which group a TLS 1.3 connection used. A "below TLS 1.3, so not post-quantum"
+  line was tried and dropped. What it reported was true, but it missed most of the cases that matter: a TLS 1.3
+  connection with a classical key exchange (the common case today, on Windows defaults and OpenSSL < 3.5) wasn't
+  reported, so anyone counting the line would undercount non-post-quantum connections badly. Logging waits for
+  #132239, when the group itself can be reported.
 - Describe failures as TLS failures: a handshake failure (for example no group in common) used to be reported as
   "check that passwords ... are configured correctly". It is now worded as a TLS problem (#3593; v3: #3594).
 
@@ -63,7 +66,7 @@ Redis services; and without an API to read the group, we couldn't even enforce i
 
 | Runtime issue | What it would let us do |
 |---|---|
-| [dotnet/runtime#132239](https://github.com/dotnet/runtime/issues/132239) (read the negotiated group; proposed for 12.0, prototype in draft PR #139504) | Log the group on connect, replacing the TLS-1.2-only log line with "post-quantum: yes/no"; optionally expose it on the connection's diagnostics. |
+| [dotnet/runtime#132239](https://github.com/dotnet/runtime/issues/132239) (read the negotiated group; proposed for 12.0, prototype in draft PR #139504) | Log the negotiated group on connect, which reports every connection rather than only those below TLS 1.3; optionally expose it on the connection's diagnostics. |
 | [dotnet/runtime#139970](https://github.com/dotnet/runtime/issues/139970) (choose groups on `Ssl*AuthenticationOptions`) | A configuration option to prefer or require hybrid groups per connection, instead of machine-wide OS settings. |
 | [dotnet/runtime#139971](https://github.com/dotnet/runtime/issues/139971) (expose the TLS alert behind a handshake failure) | Say "no key-exchange group in common" (or "certificate rejected") precisely in the connect error, instead of the generic TLS wording from #3593. |
 | [dotnet/runtime#139972](https://github.com/dotnet/runtime/issues/139972) (group, resumption and HelloRetryRequest on handshake telemetry) | Nothing in the library: operators get fleet-wide numbers from the runtime's own Activity/EventSource. |
@@ -90,6 +93,5 @@ wanted.
 
 ## Backport
 
-The only client change so far is a log line (#3591) and the handshake-failure wording (#3593, ported to v3 as
-#3594). 3.x uses the same `SslStream` path, so its post-quantum behaviour is identical; the docs apply to 3.x as
-written.
+The only client change so far is the handshake-failure wording (#3593, ported to v3 as #3594). 3.x uses the
+same `SslStream` path, so its post-quantum behaviour is identical; the docs apply to 3.x as written.

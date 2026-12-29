@@ -1,11 +1,7 @@
 ﻿using System;
-using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
-using System.Security.Authentication;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
-using StackExchange.Redis.Configuration;
 using StackExchange.Redis.Tests.Helpers;
 using Xunit;
 
@@ -19,14 +15,6 @@ namespace StackExchange.Redis.Tests;
 /// </summary>
 public class PostQuantumTlsTests(ITestOutputHelper output) : TestBase(output)
 {
-    [Theory]
-    [InlineData(SslProtocols.Tls12, true)]
-    [InlineData((SslProtocols)0x300, true)] // Tls11, obsolete
-    [InlineData((SslProtocols)0x3000, false)] // Tls13, not declared on every target
-    [InlineData(SslProtocols.None, false)]
-    public void BelowTls13IsDetectedByValue(SslProtocols negotiated, bool expected)
-        => Assert.Equal(expected, RespTransportFactory.IsBelowTls13(negotiated));
-
     [Fact]
     public async Task HybridOnlyServerConnectsWherePlatformOffersHybridKeyExchange()
     {
@@ -50,31 +38,7 @@ public class PostQuantumTlsTests(ITestOutputHelper output) : TestBase(output)
         }
     }
 
-    [Fact]
-    public async Task Tls12IsLoggedAsNotPostQuantum()
-    {
-        var server = TestConfig.Current.SslServer;
-        Skip.IfNoConfig(nameof(TestConfig.Config.SslServer), server);
-        await SkipUnlessListeningAsync(server!, TestConfig.Current.SslPort);
-
-        var logger = new CapturingLogger();
-        var config = TlsConfig(TestConfig.Current.SslServerAndPort, SslProtocols.Tls12);
-        config.LoggerFactory = logger;
-        try
-        {
-            await using var conn = await ConnectionMultiplexer.ConnectAsync(config, Writer);
-            await conn.GetDatabase().PingAsync();
-        }
-        catch (RedisConnectionException ex)
-        {
-            Assert.Skip("TLS 1.2 is not available to this client: " + ex.Message);
-        }
-        // once per connection: interactive and subscription
-        Assert.NotEmpty(logger.Matching("cannot be post-quantum"));
-        Assert.All(logger.Matching("cannot be post-quantum"), line => Assert.Contains("Tls12", line));
-    }
-
-    private static ConfigurationOptions TlsConfig(string endpoint, SslProtocols? protocols = null)
+    private static ConfigurationOptions TlsConfig(string endpoint)
     {
         var config = new ConfigurationOptions
         {
@@ -84,7 +48,6 @@ public class PostQuantumTlsTests(ITestOutputHelper output) : TestBase(output)
             ConnectTimeout = 5000,
             Ssl = true,
         };
-        if (protocols is { } p) config.SslProtocols = p;
         // the test certificates are self-signed; what is under test here is the key exchange, not the chain
         config.CertificateValidation += static (_, _, _, _) => true;
         return config;
