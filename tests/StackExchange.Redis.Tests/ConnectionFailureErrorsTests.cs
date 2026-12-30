@@ -56,6 +56,35 @@ public class ConnectionFailureErrorsTests(ITestOutputHelper output) : TestBase(o
         await Task.Delay(1000).ForAwait();
     }
 
+    // a failed TLS handshake is not a password problem, and the message no longer says to check passwords
+    [Fact]
+    public async Task ATlsHandshakeFailureIsDescribedAsTls()
+    {
+        Skip.IfNoConfig(nameof(TestConfig.Config.SslServer), TestConfig.Current.SslServer);
+        if (!TestConfig.IsServerRunning(TestConfig.Current.SslServer, TestConfig.Current.SslPort))
+        {
+            Assert.Skip($"TLS server not running at {TestConfig.Current.SslServerAndPort}");
+        }
+
+        var options = new ConfigurationOptions
+        {
+            EndPoints = { TestConfig.Current.SslServerAndPort },
+            Ssl = true,
+            AbortOnConnectFail = true,
+            ConnectRetry = 0,
+        };
+        options.CertificateValidation += static (_, _, _, _) => false; // reject the server: a handshake failure
+
+        var ex = await Assert.ThrowsAsync<RedisConnectionException>(async () =>
+        {
+            await using var conn = await ConnectionMultiplexer.ConnectAsync(options, Writer);
+        });
+        Log($"Exception ({ex.FailureType}): {ex.Message}");
+        Assert.Equal(ConnectionFailureType.AuthenticationFailure, ex.FailureType);
+        Assert.StartsWith("It was not possible to connect to the redis server(s). The TLS handshake failed; ", ex.Message);
+        Assert.DoesNotContain("password", ex.Message);
+    }
+
     [Fact]
     public async Task AuthenticationFailureError()
     {

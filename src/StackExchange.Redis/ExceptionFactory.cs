@@ -485,7 +485,13 @@ namespace StackExchange.Redis
                 if (muxer.AuthException is Exception aex)
                 {
                     failureType = ConnectionFailureType.AuthenticationFailure;
-                    sb.Append(" There was an authentication failure; check that passwords (or client certificates) are configured correctly: (").Append(aex.GetType().Name).Append(") ").Append(aex.Message);
+                    // an AuthenticationException is the TLS handshake failing, not the password: certificates, or no
+                    // TLS version, cipher suite or key-exchange group in common (a server that requires a post-quantum
+                    // group the client's platform does not offer fails here, with nothing about passwords involved)
+                    sb.Append(aex is AuthenticationException
+                        ? " The TLS handshake failed; check the server's certificate (and any client certificate), and that the client and server have a TLS version, cipher suite and key-exchange group in common: ("
+                        : " There was an authentication failure; check that passwords (or client certificates) are configured correctly: (")
+                        .Append(aex.GetType().Name).Append(") ").Append(aex.Message);
                     inner = aex;
                     if (aex is AuthenticationException && aex.InnerException is Exception iaex)
                     {
