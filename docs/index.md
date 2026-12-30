@@ -34,6 +34,7 @@ Documentation
 
 - [Server](Server) - running a redis server
 - [Authentication](Authentication) - connecting to a Redis server with user authentication
+- [Post-quantum TLS](PostQuantumTls) - protecting recorded traffic against future decryption, and where that is available
 - [Basic Usage](Basics) - getting started and basic usage
 - [What's new in 4.0](WhatsNew) - the 3.x and 4.0 changes, grouped by what they are for
 - [Upgrading to 4.0](Upgrading) - nothing has to change; why, and how, to move to the command groups anyway, and what to check

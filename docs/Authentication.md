@@ -42,6 +42,9 @@ Alternatively, in advanced scenarios: to provide your own custom server validati
 can be used; this uses the normal [`RemoteCertificateValidationCallback`](https://learn.microsoft.com/dotnet/api/system.net.security.remotecertificatevalidationcallback)
 API.
 
+Whether the connection's key exchange is post-quantum is decided by the platform, not by these options; see
+[Post-quantum TLS](PostQuantumTls).
+
 ## Usernames and Passwords
 
 Usernames and passwords can be specified with the `user` and `password` tokens, respectively:
