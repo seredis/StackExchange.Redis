@@ -553,6 +553,22 @@ namespace StackExchange.Redis
             return await connected.ForAwait();
         }
 
+        private async Task<string> ThenTheSubscriptionLegIfRequired(Task<string> connected, ServerEndPoint server)
+        {
+            var result = await connected.ForAwait();
+            if (server.RequiresEagerSubscriptionConnection)
+            {
+                try
+                {
+                    await Connections.SubscriptionConnectedAsync(server.EndPoint).ForAwait();
+                }
+                catch
+                {
+                }
+            }
+            return result;
+        }
+
         private static async Task<bool> WaitAllIgnoreErrorsAsync(string name, Task[] tasks, int timeoutMilliseconds, ILogger? log, [CallerMemberName] string? caller = null, [CallerLineNumber] int callerLineNumber = 0)
         {
             _ = tasks ?? throw new ArgumentNullException(nameof(tasks));
@@ -2117,9 +2133,16 @@ namespace StackExchange.Redis
                             // single-leg meaning - reconnect consumers want the interactive leg, and gating them
                             // re-times subscription re-placement against one-shot publishes (Resp3DowngradeTests) -
                             // and only this connect wait broadens.
+                            //
+                            // ...and when sharing is left to the server (SubscriptionSharing.Auto) and its HELLO hasn't
+                            // answered yet, nothing is known: ActivateServer expected to share and dialled nothing, and
+                            // if HELLO then names a server that can't share, the handshake dials the leg itself. So ask
+                            // again once the interactive leg is up, and wait for that dial too.
                             available[i] = server.RequiresEagerSubscriptionConnection
                                 ? AlsoAwaitingTheSubscriptionLeg(connected, Connections.SubscriptionConnectedAsync(server.EndPoint))
-                                : connected;
+                                : RawConfig.SubscriptionSharing == SubscriptionSharing.Auto && server.ServerAllowsSharedSubscriptions is null
+                                    ? ThenTheSubscriptionLegIfRequired(connected, server)
+                                    : connected;
                         }
 
                         // One topology read per pass, by the core that owns the connections - replacing the
