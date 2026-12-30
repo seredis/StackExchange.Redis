@@ -94,7 +94,7 @@ namespace StackExchange.Redis
         /// <see cref="CommandFlags.NoScriptCache"/> is what keeps generated-per-call scripts out of it.
         /// </para>
         /// </remarks>
-        internal RespScriptCache ScriptCache { get; } = new();
+        internal RedisScriptCache ScriptCache { get; } = new();
 
         /// <summary>
         /// When this multiplexer is a member of a connection group, the group resolves the effective
@@ -3055,6 +3055,9 @@ namespace StackExchange.Redis
             }
             DisposeAndClearServers();
 
+            // ...and let go of declared scripts: one may still hold this multiplexer's entry, from a static field
+            ScriptCache.Retire();
+
             // the core's connections are its own; nothing above closes them
             Interlocked.Exchange(ref _newCore, null)?.DisposeAsync().AsTask().ObserveErrors();
 
@@ -3095,6 +3098,9 @@ namespace StackExchange.Redis
             }
 
             DisposeAndClearServers();
+
+            // ...and let go of declared scripts: one may still hold this multiplexer's entry, from a static field
+            ScriptCache.Retire();
 
             // the core's connections are its own; nothing above closes them. Also missing here, which left
             // an asynchronously-disposed multiplexer holding its sockets open.

@@ -224,7 +224,7 @@ public class RespSurfaceScriptsTests
     public async Task TheBodyIsRenderedOnce()
     {
         var executor = new PairingExecutor("+OK\r\n", "$3\r\nabc\r\n");
-        var registry = new RespScriptCache();
+        var registry = new RedisScriptCache();
         var ctx = new RespDatabaseContext(new RespContext().WithExecutor(executor).WithScriptCache(registry));
 
         for (var i = 0; i < 5; i++)
@@ -263,7 +263,7 @@ public class RespSurfaceScriptsTests
     public async Task TheCachedRenderingIsExactlySized()
     {
         var executor = new PairingExecutor("+OK\r\n", "$3\r\nabc\r\n");
-        var registry = new RespScriptCache();
+        var registry = new RedisScriptCache();
         var ctx = new RespDatabaseContext(new RespContext().WithExecutor(executor).WithScriptCache(registry));
 
         (await ctx.Scripts.EvaluateAsync(Script)).Dispose();
@@ -287,7 +287,7 @@ public class RespSurfaceScriptsTests
     public async Task NoScriptCacheSendsEvalAndIsNotRetained()
     {
         var executor = new PairingExecutor("$3\r\nabc\r\n");
-        var registry = new RespScriptCache();
+        var registry = new RedisScriptCache();
         var ctx = new RespDatabaseContext(new RespContext().WithExecutor(executor).WithScriptCache(registry));
 
         (await ctx.Scripts.EvaluateAsync(Script, [(RedisKey)"k"], flags: CommandFlags.NoScriptCache)).Dispose();

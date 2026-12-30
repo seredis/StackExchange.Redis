@@ -24,7 +24,7 @@ namespace StackExchange.Redis.Tests;
 /// <c>ServerEndPoint</c>, which is the only part that can go stale.
 /// </para>
 /// </remarks>
-public class RespScriptCacheWiringTests(ITestOutputHelper log)
+public class RedisScriptCacheWiringTests(ITestOutputHelper log)
 {
     private async Task<(InProcessTestServer Server, ConnectionMultiplexer Muxer)> ConnectAsync()
     {

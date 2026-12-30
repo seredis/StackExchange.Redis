@@ -92,11 +92,11 @@ at most, and needs nothing from the binding layer.
 
 ```csharp
 // a script: provisioned by its body, called by its hash
-[RedisScript("<lua>", ReadOnly = true)]
+[RedisScript("<lua>", Retry = CommandFlags.CommandRetryReadOnly)]
 public static partial ValueTask<long> CountAsync(this SomeContext ctx, RedisKey key, CancellationToken cancellationToken = default);
 
 // a function: an opaque name, deployed by someone else; no body
-[RedisFunction("count", ReadOnly = true)]
+[RedisFunction("count", Retry = CommandFlags.CommandRetryReadOnly)]
 public static partial ValueTask<long> CountFnAsync(this SomeContext ctx, RedisKey key, long max, CancellationToken cancellationToken = default);
 ```
 
@@ -109,18 +109,22 @@ public static partial ValueTask<long> CountFnAsync(this SomeContext ctx, RedisKe
   convention, but always passed through internally.
 - **`CommandFlags` and `CancellationToken` parameters are recognised by type, not bound.** At most one of each, last,
   in the usual order. They never become `KEYS`/`ARGV` entries and are exempt from the "unused parameter" check (§4).
-  Replica flags (`PreferReplica`, `DemandReplica`) need a read-only declaration: a build error when the flags are a
-  constant, and the usual refusal when they aren't (a non-read-only script can't go to a replica).
+  Replica flags (`PreferReplica`, `DemandReplica`) need a read-only declaration (below): a non-read-only script
+  can't go to a replica, and is refused as usual.
 - **The reply handler is chosen by the return type** (§5), or named on the attribute,
   `[RedisScript("<lua>", Handler = typeof(MyHandler))]`, where `MyHandler` implements `IRespHandler<T>` for the
   method's `ValueTask<T>`. A mismatched `T` is a build error. The handler is not a parameter: it is fixed by the
   declaration, like the body.
-- **Read-only** is a named argument on the attribute (`ReadOnly = true`), not
-  `System.ComponentModel.ReadOnlyAttribute`, which is about designers and property grids. It selects
-  `EVALSHA_RO` / `FCALL_RO` and the read-only retry category, exactly as `Scripts.EvaluateReadOnlyAsync` does
-  today (including the command-map fallback in `ForReadOnlyScript`). For a function it is a promise the server
-  checks: `FCALL_RO` against a function deployed without `no-writes` fails with an explicit error (§7), so a wrong
-  promise is caught, not acted on.
+- **What it does is a retry category** on the attribute (`Retry = CommandFlags.CommandRetry...`), rather than a
+  `ReadOnly` flag. Read-only is one rung of it: `CommandRetryReadOnly` selects `EVALSHA_RO` / `FCALL_RO`, exactly
+  as `Scripts.EvaluateReadOnlyAsync` does today (including the command-map fallback in `ForReadOnlyScript`). The
+  write rungs say what a retry policy may replay: `WriteChecked`, `WriteLastWins`, `WriteAccumulating` (the default,
+  as for `EVAL`) or `Never`. The generated method applies it with `flags.WithRetryCategory(...)`, so a caller's own
+  category still wins. The build accepts exactly one of those five, with no other flags; `Always`, `Connection`
+  and `ServerAdmin` promise more than a script can. Rungs are values, not bits, so a combination that happens to
+  equal a valid rung (`ReadOnly | WriteChecked` is `WriteChecked`) can't be told apart. For a function, read-only
+  is a promise the server checks: `FCALL_RO` against a function deployed without `no-writes` fails with an explicit
+  error (§7), so a wrong promise is caught, not acted on.
 
 ## 4. Binding
 
@@ -296,7 +300,7 @@ For each method:
 
 - a **static descriptor** holding what is constant: the call id (the SHA1 hex for a script, the function name
   for a function) and the read-only flag; and, for a script only, the rewritten body and a lazily-rendered
-  `SCRIPT LOAD` frame (much as `RespScriptCache` holds one today);
+  `SCRIPT LOAD` frame (much as `RedisScriptCache` holds one today);
 - the **method body**: build `<call> <id> numkeys`, append each key with `AppendFormatted(RedisKey)` and each
   argument with the matching `AppendFormatted` overload, then hand the frame and descriptor to a runtime entry
   point that sends it.
@@ -319,7 +323,7 @@ than from the caller's arguments, which is what #3398 does for `Scripts.Evaluate
 calls, so the generated method never captures its parameters.
 
 **The runtime entry point is new public API**, because generated code lives in the consumer's assembly.
-Something like a public `RespScript` / `RespFunction` descriptor type plus a send method on `RespScripts`, taking
+Something like a public `RedisScript` / `RedisFunction` descriptor type plus a send method on `RedisScripts`, taking
 the descriptor and a builder. It needs to be usable by hand too, rather than `EditorBrowsable(Never)` scaffolding,
 and it is the main API-review surface of this work. It reuses what exists internally: the per-endpoint
 `ScriptLoadGate`, the preamble pairing, `ForReadOnlyScript`, and the frame-based repair.
@@ -538,8 +542,8 @@ are two cases to generalise from, rather than adding a second case to code writt
 
 ## 11. Open questions
 
-1. *(Scripts done in #3574: `RespScript`, `Scripts.EvaluateAsync<T>(RespScript, ..., IRespHandler<T>)` and `ExecuteAsync`, all public and experimental.)* The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
-   `RespScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
+1. *(Scripts done in #3574: `RedisScript`, `Scripts.EvaluateAsync<T>(RedisScript, ..., IRespHandler<T>)` and `ExecuteAsync`, all public and experimental.)* The public runtime surface (§5): shape and naming of the descriptor types and the send method. Should
+   `RedisScript` also be a supported way to call a script by hand, and is there a hand-callable `FCALL` too?
 2. Lists (§4): `params` on a final list parameter?
 3. `RedisResult` as a supported reply type, or `RespResult` only?
 4. *(Unused parameter settled by #3574: an error, SER353; `long` still binds as a number.)* Unused script parameter as error vs warning. And whether `long` / `ulong` parameters should bind as numbers at

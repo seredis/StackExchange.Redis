@@ -139,7 +139,7 @@ public class RespSurfaceTests
     public void ACacheCanBeTurnedOffWithoutLosingTheRestOfTheChain()
     {
         using var cache = new RespClientCache(new CacheOptions { Admission = CacheAdmission.OnFirstMiss });
-        var scripts = new RespScriptCache();
+        var scripts = new RedisScriptCache();
         var probe = new Marker();
 
         var ctx = new RespContext()

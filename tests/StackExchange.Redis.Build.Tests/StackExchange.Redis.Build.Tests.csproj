@@ -6,6 +6,8 @@
          VSTest adapter packages (Microsoft.NET.Test.Sdk, xunit.runner.visualstudio) are no longer referenced -->
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     <Nullable>enable</Nullable>
+    <!-- signed so the analyzer project's InternalsVisibleTo (which carries the repo key) admits it -->
+    <SignAssembly>true</SignAssembly>
     <!-- the analyzer test harness needs a newer Roslyn than the shipped analyzer targets; see
          Directory.Packages.props. Testing at the shipped floor is not achievable, and is accepted. -->
     <NoWarn>$(NoWarn);NU1608;NU1701</NoWarn>
@@ -21,6 +23,11 @@
     <!-- the analyzer resolves StackExchange.Redis.Condition by metadata name, so the test compilation must
          actually reference the library; without this every test would pass by finding nothing -->
     <ProjectReference Include="..\..\src\StackExchange.Redis\StackExchange.Redis.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Lua scripts and their luac-derived free names; see LuaFreeNames and eng/lua-oracle.cs -->
+    <None Include="LuaCorpus\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

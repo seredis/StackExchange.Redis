@@ -14,7 +14,7 @@
          features, geo-redundant failover, maintenance notifications, and the interpolated writer, no longer
          experimental); IDs reserved, see Experiments.cs.
          SER101 is deliberately absent: hand-written RespFragment is meant to be seen at every call site. -->
-    <NoWarn>$(NoWarn);NU5105;NU1507;SER004;SER005;SER009;SER102;SER104</NoWarn>
+    <NoWarn>$(NoWarn);NU5105;NU1507;SER004;SER005;SER009;SER102;SER104;SER105</NoWarn>
     <PackageReleaseNotes>https://github.com/seredis/StackExchange.Redis/releases</PackageReleaseNotes>
     <PackageProjectUrl>https://seredis.dev/</PackageProjectUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -49,7 +49,7 @@
   
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Build' and '$(MSBuildProjectName)' != 'StackExchange.Redis.Build' and '$(MSBuildProjectName)' != 'docker' and '$(MSBuildProjectName)' != 'docs' and '$(MSBuildProjectName)' != '.github'">
     <!-- for everything except the build-tools project itself and the Build.csproj wrapper: use the build project as an analyzer -->
-    <ProjectReference Include="..\..\eng\StackExchange.Redis.Build\StackExchange.Redis.Build.csproj"
+    <ProjectReference Include="$(MSBuildThisFileDirectory)eng\StackExchange.Redis.Build\StackExchange.Redis.Build.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

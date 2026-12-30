@@ -955,6 +955,22 @@ static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetCommandAndK
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetKey(this StackExchange.Redis.Profiling.IProfiledCommand! command, out StackExchange.Redis.RedisKey key) -> bool
 static StackExchange.Redis.Profiling.ProfiledCommandExtensions.TryGetScript(this StackExchange.Redis.Profiling.IProfiledCommand! command, out string? script) -> bool
 StackExchange.Redis.ConnectionFailureType.PrimaryDemoted = 14 -> StackExchange.Redis.ConnectionFailureType
+[SER105]StackExchange.Redis.RedisScriptAttribute
+[SER105]StackExchange.Redis.RedisScriptAttribute.Handler.get -> System.Type?
+[SER105]StackExchange.Redis.RedisScriptAttribute.Handler.set -> void
+[SER105]StackExchange.Redis.RedisScriptAttribute.Retry.get -> StackExchange.Redis.CommandFlags
+[SER105]StackExchange.Redis.RedisScriptAttribute.Retry.set -> void
+[SER105]StackExchange.Redis.RedisScriptAttribute.RedisScriptAttribute(string! script) -> void
+[SER105]StackExchange.Redis.RedisScriptAttribute.Script.get -> string!
+[SER105]StackExchange.Redis.RedisScript
+[SER105]StackExchange.Redis.RedisScript.Hash.get -> string!
+[SER105]StackExchange.Redis.RedisScript.IsReadOnly.get -> bool
+[SER105]StackExchange.Redis.RedisScript.RedisScript(string! script, StackExchange.Redis.CommandFlags retry = StackExchange.Redis.CommandFlags.None) -> void
+[SER105]StackExchange.Redis.RedisScript.Retry.get -> StackExchange.Redis.CommandFlags
+[SER105]StackExchange.Redis.RedisScript.Script.get -> string!
+[SER105]override StackExchange.Redis.RedisScript.ToString() -> string!
+[SER105]static StackExchange.Redis.Scripts.EvaluateAsync<TResult>(this StackExchange.Redis.RedisScripts scripts, StackExchange.Redis.RedisScript! script, System.ReadOnlySpan<StackExchange.Redis.RedisKey> keys, System.ReadOnlySpan<StackExchange.Redis.RedisValue> args, StackExchange.Redis.Protocol.IRespHandler<TResult>! handler, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResult>
+[SER105]static StackExchange.Redis.Scripts.ExecuteAsync(this StackExchange.Redis.RedisScripts scripts, StackExchange.Redis.RedisScript! script, System.ReadOnlySpan<StackExchange.Redis.RedisKey> keys, System.ReadOnlySpan<StackExchange.Redis.RedisValue> args, StackExchange.Redis.CommandFlags flags = StackExchange.Redis.CommandFlags.None, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 StackExchange.Redis.ConfigurationOptions.ConnectMode.get -> StackExchange.Redis.ConnectMode
 StackExchange.Redis.ConfigurationOptions.ConnectMode.set -> void
 StackExchange.Redis.ConnectMode

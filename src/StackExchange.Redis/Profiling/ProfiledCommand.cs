@@ -110,7 +110,7 @@ namespace StackExchange.Redis.Profiling
         /// <param name="request">The request as rendered.</param>
         /// <param name="keyMarks">Which of its arguments are keys, relative to its start.</param>
         /// <param name="scripts">Where an EVALSHA's script text can be found.</param>
-        public void SetRequest(RedisCommand command, ReadOnlySpan<byte> request, ulong keyMarks, Caching.RespScriptCache? scripts)
+        public void SetRequest(RedisCommand command, ReadOnlySpan<byte> request, ulong keyMarks, Caching.RedisScriptCache? scripts)
             => Message = StackExchange.Redis.Message.Capture(command, request, keyMarks, scripts);
 
         /// <summary>For a re-send: the same request as the record it follows.</summary>

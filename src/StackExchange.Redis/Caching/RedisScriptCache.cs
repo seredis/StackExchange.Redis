@@ -35,15 +35,27 @@ namespace StackExchange.Redis.Caching
     /// its rendering. A well-behaved application has a handful of scripts.
     /// </para>
     /// </remarks>
-    internal sealed class RespScriptCache
+    internal sealed class RedisScriptCache
     {
         private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// This cache's entries for declared scripts, keyed by the <see cref="RedisScript"/> object rather than its text,
+        /// so finding one costs a reference hash however long the script is. Only for scripts whose own slot
+        /// (<see cref="RedisScript.CachedEntry"/>) another cache claimed first.
+        /// </summary>
+        private readonly ConcurrentDictionary<RedisScript, Entry> _declared = new(ByReference.Instance);
 
         /// <summary>The number of scripts whose rendering is held.</summary>
         public int Count => _entries.Count;
 
         /// <summary>Scripts rendered for the first time; compare with <see cref="Count"/> to see churn.</summary>
         public long Rendered => Volatile.Read(ref _rendered);
+
+        /// <summary>Lookups by script text: every call of the text API, and the first call of a declared script.</summary>
+        public long TextLookups => Volatile.Read(ref _textLookups);
+
+        private long _textLookups;
 
         /// <summary>
         /// The bytes held by cached renderings - exactly, because the arrays are exactly sized.
@@ -76,6 +88,74 @@ namespace StackExchange.Redis.Caching
         /// <returns>A request over the cached bytes; it owns nothing poolable, so disposing it is a no-op.</returns>
         internal RespRequest GetPreamble(RespContext context, string script, out string hash, out IRespPreambleGate gate)
         {
+            var entry = GetEntry(context, script);
+            hash = entry.Hash;
+            gate = entry.Gate;
+            return entry.AsRequest();
+        }
+
+        /// <summary>
+        /// As <see cref="GetPreamble(RespContext, string, out string, out IRespPreambleGate)"/>, for a declared script:
+        /// the entry is kept on the <see cref="RedisScript"/>, so a call does not hash and compare the whole text.
+        /// </summary>
+        internal RespRequest GetPreamble(RespContext context, RedisScript script, out string hash, out IRespPreambleGate gate)
+        {
+            var entry = Find(context, script);
+            hash = entry.Hash;
+            gate = entry.Gate;
+            return entry.AsRequest();
+        }
+
+        /// <summary>This cache's entry for a declared script, without hashing its text after the first call.</summary>
+        /// <remarks>
+        /// <para>
+        /// <b>Two levels, so that multiplexers sharing a script don't take turns.</b> The script's own slot holds the
+        /// entry of whichever cache claimed it first, and that cache finds it with a field read. It is not replaced
+        /// while its entry is live: replacing it on every miss meant two multiplexers calling alternately - the members
+        /// of a connection group - each missed every time and fell back to the text. Every other cache keeps its entry
+        /// in <see cref="_declared"/>, keyed by the script object.
+        /// </para>
+        /// <para>
+        /// The entries are per cache, not shared: the rendering depends on the command map, and being forgotten after a
+        /// <c>NOSCRIPT</c> is one multiplexer's business. A forgotten entry is found again by text, once.
+        /// </para>
+        /// </remarks>
+        private Entry Find(RespContext context, RedisScript script)
+        {
+            var claimed = script.CachedEntry as Entry;
+            if (claimed is not null && ReferenceEquals(claimed.Owner, this) && !claimed.Forgotten) return claimed;
+
+            if (!_declared.TryGetValue(script, out var entry) || entry.Forgotten)
+            {
+                entry = GetEntry(context, script.Script);
+                _declared[script] = entry;
+            }
+
+            // the slot is free if nobody holds it, or its holder's entry is forgotten (or its multiplexer has gone,
+            // which forgets them all); a lost race just leaves this cache on the second level
+            if (claimed is null || claimed.Forgotten)
+            {
+                Interlocked.CompareExchange(ref script.CachedEntry, entry, claimed);
+            }
+
+            return entry;
+        }
+
+        /// <summary>Forget every entry, because the multiplexer has been disposed.</summary>
+        /// <remarks>
+        /// A declared script lives in a static field, so its slot would otherwise keep this cache, and everything it
+        /// rendered, alive for the life of the process; forgotten, the slot is free for the next cache to claim.
+        /// </remarks>
+        internal void Retire()
+        {
+            foreach (var pair in _entries) pair.Value.Forgotten = true;
+            _entries.Clear();
+            _declared.Clear();
+        }
+
+        private Entry GetEntry(RespContext context, string script)
+        {
+            Interlocked.Increment(ref _textLookups);
             if (!_entries.TryGetValue(script, out var entry))
             {
                 entry = Render(context, script);
@@ -85,9 +165,7 @@ namespace StackExchange.Redis.Caching
                 entry = _entries.GetOrAdd(script, entry);
             }
 
-            hash = entry.Hash;
-            gate = entry.Gate;
-            return entry.AsRequest();
+            return entry;
         }
 
         /// <summary>Drop a script's cached rendering, after the server proved the belief wrong.</summary>
@@ -97,7 +175,11 @@ namespace StackExchange.Redis.Caching
         /// a failover to a node that never saw the load. Keeping the entry would have the next caller trust
         /// the same disproved record; dropping it makes them re-load, which is the safe direction and cheap.
         /// </remarks>
-        internal void Forget(string script) => _entries.TryRemove(script, out _);
+        internal void Forget(string script)
+        {
+            // a declared script may still hold the entry: mark it, so the next call renders afresh
+            if (_entries.TryRemove(script, out var entry)) entry.Forgotten = true;
+        }
 
         /// <summary>The script whose hash this is, if it is held; for profiling, which reports the text of an EVALSHA.</summary>
         /// <param name="hash">The SHA1 the request named.</param>
@@ -122,7 +204,7 @@ namespace StackExchange.Redis.Caching
             var frame = context.Render($"{RedisCommand.SCRIPT}{RespLiterals.Load}{script.AsRedisValue()}");
             try
             {
-                return new Entry(script, Scripts.Sha1Hex(script), frame.Span.ToArray(), frame.ArgCount);
+                return new Entry(this, script, Scripts.Sha1Hex(script), frame.Span.ToArray(), frame.ArgCount);
             }
             finally
             {
@@ -131,8 +213,22 @@ namespace StackExchange.Redis.Caching
             }
         }
 
-        private sealed class Entry(string script, string hash, byte[] bytes, int argCount)
+        /// <summary>Reference identity, whatever the type says equality is; for keying by the script object.</summary>
+        private sealed class ByReference : System.Collections.Generic.IEqualityComparer<RedisScript>
         {
+            public static readonly ByReference Instance = new();
+
+            public bool Equals(RedisScript? x, RedisScript? y) => ReferenceEquals(x, y);
+
+            public int GetHashCode(RedisScript obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+        }
+
+        private sealed class Entry(RedisScriptCache owner, string script, string hash, byte[] bytes, int argCount)
+        {
+            internal RedisScriptCache Owner { get; } = owner;
+
+            internal volatile bool Forgotten;
+
             internal string Hash { get; } = hash;
 
             /// <summary>Whether the endpoint being written to still needs this preamble.</summary>
@@ -143,7 +239,7 @@ namespace StackExchange.Redis.Caching
             /// </remarks>
             internal IRespPreambleGate Gate { get; } = new ScriptLoadGate(script, hash);
 
-            /// <summary>The exact size of the rendering; see <see cref="RespScriptCache.Bytes"/>.</summary>
+            /// <summary>The exact size of the rendering; see <see cref="RedisScriptCache.Bytes"/>.</summary>
             internal int Length => bytes.Length;
 
             /// <remarks>
