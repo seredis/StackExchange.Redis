@@ -190,6 +190,31 @@ public class ConnectionFailureErrorsTests(ITestOutputHelper output) : TestBase(o
         }
     }
 
+    // #3075: tools that group errors by message ignore what is in parentheses, so everything that varies
+    // between occurrences - the endpoint, the timeout, the connection's name - goes there, and the same
+    // failure on two endpoints or two clients reads as one issue
+    [Fact]
+    public async Task ConnectFailureKeepsTheEndpointInParentheses()
+    {
+        // not a failed Connect: its wait and the dial's own timeout are the same length, and on Windows a refused
+        // loopback dial retries for longer than both, so whether the endpoint's fault is in yet is a race. A
+        // command left in the backlog for well past the connect timeout reports it every time.
+        await using var conn = await ConnectionMultiplexer.ConnectAsync(
+            "127.0.0.1:1,abortConnect=false,connectTimeout=1000,syncTimeout=4000,asyncTimeout=4000", Writer);
+        var ex = await Assert.ThrowsAnyAsync<RedisException>(() => conn.GetDatabase().PingAsync());
+        Log(ex.Message);
+        var inner = Assert.IsType<RedisConnectionException>(ex.InnerException);
+        Log(inner.Message);
+        Assert.StartsWith("It was not possible to connect to the redis server(s) (endpoint: 127.0.0.1:1). ", inner.Message);
+    }
+
+    [Fact]
+    public void ConnectFailureKeepsTheConnectionNameInParentheses()
+    {
+        var ex = ExceptionFactory.UnableToConnect(null!, connectionName: "worker-host-blue");
+        Assert.Equal("It was not possible to connect to the redis server(s) (connection: worker-host-blue).", ex.Message);
+    }
+
     [Fact]
     public void TryGetAzureRoleInstanceIdNoThrow()
     {

@@ -1407,7 +1407,7 @@ namespace StackExchange.Redis
             {
                 // the same exception, and message, the executor's own timeout raises
                 attempt.TimedOut(
-                    new TimeoutException($"The connection attempt to {Format.ToString(endpoint)} did not complete within {_multiplexer.RawConfig.ConnectTimeout}ms."),
+                    new TimeoutException($"The connection attempt did not complete in time (endpoint: {Format.ToString(endpoint)}, timeout: {_multiplexer.RawConfig.ConnectTimeout}ms)."),
                     logName);
             }
         }

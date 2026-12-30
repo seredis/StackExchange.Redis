@@ -522,10 +522,12 @@ namespace StackExchange.Redis
 
         internal static Exception UnableToConnect(ConnectionMultiplexer muxer, string? failureMessage = null, string? connectionName = null)
         {
+            // what varies goes in parentheses, which tools that group errors by message ignore: a bare name here
+            // would split one failure into an issue per client (#3075)
             var sb = new StringBuilder("It was not possible to connect to the redis server(s)");
             if (connectionName is not null)
             {
-                sb.Append(' ').Append(connectionName);
+                sb.Append(" (connection: ").Append(connectionName).Append(')');
             }
             sb.Append('.');
             Exception? inner = null;
