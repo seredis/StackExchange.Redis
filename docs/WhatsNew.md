@@ -9,8 +9,10 @@ StackExchange.Redis 4.0 is the biggest change to the library since it was writte
 - **client-side geographic failover** across several independent Redis deployments;
 - **cluster changes that remove work you used to do yourself**;
 - **connections that ride out server maintenance**;
+- **connecting on demand**: open connections to the servers you use, not to every node of a large cluster;
 - **analyzers** in the package that catch common mistakes at build time;
 - **declared Lua scripts** *(experimental)*: write the script on a method, with its parameters as the script's variables, and the build implements it and checks the Lua;
+- **configuration strings that can carry any value**, commas and edge spaces included, with `encode=%`;
 - **a lot of new server features**, from Redis 8.2 to 8.12, and Valkey.
 
 **Upgrading needs no code changes.** Update the package reference and rebuild. `IDatabase`, `IServer`, `ISubscriber`, `IBatch` and `ITransaction` all work as before, none of them is deprecated, and they run on the new core. The few behaviour differences worth checking are in [Upgrading to 4.0](Upgrading#what-to-check-when-you-upgrade), and in the [upgrade notes](#what-to-check-when-you-upgrade) at the end of this page.
@@ -27,7 +29,7 @@ The releases, in order
 | 3.4 | October 2026 | Maintenance notifications on by default for Redis Enterprise and Azure Managed Redis; a dedicated pub/sub connection under RESP3 |
 | 3.5 | December 2026 | Redis 8.12; `ReauthenticateAsync`; sentinel follows its replicas; many pub/sub fixes |
 | 3.6 | December 2026 | `CommandFlags.PreferAny`; high integrity with sentinel; a fix for a connection that could stop sending |
-| 4.0 | | The write half of the new IO core; command groups; client-side caching; blocking commands; cluster quality of life |
+| 4.0 | | The write half of the new IO core; command groups; client-side caching; blocking commands; declared scripts; connecting on demand; cluster quality of life |
 
 The per-release notes are on [GitHub](https://github.com/seredis/StackExchange.Redis/releases).
 
@@ -102,6 +104,8 @@ var popped = await db.Lists.BlockingLeftPopAsync(["jobs"], TimeSpan.FromSeconds(
 
 These could never be offered on a multiplexed connection, because a blocked command would hold up every other caller. Each call now runs on a dedicated connection taken from a small pool per server, so the shared connection never waits on one. A server-side timeout is a null or empty result rather than an exception, and the `CancellationToken` is the way out early.
 
+Use them sparingly: from a dedicated worker loop, not once per HTTP request, since every waiting call holds a connection of its own. One worker can wait on several queues at once: the pops take several keys, and the result says which one answered.
+
 `LeaseConnectionAsync` gives you such a connection for as long as you hold it, with `WAIT` and `WAITAOF`, and every group method working through it. `ConfigurationOptions.MaxLeasedConnections` (`maxLeased=`) caps the pool; the default is 5 per server. These are behind [SER104](exp/SER104) while the shape settles. See [Blocking commands](Groups#blocking-commands).
 
 Client-side caching *(4.0)*
@@ -164,6 +168,16 @@ if (!await db.TryAcquireAsync($"rate:{userId}", windowSeconds: 60, limit: 100))
 
 The script is checked when you compile: Lua syntax errors, parameters the script never reads, and names that are neither declared nor provided by the server. Syntax errors and unknown names are also reported for scripts passed as constant text to `ScriptEvaluate`, `ScriptLoad` and `LuaScript.Prepare`. This is behind [SER105](exp/SER105) in 4.0; once it settles (planned for 4.1), `LuaScript` and `LoadedLuaScript` are expected to become `[Obsolete]`. See [Declared scripts](Scripting#declared-scripts).
 
+Connecting on demand *(4.0)*
+---
+
+By default, connecting opens a connection to every server: in a cluster, every primary and every replica. An application that only touches a small part of a large cluster then holds connections to nodes it never uses. `ConfigurationOptions.ConnectMode` (`connectMode=`) changes that:
+
+- **`onDemand`** opens **one** connection, which still proves that the deployment is reachable and the credentials work, and describes the whole topology. Every other server is connected to the first time a command needs it. With keys partitioned by hash tag (`{tenant1}:orders`), an application working with one tenant connects only to that tenant's shard, however large the cluster.
+- **`replicasOnDemand`** connects to every primary, as the default does, and leaves the replicas until a read wants one. It suits an application that mostly writes, or reads from primaries: connecting still checks every server it will write to, but holds no connections to replicas it never reads from. A replica that is promoted is connected to as soon as that is known.
+
+Replica reads work shard by shard: the first `PreferReplica` or `PreferAny` read in a shard connects to all of its replicas in the background, and the primary serves it meanwhile if it is connected (always, under `replicasOnDemand`), so it doesn't wait. A server that hasn't been connected to yet hasn't failed: it raises no `ConnectionFailed` event, and health checks skip it. See [Connecting on demand](Configuration#connecting-on-demand).
+
 Client-side geographic failover *(3.1)*
 ---
 
@@ -188,6 +202,10 @@ Riding out failures
 
 Redis Enterprise, Redis Cloud and Azure Managed Redis can tell a client before they move or restart a node. The client acts on it: it holds new work briefly, lets the commands in flight finish, and moves to the named successor, so a planned maintenance is a pause rather than a burst of errors. This is known elsewhere as *smart client handoffs* or *hitless upgrades*. It was opt-in in 3.3, and is on by default for the hosted providers from 3.4. See [Server maintenance events](ServerMaintenanceEvent).
 
+### Slow or failing DNS *(4.0)*
+
+An endpoint given by host name is looked up again on every reconnect, and a resolver that stalls used to use up the whole connect timeout, so the client never reconnected however healthy the server was. The client now remembers the address each host name last connected to, and falls back to it when a lookup fails or hasn't answered by half of `ConnectTimeout`. A lookup that answers in time always wins, so a server that has moved is still followed. See [Host names and slow DNS](Configuration#host-names-and-slow-dns).
+
 ### Authentication *(3.5)*
 
 `ReauthenticateAsync` refreshes credentials on every live connection, dedicated subscription connections included, without reconnecting: what short-lived tokens need. 3.1.13 added separate passwords for sentinel and the servers it manages.
@@ -205,7 +223,7 @@ A cluster spreads your data over several shards, and a lot of the client's job i
 - **Batches honour replica preferences** *(4.0)*. A batch used to send every command to the primary, whatever its flags; `PreferReplica`, `DemandReplica` and `PreferAny` now route each batched command as they would route it alone.
 - **The whole database from `db.Keys`** *(4.0)*. `DBSIZE`, `FLUSHDB` and `SCAN` answer for one node, so in a cluster you had to find every primary, ask each and combine the answers. `db.Keys.CountAsync()`, `db.Keys.FlushAsync()` and `db.Keys.ScanAsync()` do that for you: one node per shard, chosen by the usual flags, with the answers combined. A scan under a hash-tag key prefix such as `{tenant1}:` goes to just the one shard that can hold those keys. See [Where are KEYS / SCAN / FLUSH*?](KeysScan).
 - **Transactions and slot moves** *(3.6)*: a transaction refused with `EXECABORT` because a slot moved says so (its inner exception is the `MOVED`), and the built-in retry policy retries it.
-- **Connecting on demand** *(4.0)*. With `connectMode=onDemand`, connecting opens one connection rather than one to every node, and other nodes are connected to when a command first needs them. An application whose keys share a hash tag then connects only to that shard, however large the cluster. See [Connecting on demand](Configuration#connecting-on-demand).
+- **Connecting on demand** *(4.0)*: connect only to the shards you use. See [below](#connecting-on-demand-40).
 - **Per-slot statistics** *(3.4)*: `CLUSTER SLOT-STATS` (Redis 8.2) on `IServer`, experimental until 4.0. See [Cluster slot statistics](ClusterSlotStats).
 - **Pub/sub channels have slots** *(3.5)*: `HashSlot(RedisChannel)`, for sharded pub/sub.
 
@@ -224,6 +242,7 @@ Pub/sub
 ---
 
 - **A dedicated pub/sub connection under RESP3** *(3.4)*. RESP3 can carry subscriptions on the ordinary connection, but a busy subscription then shares a socket with your commands; separate is the default again, and `SharedSubscriptionConnection` opts back in. See [Using RESP3](Resp3#pubsub-connections).
+- **Garnet and Dragonfly 1.15+ share it by default** *(4.0)*. Those servers don't apply pub/sub output-buffer limits to replies, so sharing is safe there, and the client decides per server from its `HELLO`. Other servers still get a dedicated connection unless you set `SharedSubscriptionConnection`. See [Which servers share by default](Resp3#which-servers-share-by-default).
 - **Subscriptions survive more** *(3.5)*: a failed subscribe on a connection that stays up is retried from the heartbeat; overlapping restores can't register a channel on two servers; a subscribe racing the last unsubscribe of the same channel isn't orphaned; retiring subscriptions are tracked to completion.
 - **Publishing goes to the primary by default** *(4.0)*, even when a subscription to the same channel is on a server that has since become a replica.
 
@@ -267,6 +286,9 @@ Security
 - **Passwords kept out of structured logs** *(3.5.15, [GHSA-jjm8-4h9p-fx33](https://github.com/seredis/StackExchange.Redis/security/advisories/GHSA-jjm8-4h9p-fx33))*, and SER309 above.
 - **Admin commands through `Execute`** *(3.0)*: `db.Execute("FLUSHALL")` now needs `AllowAdmin`, as the dedicated methods always did.
 - **`CheckCertificateRevocation`** is honoured when you set it *(4.0)*.
+- **TLS failures say what failed** *(4.0)*: a connection dropped during the TLS handshake is a connection failure, not an authentication one, and a handshake the two ends can't agree on is described as a TLS problem rather than a password one.
+- **Post-quantum TLS** *(4.0)*: [Post-quantum TLS](PostQuantumTls) covers protection against "capture now, decrypt later", what decides whether a connection gets it (the OS and TLS library, and the server; not this library), and how to check.
+- **What `MaxReplySize` bounds**: the bytes received, not the memory a reply takes once read. A reply read as a `RedisResult` tree can take several times its size; the `RespResult`/`RespReader` forms don't build one. See [Configuration](Configuration#configuration-options).
 
 Transports and proxies
 ---
@@ -281,7 +303,15 @@ Diagnostics
 - **Connection attempts are reported** *(3.4)*: the outcome of every physical connection attempt, including which client certificate was used.
 - **Batched commands are profiled** *(3.4)*.
 - **OpenTelemetry spans** from the contrib instrumentation carry the command, key and script *(4.0)*.
+- **Profiled commands** *(4.0)*: `TryGetCommandAndKey`, `TryGetKey` and `TryGetScript` on `IProfiledCommand`. See [Profiling](Profiling_v2).
+- **Error messages that group well** *(4.0)*: exception messages give a fixed description first and everything that varies (timings, counters, endpoints) in one pair of parentheses, so tools that group errors by message see one problem as one issue. See [Timeouts](Timeouts).
 - **[RESP logging](RespLogging)** captures and validates the raw protocol stream.
+
+Values and configuration
+---
+
+- **`decimal` in `RedisValue`** *(4.0)*: `decimal` converts implicitly, keeping its scale (`1.50m` is stored as `1.50`), and reads back exactly rather than by way of a `double`. See [Keys, values and channels](KeysValues).
+- **Configuration values with commas or edge spaces** *(4.0)*: start a configuration string with `encode=%` and every value after it is percent-encoded, so a password can contain a comma, a `%` or a trailing space. `ToString()` writes it only when a value needs it. See [Values containing commas](Configuration#values-containing-commas--or-spaces-at-either-end).
 
 Platforms
 ---
