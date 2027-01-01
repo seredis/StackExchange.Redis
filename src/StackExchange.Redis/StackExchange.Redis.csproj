@@ -29,6 +29,9 @@
 
     <!-- see the IncludePreviewTargets note above; this is half the opt-in, RuntimeAsync.cs is the other -->
     <Features Condition="'$(TargetFramework)' == 'net11.0' and '$(DisableRuntimeAsync)' != 'true'">$(Features);runtime-async=on</Features>
+    <!-- RESPite compiles the same RuntimeAsync.cs and shows us its internals, so the attribute type arrives twice;
+         the copies are identical, and ours wins -->
+    <NoWarn Condition="'$(TargetFramework)' == 'net11.0'">$(NoWarn);CS0436</NoWarn>
     <DefineConstants Condition="'$(TargetFramework)' != 'net461' and '$(TargetFramework)' != 'net472' and '$(TargetFramework)' != 'netstandard2.0'">$(DefineConstants);UNIX_SOCKET</DefineConstants>
     <PackageReadmeFile>README.md</PackageReadmeFile>
 

@@ -13,7 +13,7 @@ internal static class Report
     {
         if (o.Csv)
         {
-            Console.WriteLine("\"test\",\"rps\",\"avg_latency_ms\",\"min_latency_ms\",\"p50_latency_ms\",\"p95_latency_ms\",\"p99_latency_ms\",\"max_latency_ms\",\"bytes_per_op\",\"gen0\",\"gen1\",\"gen2\",\"errors\"");
+            Console.WriteLine("\"test\",\"rps\",\"avg_latency_ms\",\"min_latency_ms\",\"p50_latency_ms\",\"p95_latency_ms\",\"p99_latency_ms\",\"max_latency_ms\",\"bytes_per_op\",\"gen0\",\"gen1\",\"gen2\",\"errors\",\"cores_busy\"");
             return;
         }
 
@@ -66,7 +66,8 @@ internal static class Report
                 Quote(r.Gen0.ToString(Invariant)),
                 Quote(r.Gen1.ToString(Invariant)),
                 Quote(r.Gen2.ToString(Invariant)),
-                Quote(r.Errors.ToString(Invariant))));
+                Quote(r.Errors.ToString(Invariant)),
+                Quote(r.CoresBusy.ToString("F2", Invariant))));
             return;
         }
 
@@ -88,7 +89,7 @@ internal static class Report
         sb.AppendLine("  latency summary (msec):");
         sb.AppendLine($"  {"avg",10}{"min",10}{"p50",10}{"p95",10}{"p99",10}{"p99.9",10}{"max",10}");
         sb.AppendLine($"  {avgMs,10}{Ms(min),10}{Ms(h.PercentileNanos(50)),10}{Ms(h.PercentileNanos(95)),10}{Ms(h.PercentileNanos(99)),10}{Ms(h.PercentileNanos(99.9)),10}{Ms(h.MaxNanos),10}");
-        sb.AppendLine($"  allocations: {bytesPerOp:F1} bytes/op; gc: gen0 {r.Gen0}, gen1 {r.Gen1}, gen2 {r.Gen2}");
+        sb.AppendLine($"  allocations: {bytesPerOp:F1} bytes/op; gc: gen0 {r.Gen0}, gen1 {r.Gen1}, gen2 {r.Gen2}; client cpu: {r.CoresBusy:F2} of {Environment.ProcessorCount} cores");
         if (r.Errors != 0)
         {
             sb.AppendLine($"  errors: {r.Errors:#,##0}");

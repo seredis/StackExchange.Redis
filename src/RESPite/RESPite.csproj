@@ -3,6 +3,10 @@
   <PropertyGroup>
     <SignAssembly>true</SignAssembly>
     <TargetFrameworks>net461;netstandard2.0;net472;net8.0;net10.0</TargetFrameworks>
+    <!-- DISCOVERY ONLY: .NET 11 runtime-native async, the same opt-in and the same gates as StackExchange.Redis
+         (see the note in its csproj). /p:DisableRuntimeAsync=true builds the net11.0 target without it. -->
+    <TargetFrameworks Condition="'$(IncludePreviewTargets)' == 'true' and '$(Packing)' != 'true'">$(TargetFrameworks);net11.0</TargetFrameworks>
+    <Features Condition="'$(TargetFramework)' == 'net11.0' and '$(DisableRuntimeAsync)' != 'true'">$(Features);runtime-async=on</Features>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -19,6 +23,10 @@
   <ItemGroup>
     <!-- in-box from net10.0; needed by Streams/BufferedStreamWriter.Pipe.cs elsewhere -->
     <PackageReference Condition="!$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))" Include="System.IO.Pipelines"/>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(DisableRuntimeAsync)' != 'true'">
+    <Compile Include="..\StackExchange.Redis\RuntimeAsync.cs" Link="RuntimeAsync.cs" />
   </ItemGroup>
 
   <ItemGroup>

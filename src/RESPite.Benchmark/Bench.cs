@@ -38,6 +38,9 @@ internal sealed class TestResult
     /// <summary>Why the test did not run, when the server could not run it.</summary>
     public string? Skipped { get; init; }
 
+    /// <summary>Client CPU over the timed phase, as cores kept busy on average.</summary>
+    public double CoresBusy { get; init; }
+
     public double RequestsPerSecond => Seconds > 0 ? Completed / Seconds : 0;
 }
 
@@ -243,9 +246,13 @@ internal sealed class Bench : IAsyncDisposable
         _ = DebugCountersReader.Snapshot(); // resets them
         int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
         long allocated = GC.GetTotalAllocatedBytes(precise: true);
+        var process = Process.GetCurrentProcess();
+        var cpu = process.TotalProcessorTime;
         var watch = Stopwatch.StartNew();
         await RunClientsAsync(runner, phase).ConfigureAwait(false);
         watch.Stop();
+        process.Refresh();
+        cpu = process.TotalProcessorTime - cpu;
         allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
         gen0 = GC.CollectionCount(0) - gen0;
         gen1 = GC.CollectionCount(1) - gen1;
@@ -280,6 +287,7 @@ internal sealed class Bench : IAsyncDisposable
             Gen2 = gen2,
             Keys = keys,
             DebugCounters = debug,
+            CoresBusy = cpu.TotalSeconds / watch.Elapsed.TotalSeconds,
         };
     }
 
