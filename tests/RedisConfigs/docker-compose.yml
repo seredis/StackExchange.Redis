@@ -10,7 +10,7 @@ services:
          configs: .
     platform: linux
     ports:
-      - 6379-6385:6379-6385     # Misc
+      - 6379-6387:6379-6387     # Misc (6386/6387: the DEBUG-enabled pair)
       - 7000-7006:7000-7006     # Cluster
       - 7010-7011:7010-7011     # Sentinel Controllers
       - 26379-26381:26379-26381 # Sentinel Data

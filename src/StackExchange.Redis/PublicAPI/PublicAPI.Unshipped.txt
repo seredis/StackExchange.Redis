@@ -978,3 +978,7 @@ StackExchange.Redis.ConnectMode.Eager = 0 -> StackExchange.Redis.ConnectMode
 StackExchange.Redis.ConnectMode.OnDemand = 1 -> StackExchange.Redis.ConnectMode
 StackExchange.Redis.ConnectMode.ReplicasOnDemand = 2 -> StackExchange.Redis.ConnectMode
 [SER104]static StackExchange.Redis.ExtensionMethods.MoveToEnd(this System.Span<StackExchange.Redis.RedisKey> keys, StackExchange.Redis.RedisKey key) -> bool
+StackExchange.Redis.ConfigurationOptions.MaxReplicaFallbackLag.get -> System.TimeSpan?
+StackExchange.Redis.ConfigurationOptions.MaxReplicaFallbackLag.set -> void
+StackExchange.Redis.ConfigurationOptions.MaxReplicaLag.get -> System.TimeSpan?
+StackExchange.Redis.ConfigurationOptions.MaxReplicaLag.set -> void

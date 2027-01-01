@@ -176,8 +176,10 @@ jobs:
           redis-server ../Basic/secure-6381.conf $LOAD &
           redis-server ../Failover/primary-6382.conf $LOAD &
           redis-server ../Failover/replica-6383.conf $LOAD &
-          PORTS="6379 6380 6381 6382 6383"
-          REPLICAS="6380 6383"
+          redis-server ../Debug/primary-6386.conf $LOAD &
+          redis-server ../Debug/replica-6387.conf $LOAD &
+          PORTS="6379 6380 6381 6382 6383 6386 6387"
+          REPLICAS="6380 6383 6387"
 
           if [ "$TOPOLOGY" = "full" ]; then
             for p in 7000 7001 7002 7003 7004 7005; do

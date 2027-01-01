@@ -107,6 +107,7 @@ cd tests/RedisConfigs && docker compose up -d --wait
 Expected servers (defaults in `tests/StackExchange.Redis.Tests/Helpers/TestConfig.cs`):
 - `6379` primary, `6380` replica (standalone tests use `6379,6380`)
 - `6382`/`6383` failover pair, `6381`/`6384` secure/TLS
+- `6386`/`6387` a primary/replica pair with `DEBUG` enabled, for tests that stall a server (`DEBUG SLEEP`)
 - `7000`-`7005` cluster nodes
 - `7010`/`7011` + `26379`-`26381` sentinel
 

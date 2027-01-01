@@ -933,6 +933,26 @@ internal static partial class LoggerExtensions
         Message = "{EndPoint} could not refresh its role: {ErrorMessage}")]
     internal static partial void LogInformationRoleRefreshFailed(this ILogger logger, Exception exception, EndPointLogValue endPoint, string errorMessage);
 
+    // transitions only, never one line per sample (design/replica-lag.md, "Observability")
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 152,
+        Message = "{EndPoint} is lagging its primary: {Lag} behind (maxReplicaLag {MaxLagMilliseconds}ms); replica reads prefer others")]
+    internal static partial void LogInformationReplicaLagging(this ILogger logger, EndPointLogValue endPoint, string lag, long maxLagMilliseconds);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        EventId = 153,
+        Message = "{EndPoint} has caught up with its primary: {Lag} behind")]
+    internal static partial void LogInformationReplicaCaughtUp(this ILogger logger, EndPointLogValue endPoint, string lag);
+
+    // once per multiplexer: the feature is then doing something other than what was configured, and says so
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 154,
+        Message = "Replica lag cannot be measured: {Reason}; {Consequence}")]
+    internal static partial void LogWarningReplicaLagCannotMeasure(this ILogger logger, string reason, string consequence);
+
     // Debug, not a warning: a message landing just after its unsubscribe is an ordinary race. It exists for the
     // case that is not - a subscription the server is delivering to that the registry cannot match.
     [LoggerMessage(

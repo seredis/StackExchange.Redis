@@ -116,6 +116,9 @@ namespace StackExchange.Redis
                 // reaches a server. The bounce back in through ServerEndPoint.IsReplica -> PublishRole ->
                 // OnRole terminates on the first hop, because the role recorded here already matches
                 RoleLearned = PublishRoleToSelector,
+
+                // replica-lag tracking (#3470): null unless MaxReplicaLag is set, which is what keeps it free when off
+                Lag = ReplicaLagTracker.Create(multiplexer.RawConfig, multiplexer.Logger),
             };
             _features = new ObservedFeatureProbe(this);
             _select = new SelectPreamble(new RespContext(multiplexer.CommandMap));
@@ -165,6 +168,8 @@ namespace StackExchange.Redis
         internal string RoleOfForTest(EndPoint endpoint) => _topology.RoleOf(endpoint).ToString();
 
         internal bool IsSelectableForTest(EndPoint endpoint) => _topology.IsSelectable(endpoint);
+
+        internal ReplicaLagTracker? ReplicaLagForTest => _topology.Lag;
 
         /// <summary>Whether nothing has ever needed this endpoint, so it has never been dialled.</summary>
         /// <remarks>
@@ -467,19 +472,29 @@ namespace StackExchange.Redis
             switch (CommandFlagsInternal.GetPrimaryReplicaFlags(flags))
             {
                 case CommandFlags.DemandReplica:
-                    return Usable(PickReplica(owners.Replicas, wholeShard: true, out var mustWaitOn) ?? mustWaitOn);
+                    // lag never fails a demand: with none in date, the least-lagged replica serves it (design/replica-lag.md,
+                    // decision 7) - a lagging replica can serve, just stale, where a loading one cannot
+                    return Usable(PickReplica(owners.Replicas, wholeShard: true, out var mustWaitOn, out _) ?? mustWaitOn);
                 case CommandFlags.PreferReplica:
-                    if (Usable(PickReplica(owners.Replicas, wholeShard: true, out var waitOn)) is { } replica) return replica;
+                    if (Usable(PickReplica(owners.Replicas, wholeShard: true, out var waitOn, out var freshness)) is { } replica)
+                    {
+                        // past MaxReplicaFallbackLag (or, with that set, not yet measured): the primary, if it can serve
+                        return freshness is ReplicaFreshness.PastCutoff ? Usable(owners.Primary) ?? replica : replica;
+                    }
 
                     // ConnectMode.OnDemand, and no replica of this shard is up yet (they are being dialled). A primary
                     // that is up serves the read rather than it waiting for a dial; when nothing in the shard is up,
-                    // something has to be waited for, and that may as well be what was asked for.
-                    return IsConnectedNow(owners.Primary)
+                    // something has to be waited for, and that may as well be what was asked for - unless a cutoff is
+                    // set, when a replica of unknown age is not what was asked for
+                    return IsConnectedNow(owners.Primary) || _topology.Lag is { Strict: true }
                         ? Usable(owners.Primary) ?? Usable(waitOn)
                         : Usable(waitOn) ?? Usable(owners.Primary);
                 case CommandFlags.PreferAny:
                     // the primary is one more candidate, not the fallback (main #3390)
                     return Usable(PickAny(owners.Primary, owners.Replicas)) ?? Usable(owners.Primary);
+                case CommandFlags.PreferMaster when _topology.Lag is not null:
+                    // the primary; and if it is down, an in-date replica ahead of a lagging one
+                    return Usable(owners.Primary) ?? Usable(PickReplica(owners.Replicas, wholeShard: true, out _, out _));
                 default:
                     return Usable(owners.Primary);
             }
@@ -541,6 +556,10 @@ namespace StackExchange.Redis
         /// Under <see cref="ConnectMode.OnDemand"/>, when none is connected: the replica to wait for if the read
         /// cannot go anywhere else. Null otherwise.
         /// </param>
+        /// <param name="freshness">
+        /// With replica-lag tracking, how usable the chosen replica is: in date, or the least-lagged fallback (lagging, or
+        /// past the cutoff); for a replica not yet connected, how an unmeasured replica counts. In date otherwise.
+        /// </param>
         /// <returns>
         /// The chosen endpoint, or null when there are none - and, under <see cref="ConnectMode.OnDemand"/>, when none
         /// is connected yet, so that the caller can decide whether to wait (<paramref name="waitOn"/>) or go elsewhere.
@@ -566,10 +585,18 @@ namespace StackExchange.Redis
         /// A keyless read has no shard; "every replica" there is the whole deployment, so it dials one at a time.
         /// </para>
         /// </remarks>
-        private EndPoint? PickReplica(EndPoint[] replicas, bool wholeShard, out EndPoint? waitOn)
+        private EndPoint? PickReplica(EndPoint[] replicas, bool wholeShard, out EndPoint? waitOn, out ReplicaFreshness freshness)
         {
             waitOn = null;
+            freshness = ReplicaFreshness.InDate;
             if (replicas.Length == 0) return null;
+
+            // replica lag (#3470): a connected replica out of date is passed over while one in date is connected, and is
+            // otherwise the fallback, least-lagged first. Nothing to check - one read - while nothing is lagging.
+            var lag = _topology.Lag is { MayExclude: true } tracking ? tracking : null;
+            EndPoint? leastLagged = null;
+            var leastLag = long.MaxValue;
+            var leastLaggedFreshness = ReplicaFreshness.InDate;
 
             var offset = (uint)Interlocked.Increment(ref _replicaRotation);
             EndPoint? usable = null, connected = null;
@@ -582,6 +609,18 @@ namespace StackExchange.Redis
                 usable ??= candidate;
                 if (IsConnectedNow(candidate))
                 {
+                    if (lag is not null && lag.Freshness(candidate, out var behind) is var judged and not ReplicaFreshness.InDate)
+                    {
+                        if (leastLagged is null || behind < leastLag)
+                        {
+                            leastLagged = candidate;
+                            leastLag = behind;
+                            leastLaggedFreshness = judged;
+                        }
+
+                        continue;
+                    }
+
                     connected ??= candidate;
                     if (!DialsOnDemand) break; // nothing to dial; the first found is the answer, as it always was
                 }
@@ -590,6 +629,18 @@ namespace StackExchange.Redis
                     notConnected = true;
                     connecting |= DialsOnDemand && IsConnecting(candidate);
                 }
+            }
+
+            // none in date and connected: the least-lagged connected one, said to be what it is
+            if (connected is null && leastLagged is not null)
+            {
+                connected = leastLagged;
+                freshness = leastLaggedFreshness;
+            }
+            else if (connected is null && _topology.Lag is { } unmeasured)
+            {
+                // nothing connected to judge: unknown age, which a cutoff does not trust
+                freshness = unmeasured.Unknown;
             }
 
             if (!DialsOnDemand) return connected ?? usable;
@@ -654,6 +705,9 @@ namespace StackExchange.Redis
                 var candidate = primary is null ? replicas[index] : index == 0 ? primary : replicas[index - 1];
                 if (!_topology.IsSelectable(candidate) || IsKnownDown(candidate)) continue;
 
+                // replica lag: the primary is always eligible, so an out-of-date replica simply is not a candidate
+                if (!ReferenceEquals(candidate, primary) && !InDate(candidate)) continue;
+
                 if (!DialsOnDemand || IsConnectedNow(candidate)) return candidate;
                 first ??= candidate;
             }
@@ -676,8 +730,10 @@ namespace StackExchange.Redis
             for (var i = 0; i < endpoints.Length; i++)
             {
                 var candidate = endpoints[(offset + (uint)i) % (uint)endpoints.Length];
-                if (_topology.RoleOf(candidate) is RespEndpointRole.Primary or RespEndpointRole.Replica
-                    && _topology.IsSelectable(candidate) && !IsKnownDown(candidate))
+                var role = _topology.RoleOf(candidate);
+                if (role is RespEndpointRole.Primary or RespEndpointRole.Replica
+                    && _topology.IsSelectable(candidate) && !IsKnownDown(candidate)
+                    && (role is RespEndpointRole.Primary || InDate(candidate)))
                 {
                     // under ConnectMode.OnDemand, round-robin over the ones that are up: a keyless read has no shard
                     // to warm, and dialling the whole deployment one read at a time is not what PreferAny asked for
@@ -688,6 +744,10 @@ namespace StackExchange.Redis
 
             return first;
         }
+
+        /// <summary>Whether a replica is within <see cref="ConfigurationOptions.MaxReplicaLag"/>; always, when lag is not tracked.</summary>
+        private bool InDate(EndPoint replica)
+            => _topology.Lag is not { MayExclude: true } lag || lag.Freshness(replica, out _) is ReplicaFreshness.InDate;
 
         /// <summary>Whether any endpoint known to be a primary is connected now.</summary>
         private bool AnyPrimaryConnectedNow
@@ -741,7 +801,19 @@ namespace StackExchange.Redis
 
             if (wantsReplica)
             {
-                if (PickReplica(_topology.Replicas, wholeShard: false, out var waitOn) is { } replica) return replica;
+                if (PickReplica(_topology.Replicas, wholeShard: false, out var waitOn, out var freshness) is { } replica)
+                {
+                    if (freshness is not ReplicaFreshness.PastCutoff
+                        || CommandFlagsInternal.GetPrimaryReplicaFlags(flags) is CommandFlags.DemandReplica)
+                    {
+                        return replica;
+                    }
+
+                    // past MaxReplicaFallbackLag: a preference is served by a primary instead, chosen below as for any
+                    // primary read; the replica stays the answer if there is no primary to be had
+                    var primary = EndpointForAny(command, CommandFlagsInternal.SetPrimaryReplicaFlags(flags, CommandFlags.DemandMaster));
+                    return primary is not null && _topology.RoleOf(primary) is not RespEndpointRole.Replica ? primary : replica;
+                }
 
                 // ConnectMode.OnDemand with no replica up yet (one is being dialled): a demand waits for it, and a
                 // preference is served by a primary below, unless no primary is up either
@@ -3567,6 +3639,72 @@ namespace StackExchange.Redis
 
                 if (TryRefreshRole(pair.Key, _multiplexer.Logger)) server.OnRoleChecked();
             }
+
+            if (_topology.Lag is { } lag) SampleReplicaLag(lag);
+        }
+
+        /// <summary>One replica-lag sample: a <c>ROLE</c> to every connected primary and replica.</summary>
+        /// <remarks>
+        /// <para>
+        /// Fire-and-forget, as the keep-alive is: the heartbeat never waits for a reply. At most one outstanding per
+        /// endpoint, and a replica whose last one is still outstanding past the threshold is flagged as lagging,
+        /// which is how a stalled replica - one that does not answer until the stall ends - is caught promptly.
+        /// </para>
+        /// <para>
+        /// <b>It takes the place of the idle keep-alive.</b> The <c>ROLE</c> is a write, so a connection sampled every
+        /// heartbeat is never idle long enough for the keep-alive <c>PING</c> to be sent; the round trip records the
+        /// server's latency, as that <c>PING</c> would have.
+        /// </para>
+        /// </remarks>
+        private void SampleReplicaLag(ReplicaLagTracker lag)
+        {
+            lag.Sweep();
+            if (!_multiplexer.CommandMap.IsAvailable(RedisCommand.ROLE))
+            {
+                lag.CannotMeasure("ROLE is disabled in the command map");
+                return;
+            }
+
+            foreach (var pair in _endpoints)
+            {
+                if (!pair.Value.IsConnectedNow) continue;
+                if (_topology.RoleOf(pair.Key) is RespEndpointRole.Unknown) continue;
+                if (_multiplexer.TryResolveServerEndPoint(pair.Key) is { ServerType: ServerType.Sentinel }) continue;
+                if (!lag.BeginProbe(pair.Key)) continue;
+
+                _ = SampleReplicaLagAsync(lag, pair.Key, pair.Value);
+            }
+        }
+
+        private async Task SampleReplicaLagAsync(ReplicaLagTracker lag, EndPoint endpoint, RespEndpointExecutor executor)
+        {
+            var sentAt = lag.Clock();
+            var started = DateTime.UtcNow;
+            try
+            {
+                var role = await new RespDatabaseContext(new RespContext(_multiplexer.CommandMap, database: -1).WithExecutor(executor))
+                    .SendAsync(
+                        $"{RedisCommand.ROLE}",
+                        flags: CommandFlagsInternal.InternalCallFlag,
+                        handler: RespHandshake.RoleHandler.Instance).ConfigureAwait(false);
+
+                _multiplexer.TryResolveServerEndPoint(endpoint)?.SetLatency(started);
+                _topology.OnRole(endpoint, role.Role);
+                lag.OnRole(endpoint, role, sentAt, _topology.PrimaryOf(endpoint));
+            }
+            catch (RedisServerException ex)
+            {
+                // refused - an ACL without @admin, a proxy that does not know ROLE - so nothing here can be measured
+                lag.CannotMeasure($"{Format.ToString(endpoint)} refused ROLE ({ex.Message})");
+            }
+            catch
+            {
+                // a failed probe is no sample; the last one ages out rather than vouching for the replica forever
+            }
+            finally
+            {
+                lag.EndProbe(endpoint);
+            }
         }
 
         /// <summary>Release a connection-local claim on the core's interactive connection to an endpoint.</summary>
@@ -3592,6 +3730,7 @@ namespace StackExchange.Redis
         /// </remarks>
         internal async Task RetireEndpointAsync(EndPoint endpoint)
         {
+            _topology.ForgetLag(endpoint);
             foreach (var byEndpoint in _views.Values) byEndpoint.TryRemove(endpoint, out _);
             if (_endpoints.TryRemove(endpoint, out var interactive))
             {

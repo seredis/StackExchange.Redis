@@ -167,6 +167,8 @@ namespace StackExchange.Redis
                 ChannelPrefix = "channelPrefix",
                 KeyPrefix = "keyPrefix",
                 ConnectMode = "connectMode",
+                MaxReplicaLag = "maxReplicaLag",
+                MaxReplicaFallbackLag = "maxReplicaFallbackLag",
                 ConfigChannel = "configChannel",
                 ConfigCheckSeconds = "configCheckSeconds",
                 TopologyRefreshSeconds = "topologyRefreshSeconds",
@@ -216,6 +218,8 @@ namespace StackExchange.Redis
                 ChannelPrefix,
                 KeyPrefix,
                 ConnectMode,
+                MaxReplicaLag,
+                MaxReplicaFallbackLag,
                 ClientName,
                 ConfigChannel,
                 ConfigCheckSeconds,
@@ -1401,6 +1405,8 @@ namespace StackExchange.Redis
             RequestBufferPool = RequestBufferPool,
             ResponseBufferPool = ResponseBufferPool,
             ConnectMode = ConnectMode,
+            MaxReplicaLag = MaxReplicaLag,
+            MaxReplicaFallbackLag = MaxReplicaFallbackLag,
         };
 
         /// <summary>
@@ -1502,6 +1508,8 @@ namespace StackExchange.Redis
                 case ConnectMode.OnDemand: Append(sb, OptionKeys.ConnectMode, "onDemand"); break;
                 case ConnectMode.ReplicasOnDemand: Append(sb, OptionKeys.ConnectMode, "replicasOnDemand"); break;
             }
+            if (MaxReplicaLag is { } maxReplicaLag) Append(sb, OptionKeys.MaxReplicaLag, Format.ToString((long)maxReplicaLag.TotalMilliseconds));
+            if (MaxReplicaFallbackLag is { } maxReplicaFallbackLag) Append(sb, OptionKeys.MaxReplicaFallbackLag, Format.ToString((long)maxReplicaFallbackLag.TotalMilliseconds));
             Append(sb, OptionKeys.ConnectRetry, OptionFlags.ConnectRetryHasValue, in connectRetry);
             Append(sb, OptionKeys.Proxy, OptionFlags.ProxyHasValue, in proxy);
             Append(sb, OptionKeys.ConfigCheckSeconds, OptionFlags.ConfigCheckSecondsHasValue, in configCheckSeconds);
@@ -1645,6 +1653,7 @@ namespace StackExchange.Redis
             ChannelPrefix = default;
             KeyPrefix = default;
             ConnectMode = ConnectMode.Eager;
+            MaxReplicaLag = MaxReplicaFallbackLag = null;
             LibraryName = null;
 #pragma warning disable CS0618 // Type or member is obsolete
             SocketManager = null;
@@ -1763,6 +1772,12 @@ namespace StackExchange.Redis
                             break;
                         case OptionKeys.ConnectMode:
                             ConnectMode = OptionKeys.ParseConnectMode(key, value);
+                            break;
+                        case OptionKeys.MaxReplicaLag:
+                            MaxReplicaLag = ParseLagMilliseconds(key, value);
+                            break;
+                        case OptionKeys.MaxReplicaFallbackLag:
+                            MaxReplicaFallbackLag = ParseLagMilliseconds(key, value);
                             break;
                         case OptionKeys.ConfigChannel:
                             ConfigurationChannel = value;
@@ -2161,6 +2176,70 @@ namespace StackExchange.Redis
         /// because its keys share a hash tag; see <see cref="ConnectMode.OnDemand"/> for what changes.
         /// </remarks>
         public ConnectMode ConnectMode { get; set; }
+
+        /// <summary>
+        /// Replicas more than this far behind their primary are passed over for replica reads while any replica is
+        /// within it; null (the default) turns replica-lag tracking off. <c>maxReplicaLag=</c> (milliseconds) in a
+        /// configuration string.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Lag is a time, not a byte count: how old the data a replica holds may be. It is measured once per
+        /// <see cref="HeartbeatInterval"/>, with one <c>ROLE</c> per connected primary and replica, and errs high by
+        /// up to one interval - so the smallest useful value is about two heartbeats (2 seconds by default). To go
+        /// lower, lower <see cref="HeartbeatInterval"/> too.
+        /// </para>
+        /// <para>
+        /// On its own this only reorders reads among replicas: when none is in date, the least-lagged replica serves
+        /// the read, and the primary's load is unchanged. To send <see cref="CommandFlags.PreferReplica"/> reads to
+        /// the primary instead, set <see cref="MaxReplicaFallbackLag"/>. <see cref="CommandFlags.DemandReplica"/>
+        /// reads are never sent to the primary. It limits how stale a replica read can be; it is not read-your-writes.
+        /// See "Replica lag" in the configuration documentation.
+        /// </para>
+        /// </remarks>
+        public TimeSpan? MaxReplicaLag
+        {
+            get => _maxReplicaLag;
+            set => _maxReplicaLag = CheckLag(value, nameof(MaxReplicaLag));
+        }
+
+        private TimeSpan? _maxReplicaLag, _maxReplicaFallbackLag;
+
+        /// <summary>
+        /// With <see cref="MaxReplicaLag"/> set: how far behind a replica may be and still serve a
+        /// <see cref="CommandFlags.PreferReplica"/> read when no replica is within <see cref="MaxReplicaLag"/>;
+        /// past it, the read goes to the primary. Null (the default) is no cutoff: reads are never moved to the
+        /// primary because of lag. <c>maxReplicaFallbackLag=</c> (milliseconds) in a configuration string.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Set it equal to <see cref="MaxReplicaLag"/> for "never serve a preferred replica read older than this; use
+        /// the primary instead". A replica whose lag is not yet known (just after connecting, say) then counts as past
+        /// the cutoff, so those reads go to the primary until it has been measured.
+        /// </para>
+        /// <para>
+        /// Off by default because moving reads to the primary under lag feeds itself: a write burst lags the replicas,
+        /// the reads join the writes on the primary, and the lag grows. Values below <see cref="MaxReplicaLag"/> are
+        /// treated as equal to it; ignored unless <see cref="MaxReplicaLag"/> is set.
+        /// </para>
+        /// </remarks>
+        public TimeSpan? MaxReplicaFallbackLag
+        {
+            get => _maxReplicaFallbackLag;
+            set => _maxReplicaFallbackLag = CheckLag(value, nameof(MaxReplicaFallbackLag));
+        }
+
+        private static TimeSpan? CheckLag(TimeSpan? value, string name)
+            => value is { } v && v <= TimeSpan.Zero
+                ? throw new ArgumentOutOfRangeException(name, $"{name} must be positive, or null.")
+                : value;
+
+        private static TimeSpan? ParseLagMilliseconds(string key, string value)
+        {
+            var ms = OptionKeys.ParseInt32(key, value);
+            if (ms <= 0) throw new ArgumentOutOfRangeException(key, $"Keyword '{key}' requires a positive number of milliseconds; the value '{value}' is not valid.");
+            return TimeSpan.FromMilliseconds(ms);
+        }
 
         /// <summary>
         /// The buffer pool to use when buffering requests.

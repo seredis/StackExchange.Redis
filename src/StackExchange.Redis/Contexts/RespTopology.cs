@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net;
 using System.Threading;
@@ -301,7 +302,12 @@ namespace StackExchange.Redis
             for (var slot = from; slot <= to; slot++) Volatile.Write(ref map[slot], owners);
 
             OnRole(primary, RespEndpointRole.Primary);
-            foreach (var replica in owners.Replicas) OnRole(replica, RespEndpointRole.Replica);
+            _primaryOfReplica.TryRemove(primary, out _); // promoted, if it was a replica: no longer anybody's
+            foreach (var replica in owners.Replicas)
+            {
+                OnRole(replica, RespEndpointRole.Replica);
+                _primaryOfReplica[replica] = primary;
+            }
 
             SlotMapSuspect = false; // answered by whoever just told us
         }
@@ -577,6 +583,47 @@ namespace StackExchange.Redis
 
                 Volatile.Write(ref _replicaSet, replicas.Count == 0 ? Array.Empty<EndPoint>() : replicas.ToArray());
             }
+        }
+
+        // ---- replica lag -------------------------------------------------------------------------------
+
+        /// <summary>Replica-lag tracking, or null when <see cref="ConfigurationOptions.MaxReplicaLag"/> is not set.</summary>
+        /// <remarks>Here because routing and the handshake both reach the topology, and both need it.</remarks>
+        internal ReplicaLagTracker? Lag { get; init; }
+
+        // replica => the primary the slot map pairs it with; the pairing lag measurement needs, in OUR addresses
+        private readonly ConcurrentDictionary<EndPoint, EndPoint> _primaryOfReplica = new();
+
+        /// <summary>Which primary a replica replicates, in this client's own topology; null when that is not known.</summary>
+        /// <param name="replica">The replica.</param>
+        /// <remarks>
+        /// <para>
+        /// <b>Our topology, never the replica's own report of its primary.</b> <c>ROLE</c> names the primary the way
+        /// replication sees it - an announced IP, the replication port - which does not reliably match the endpoint
+        /// this client dials (a host name, an address behind NAT), and a failed match is silent. So: in a cluster,
+        /// the slot map's pairing; otherwise the one primary that lag tracking has heard from itself.
+        /// </para>
+        /// <para>
+        /// Not the roles recorded here, outside a cluster: those include the primary a replica's <c>ROLE</c> named,
+        /// in the replication layer's spelling, so a primary configured by host name appears twice - once as
+        /// configured, once as the IP its replica reported - and "the one primary" would never be found.
+        /// </para>
+        /// <para>
+        /// Standalone with more than one primary answering is ambiguous, and answers null (the lag is then unknown).
+        /// </para>
+        /// </remarks>
+        internal EndPoint? PrimaryOf(EndPoint replica)
+        {
+            if (replica is null) return null;
+            if (HasSlotMap) return _primaryOfReplica.TryGetValue(replica, out var owner) ? owner : null;
+            return Lag?.SoleLivePrimary();
+        }
+
+        /// <summary>Forget an endpoint's replica-lag pairing and state, when it is retired.</summary>
+        internal void ForgetLag(EndPoint endpoint)
+        {
+            _primaryOfReplica.TryRemove(endpoint, out _);
+            Lag?.Forget(endpoint);
         }
 
         /// <summary>The slot count a cluster deployment uses; mirrors <c>ServerSelectionStrategy</c>'s constant.</summary>
