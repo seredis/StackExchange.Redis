@@ -253,19 +253,18 @@ internal static partial class Tests
         int? keyArg = options.KeyArgument;
         if (keyArg is { } k && (k < 0 || k >= argCount)) throw new ArgumentException($"--key-arg {k}: the command has {argCount} arguments");
 
-        var test = new BenchTest(string.Join(" ", parts), "custom")
-        {
-            Group = null,
-            Raw = keyArg is { } key
-                ? new Runner<int>(c =>
-                {
-                    var args = c.FillCustom();
-                    ReadOnlySpan<RedisValue> before = args.AsSpan(0, key), after = args.AsSpan(key + 1);
-                    RedisKey redisKey = (string?)args[key];
-                    return c.Target.SendAsync($"{command}{before}{redisKey}{after}", handler: SkipReply.Instance);
-                })
-                : new Runner<int>(c => c.Target.SendAsync($"{command}{(ReadOnlySpan<RedisValue>)c.FillCustom()}", handler: SkipReply.Instance)),
-        };
+        IRunner raw = keyArg is { } key
+            ? new Runner<int>(c =>
+            {
+                var args = c.FillCustom();
+                ReadOnlySpan<RedisValue> before = args.AsSpan(0, key), after = args.AsSpan(key + 1);
+                RedisKey redisKey = (string?)args[key];
+                return c.Target.SendAsync($"{command}{before}{redisKey}{after}", handler: SkipReply.Instance);
+            })
+            : new Runner<int>(c => c.Target.SendAsync($"{command}{(ReadOnlySpan<RedisValue>)c.FillCustom()}", handler: SkipReply.Instance));
+
+        // there is no group method for an arbitrary command: group and raw both send it this way
+        var test = new BenchTest(string.Join(" ", parts), "custom") { Group = raw, Raw = raw };
 
         // every argument is a template: __rand_int__ is replaced, and __data__ stands for the payload
         for (int i = 0; i < argCount; i++)

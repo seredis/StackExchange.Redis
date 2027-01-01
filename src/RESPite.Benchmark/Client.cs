@@ -9,7 +9,6 @@ namespace RESPite.Benchmark;
 /// <summary>One benchmark client: an async loop, its connection, its keys, its random generator and its results.</summary>
 internal sealed class Client(int index, Options options)
 {
-    private readonly Options _options = options;
     private long _remaining, _deadline;
 
     public int Index { get; } = index;
@@ -134,7 +133,7 @@ internal sealed class Client(int index, Options options)
     public void OnError(Exception ex)
     {
         Errors++;
-        if (_options.ShowErrors && ErrorSamples.Count < 5) ErrorSamples.Add(ex.Message);
+        if (ErrorSamples.Count < 5) ErrorSamples.Add(ex.Message);
     }
 
     public void BeginBatch(ApiMode api)

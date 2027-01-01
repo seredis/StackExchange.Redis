@@ -35,6 +35,9 @@ internal sealed class TestResult
 
     public List<KeyValuePair<string, object?>> DebugCounters { get; init; } = [];
 
+    /// <summary>Why the test did not run, when the server could not run it.</summary>
+    public string? Skipped { get; init; }
+
     public double RequestsPerSecond => Seconds > 0 ? Completed / Seconds : 0;
 }
 
@@ -205,8 +208,22 @@ internal sealed class Bench : IAsyncDisposable
 
         if (test.Prepare is { } prepare)
         {
-            foreach (var c in _clients) await prepare(c).ConfigureAwait(false);
+            try
+            {
+                foreach (var c in _clients) await prepare(c).ConfigureAwait(false);
+            }
+            catch (RedisServerException ex)
+            {
+                return Skip(test, keys, $"setup failed: {ex.Message}");
+            }
         }
+
+        // one command first, alone: a server that does not implement the command (Garnet and XADD, say), or
+        // refuses it, says so once here rather than once per request for the whole run
+        var probe = _clients[0];
+        probe.Start(1, null, record: false);
+        await runner.RunAsync(probe, new Phase(1, false, _options.Api)).ConfigureAwait(false);
+        if (probe.Errors != 0) return Skip(test, keys, probe.ErrorSamples.Count == 0 ? "the server refused it" : probe.ErrorSamples[0]);
 
         var phase = new Phase(_options.Pipeline, _options.PipelineMode == PipelineMode.Batch, _options.Api);
 
@@ -265,6 +282,9 @@ internal sealed class Bench : IAsyncDisposable
             DebugCounters = debug,
         };
     }
+
+    private static TestResult Skip(BenchTest test, string keys, string reason)
+        => new() { Test = test, Latency = new LatencyHistogram(), Keys = keys, Skipped = reason };
 
     private Task RunClientsAsync(IRunner runner, Phase phase)
     {

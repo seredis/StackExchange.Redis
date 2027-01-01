@@ -51,6 +51,11 @@ Load: `-c`, `-n`, `--duration <secs>`, `--warmup <secs>` (default 1), `-d`, `-P`
 Tests and output: `-t` (with `ping` and `lrange` as groups), `-q`, `--csv`, `--precision`, `-e`, `-l`, `--keep`.
 `PING_INLINE` is not offered: the library never sends inline commands.
 
+Each test sends one command on its own before it starts. If the server refuses it, or refuses the setup, the test
+is reported as skipped with the server's error and the run moves on. That is how a server that does not implement
+every command in the suite (Garnet and `XADD`, for example) is handled. With `--csv`, the skip goes to stderr and
+no row is written.
+
 ## Building against other versions
 
 `dotnet build /p:TargetVer=3` (or `2`) builds against that package instead of this repository's source, with the

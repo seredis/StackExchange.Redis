@@ -33,6 +33,15 @@ internal static class Report
 
     public static void Write(Options o, TestResult r)
     {
+        if (r.Skipped is { } reason)
+        {
+            // CSV stays machine-readable: no row, and the reason on stderr
+            var skipped = $"{r.Test.Name}: skipped: {reason}";
+            if (o.Csv) Console.Error.WriteLine(skipped);
+            else Console.WriteLine(o.Quiet ? skipped : $"====== {r.Test.Name} ======\n  {skipped}\n");
+            return;
+        }
+
         var h = r.Latency;
         string Ms(long nanos) => (nanos / 1_000_000.0).ToString("F" + o.Precision, Invariant);
         double avg = h.Count == 0 ? 0 : h.SumNanos / h.Count;
@@ -83,7 +92,10 @@ internal static class Report
         if (r.Errors != 0)
         {
             sb.AppendLine($"  errors: {r.Errors:#,##0}");
-            foreach (var s in r.ErrorSamples) sb.AppendLine($"    {s}");
+            if (o.ShowErrors)
+            {
+                foreach (var s in r.ErrorSamples) sb.AppendLine($"    {s}");
+            }
         }
 
         if (r.DebugCounters.Count != 0)
