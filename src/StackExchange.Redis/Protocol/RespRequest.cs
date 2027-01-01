@@ -128,6 +128,18 @@ namespace StackExchange.Redis.Protocol
         internal int TryGetAllArguments(scoped Span<KeyRange> target)
             => _array is null ? -1 : RespRequestFrame.ResolveAllArguments(_array, _offset, _length, target);
 
+        /// <summary>The first argument after the command token; see <see cref="RespRequestFrame.TryResolveFirstArgument"/>.</summary>
+        /// <param name="range">The first argument's payload.</param>
+        internal bool TryGetFirstArgument(out KeyRange range)
+        {
+            if (_array is null)
+            {
+                range = default;
+                return false;
+            }
+            return RespRequestFrame.TryResolveFirstArgument(_array, _offset, _length, out range);
+        }
+
         /// <summary>Resolve a <see cref="KeyRange"/> against the underlying buffer.</summary>
         /// <param name="range">The range to resolve.</param>
         public ReadOnlySpan<byte> GetKey(in KeyRange range)

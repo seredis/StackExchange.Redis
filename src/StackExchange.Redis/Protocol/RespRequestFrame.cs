@@ -290,6 +290,43 @@ namespace StackExchange.Redis.Protocol
             return count;
         }
 
+        /// <summary>The first argument after the command token, without walking the rest of the frame.</summary>
+        /// <param name="buffer">The frame's buffer.</param>
+        /// <param name="start">The frame's start within <paramref name="buffer"/>.</param>
+        /// <param name="length">The frame's length.</param>
+        /// <param name="range">The first argument's payload, buffer-absolute.</param>
+        /// <returns>False when the frame carries no argument beyond the command.</returns>
+        internal static bool TryResolveFirstArgument(byte[] buffer, int start, int length, out KeyRange range)
+        {
+            var end = start + length;
+            var i = start;
+            while (buffer[i] != (byte)'\n') i++; // past the '*N\r\n' header
+            i++;
+
+            for (var arg = 0; i < end; arg++)
+            {
+                var j = i + 1; // past the '$'
+                var bulk = 0;
+                while (buffer[j] != (byte)'\r')
+                {
+                    bulk = (bulk * 10) + (buffer[j] - (byte)'0');
+                    j++;
+                }
+
+                var payload = j + 2;
+                if (arg == 1)
+                {
+                    range = new KeyRange(payload, bulk);
+                    return true;
+                }
+
+                i = payload + bulk + 2;
+            }
+
+            range = default;
+            return false;
+        }
+
         /// <summary>Resolve a <see cref="KeyRange"/> against the underlying buffer.</summary>
         public readonly ReadOnlySpan<byte> GetKey(in KeyRange range) => new(_buffer, range.Offset, range.Length);
 

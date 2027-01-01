@@ -128,18 +128,28 @@ internal static partial class AdminCommands
     /// </remarks>
     internal static bool TryGetSubCommand(in RespRequest request, out SubCommand subCommand)
     {
-        // the command token is not an argument here, so index 0 IS the sub-command; and the span must
-        // be big enough for every argument, because resolving refuses a short one rather than filling
-        // what it can - so it is sized from the whole frame, which is an upper bound
-        var wanted = request.ArgCount;
-        Span<KeyRange> ranges = wanted <= 16 ? stackalloc KeyRange[16] : new KeyRange[wanted];
-        if (request.TryGetAllArguments(ranges) > 0
-            && SubCommandMetadata.TryParse(request.GetKey(ranges[0]), out subCommand))
+        // only the first argument is read: walking the whole frame (as resolving every argument does)
+        // costs every command its full length, and a heap array past 16 arguments
+        if (request.TryGetFirstArgument(out var range)
+            && SubCommandMetadata.TryParse(request.GetKey(range), out subCommand))
         {
             return true;
         }
 
         subCommand = SubCommand.Unknown;
         return false;
+    }
+
+    /// <summary>Whether a rendered request needs <c>AllowAdmin</c>.</summary>
+    /// <param name="request">The rendered request.</param>
+    /// <remarks>
+    /// The sub-command is looked up only for the commands whose answer depends on it (today, only
+    /// <c>CLIENT</c>), because this runs for every command sent while <c>AllowAdmin</c> is off.
+    /// </remarks>
+    internal static bool IsAdminRequest(in RespRequest request)
+    {
+        var command = request.Command;
+        SubCommand? subCommand = command == RedisCommand.CLIENT && TryGetSubCommand(in request, out var sub) ? sub : null;
+        return IsAdminCommand(command, subCommand);
     }
 }
