@@ -62,4 +62,8 @@ no row is written.
 classic API only. `/p:IncludePreviewTargets=true` adds a `net11.0` target with .NET 11 runtime-native async on, in
 both this tool and the library; add `/p:DisableRuntimeAsync=true` for the control build. The banner says which.
 
+`--alloc-types` ranks what each test allocates, by type, from the runtime's sampled allocation events; the figures are
+estimates in bytes per operation, good for finding the culprit rather than for exact accounting. Every test reports
+client CPU as cores kept busy.
+
 A DEBUG build says so in its banner, and prints RESPite's internal counters after each test.

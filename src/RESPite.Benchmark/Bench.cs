@@ -41,6 +41,9 @@ internal sealed class TestResult
     /// <summary>Client CPU over the timed phase, as cores kept busy on average.</summary>
     public double CoresBusy { get; init; }
 
+    /// <summary>With <c>--alloc-types</c>: sampled bytes by type over the timed phase.</summary>
+    public List<KeyValuePair<string, long>> AllocationTypes { get; init; } = [];
+
     public double RequestsPerSecond => Seconds > 0 ? Completed / Seconds : 0;
 }
 
@@ -52,6 +55,7 @@ internal sealed class Bench : IAsyncDisposable
     private readonly Client[] _clients;
     private readonly IServer[] _primaries;
     private readonly HashSet<string> _fixedKeys = [];
+    private AllocationSampler? _sampler;
 
     private Bench(Options options, ConnectionMultiplexer[] multiplexers, IServer[] primaries, Client[] clients)
     {
@@ -244,6 +248,7 @@ internal sealed class Bench : IAsyncDisposable
         }
 
         _ = DebugCountersReader.Snapshot(); // resets them
+        if (_options.AllocationTypes) (_sampler ??= new AllocationSampler()).Start();
         int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
         long allocated = GC.GetTotalAllocatedBytes(precise: true);
         var process = Process.GetCurrentProcess();
@@ -251,6 +256,7 @@ internal sealed class Bench : IAsyncDisposable
         var watch = Stopwatch.StartNew();
         await RunClientsAsync(runner, phase).ConfigureAwait(false);
         watch.Stop();
+        var allocationTypes = _sampler?.Stop() ?? [];
         process.Refresh();
         cpu = process.TotalProcessorTime - cpu;
         allocated = GC.GetTotalAllocatedBytes(precise: true) - allocated;
@@ -288,6 +294,7 @@ internal sealed class Bench : IAsyncDisposable
             Keys = keys,
             DebugCounters = debug,
             CoresBusy = cpu.TotalSeconds / watch.Elapsed.TotalSeconds,
+            AllocationTypes = allocationTypes,
         };
     }
 
@@ -327,6 +334,7 @@ internal sealed class Bench : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _sampler?.Dispose();
 #if NEWCORE
         foreach (var c in _clients)
         {

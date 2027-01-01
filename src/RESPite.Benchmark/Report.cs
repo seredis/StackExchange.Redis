@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace RESPite.Benchmark;
@@ -96,6 +97,15 @@ internal static class Report
             if (o.ShowErrors)
             {
                 foreach (var s in r.ErrorSamples) sb.AppendLine($"    {s}");
+            }
+        }
+
+        if (r.AllocationTypes.Count != 0 && r.Completed != 0)
+        {
+            sb.AppendLine("  allocations by type (sampled; bytes/op):");
+            foreach (var pair in r.AllocationTypes.Take(8))
+            {
+                sb.AppendLine($"    {(double)pair.Value / r.Completed,8:F1}  {pair.Key}");
             }
         }
 

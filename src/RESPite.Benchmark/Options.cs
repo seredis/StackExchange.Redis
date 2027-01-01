@@ -78,6 +78,8 @@ internal sealed class Options
 
     public bool Keep { get; private set; }
 
+    public bool AllocationTypes { get; private set; }
+
     public int Precision { get; private set; } = 3;
 
     public ConnectionModel Connections { get; private set; } = ConnectionModel.Mux;
@@ -144,6 +146,7 @@ internal sealed class Options
                 case "--csv": o.Csv = true; break;
                 case "-e": o.ShowErrors = true; break;
                 case "--keep": o.Keep = true; break;
+                case "--alloc-types": o.AllocationTypes = true; break;
                 case "--precision": o.Precision = Int(args, ref i, 0); break;
                 case "-t":
                     foreach (var t in Next(args, ref i).Split(','))
@@ -344,5 +347,6 @@ internal sealed class Options
           -e                   Print the first server errors of each test
           -l                   Loop forever
           --keep               Do not delete the fixed keys at the end
+          --alloc-types        Rank what is allocated during each test, by type (sampled)
         """;
 }
