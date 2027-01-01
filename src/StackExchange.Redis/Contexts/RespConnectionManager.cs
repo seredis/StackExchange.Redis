@@ -251,7 +251,7 @@ namespace StackExchange.Redis
                         core._onDemandDials.TryRemove(dial.Endpoint, out _);
                     }
                 },
-                new SubscriptionDial(this, endpoint, holdPublishes: false));
+                new SubscriptionDial(this, endpoint, held: null));
         }
 
         /// <summary>The endpoints <see cref="DialIfDeferred"/> is dialling now.</summary>
@@ -1863,7 +1863,7 @@ namespace StackExchange.Redis
                         dial.Core.ReportUnlessOrdinaryClosure(ex, dial.Endpoint);
                     }
                 },
-                new SubscriptionDial(this, endpoint, holdPublishes: false));
+                new SubscriptionDial(this, endpoint, held: null));
 
         /// <summary>Start this endpoint's subscription connection, without waiting for it.</summary>
         /// <param name="endpoint">The endpoint whose deliveries now need a socket of their own.</param>
@@ -1883,9 +1883,11 @@ namespace StackExchange.Redis
             // recorded BEFORE the dial starts, not inside it: the point of the record is that a publish
             // issued between here and the re-place can see that one is coming, and a record written from
             // the worker is written too late to be seen by the thing it exists to hold back.
+            TaskCompletionSource<bool>? held = null;
             if (holdPublishes)
             {
-                _settling.Set(endpoint, new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+                held = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _settling.Set(endpoint, held);
             }
 
             ThreadPool.QueueUserWorkItem(
@@ -1906,13 +1908,22 @@ namespace StackExchange.Redis
                         // once the re-place has gone out; this only bounds the wait, so that a replacement
                         // which never arrives cannot hold a publish for ever.
                         //
-                        // ONLY when something is actually waiting. A timer armed after every dial keeps
-                        // this state - and through it the core and the multiplexer - reachable for the
-                        // whole timeout, which is a rooted multiplexer per dial and six of them per
-                        // cluster connect. `GarbageCollectionTests.MuxerIsCollected` says so directly.
-                        if (dial.HoldsPublishes)
+                        // ONLY when something is actually waiting, and only for as long as it waits. A
+                        // pending timer keeps this state - and through it the core and the multiplexer -
+                        // reachable, so a delay left to run its whole timeout is a multiplexer that stays
+                        // alive for that long after it is disposed. Since #3397 this path runs on every
+                        // RESP3 connect to a server that cannot share (sharing is `Auto` by default, and
+                        // HELLO is what says no), so that was every such multiplexer, for the full sync
+                        // timeout. The timer is cancelled as soon as the hold is released - by the
+                        // re-place, or by `DisposeAsync` - and `GarbageCollectionTests` measures it.
+                        if (dial.Held is { } held)
                         {
-                            await Task.Delay(core._multiplexer.TimeoutMilliseconds).ConfigureAwait(false);
+                            using var timeout = new CancellationTokenSource();
+                            var delay = Task.Delay(core._multiplexer.TimeoutMilliseconds, timeout.Token);
+                            if (await Task.WhenAny(held.Task, delay).ConfigureAwait(false) != delay)
+                            {
+                                timeout.Cancel();
+                            }
                         }
                     }
                     catch (Exception ex)
@@ -1926,7 +1937,7 @@ namespace StackExchange.Redis
                         core.SubscriptionsSettled(ep);
                     }
                 },
-                new SubscriptionDial(this, endpoint, holdPublishes));
+                new SubscriptionDial(this, endpoint, held));
         }
 
         /// <summary>The state a queued dial needs, as a class because this library cannot use tuples.</summary>
@@ -1935,13 +1946,14 @@ namespace StackExchange.Redis
         /// <c>SanityChecks.ValueTupleNotReferenced</c> fails the build's intent if one creeps in. A single
         /// allocation per dial, and a dial is already opening a socket.
         /// </remarks>
-        private sealed class SubscriptionDial(RespConnectionManager core, EndPoint endpoint, bool holdPublishes)
+        private sealed class SubscriptionDial(RespConnectionManager core, EndPoint endpoint, TaskCompletionSource<bool>? held)
         {
             public RespConnectionManager Core => core;
 
             public EndPoint Endpoint => endpoint;
 
-            public bool HoldsPublishes => holdPublishes;
+            /// <summary>The hold this dial's publishes wait on, or <see langword="null"/> when it holds none.</summary>
+            public TaskCompletionSource<bool>? Held => held;
         }
 
         // asked IsEmpty on every publish (SubscriptionsSettling) and empty nearly always: see SparseConcurrentMap
@@ -3614,6 +3626,10 @@ namespace StackExchange.Redis
             foreach (var executor in _endpoints.Values) await DisposeQuietlyAsync(executor).ConfigureAwait(false);
             foreach (var executor in _subscriptions.Values) await DisposeQuietlyAsync(executor).ConfigureAwait(false);
             DisposeLeases();
+
+            // release any publish hold still pending: nothing will re-place those subscriptions now, and
+            // the dial waiting on a hold keeps a timer - and through it this multiplexer - alive until it is
+            foreach (var pair in _settling) SubscriptionsSettled(pair.Key);
 
             _subscriptions.Clear();
 
