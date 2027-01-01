@@ -436,7 +436,8 @@ are *in date*, and replica reads go to those.
 connected primary and replica. It records when each primary was at which replication offset, and looks each
 replica's offset up in that history: the replica holds everything the primary had at that time, so its data is no
 older than that. Every time is the client's own clock, so server clocks do not matter. The estimate can only
-overstate the lag, by up to one heartbeat interval plus the round trips.
+overstate the lag, by up to one heartbeat interval plus the round trips: a healthy replica reads somewhere between
+zero and one heartbeat.
 
 - **The smallest useful value is about two heartbeat intervals**: `maxReplicaLag=2000` with the default
   heartbeat. Below that, healthy replicas cross the threshold on measurement noise alone. `maxReplicaLag=5000` is
@@ -444,11 +445,13 @@ overstate the lag, by up to one heartbeat interval plus the round trips.
   heartbeat). That means one more `ROLE` per connected server per heartbeat, and the heartbeat also drives
   keep-alives and timeout checks.
 - **A replica that stops answering** is treated as lagging once its `ROLE` has been outstanding for longer than
-  `maxReplicaLag`. A replica that reports it is not in sync with its primary (connecting, or syncing) is lagging too.
+  `maxReplicaLag`, which is noticed within `maxReplicaLag` plus two heartbeat intervals of the stall starting. A
+  replica that reports it is not in sync with its primary (connecting, or syncing) is lagging too.
 - **To avoid flapping**, a replica marked as lagging is only marked in date again once it is back under 75% of the
   threshold.
 - **The cost** is one `ROLE` per connected primary and replica per heartbeat, and only when `maxReplicaLag` is set.
-  Routing does no measuring: while no replica is lagging, the check is a single read.
+  It takes the place of the idle keep-alive `PING` on those connections, and records the server's latency as that
+  `PING` did. Routing does no measuring: while no replica is lagging, the check is a single read.
 - **Transitions are logged** (event 152 when a replica starts lagging, 153 when it catches up), not every sample.
 
 **What it does not promise.** This limits how stale a replica read can be. It is not read-your-writes: a read can
@@ -458,8 +461,16 @@ replica. Successive reads can also land on different in-date replicas, so a late
 data than an earlier one.
 
 Lag is measured between each replica and its primary in the client's own view of the deployment: the cluster slot
-map, or, without cluster, the endpoint known to be the primary. It needs `ROLE`, so it does nothing where `ROLE` is
-disabled or renamed away, and it does nothing on servers that do not expose replicas to clients.
+map, or, without cluster, the one configured endpoint that answers `ROLE` as a primary. It is never matched by the
+address a replica reports for its primary, which is often not the one you configured (a host name where the replica
+reports an IP, or an address inside a container). Without cluster, while more than one endpoint answers as a primary
+(say, during a failover), lag is unknown.
+
+**It needs `ROLE`**, which is in the `@admin` and `@dangerous` ACL categories, so a user restricted to `@read`/`@write` cannot send it.
+Where `ROLE` is refused, or disabled in the command map, lag cannot be measured: warning event 154 is logged once,
+and every replica counts as of unknown lag - in date without `maxReplicaFallbackLag`, so lag changes nothing, and past
+it with one, so `PreferReplica` reads go to the primary. Grant `+role` to the client's user. It also does nothing on
+servers that do not expose replicas to clients.
 
 ## Host names and slow DNS
 

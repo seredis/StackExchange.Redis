@@ -148,6 +148,15 @@ public static class TestConfig
         public int FailoverReplicaPort { get; set; } = 6383;
         public string FailoverReplicaServerAndPort => FailoverReplicaServer + ":" + FailoverReplicaPort.ToString();
 
+        // a primary/replica pair with DEBUG enabled, for tests that stall a server (DEBUG SLEEP); nothing else uses it
+        public string DebugPrimaryServer { get; set; } = "127.0.0.1";
+        public int DebugPrimaryPort { get; set; } = 6386;
+        public string DebugPrimaryServerAndPort => DebugPrimaryServer + ":" + DebugPrimaryPort.ToString();
+
+        public string DebugReplicaServer { get; set; } = "127.0.0.1";
+        public int DebugReplicaPort { get; set; } = 6387;
+        public string DebugReplicaServerAndPort => DebugReplicaServer + ":" + DebugReplicaPort.ToString();
+
         public string IPv4Server { get; set; } = "127.0.0.1";
         public int IPv4Port { get; set; } = 6379;
         public string IPv6Server { get; set; } = "::1";

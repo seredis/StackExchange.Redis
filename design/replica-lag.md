@@ -1,9 +1,10 @@
 # Replica selection: lag and availability zone (draft)
 
-Status: replica lag (phases 1 and 2) implemented; availability zone, `DiscoverReplicas` and the health-check probe
-are not. The connect mode in phase 3 shipped as `ConnectMode.ReplicasOnDemand` (#3575). Tracks #3470 (replica lag, from OSS replication data, not the Enterprise
-REST API) and #2983 (preferring replicas in the client's availability zone). Both change the same choice,
-which replica a read goes to, so they are designed together and ship together.
+Status: the lag parts of phases 1 and 2 are implemented (#3598); availability zone, `DiscoverReplicas` and the
+health-check probe are not. The connect mode in phase 3 shipped as `ConnectMode.ReplicasOnDemand` (#3575). Tracks
+#3470 (replica lag, from OSS replication data, not the Enterprise REST API) and #2983 (preferring replicas in the
+client's availability zone). Both change the same choice, which replica a read goes to, so they are designed
+together. Lag ships first, and the zone separately (see "Phasing").
 
 ## Goal
 
@@ -135,7 +136,9 @@ remember *when* the primary was at each position, then a replica's position tell
 from.
 
 **State:** per primary, a small ring of `(timestamp, offset)` samples, holding enough to cover the
-largest threshold. A dozen or so, at one per heartbeat.
+largest threshold plus two heartbeats. A dozen or so, at one per heartbeat. It starts at 16 entries and grows as it
+fills, up to what the thresholds need, with a ceiling of 16384 (four and a half hours at one sample a second), so
+a long `MaxReplicaFallbackLag` is measured rather than assumed.
 
 **Each heartbeat:**
 
@@ -143,9 +146,16 @@ largest threshold. A dozen or so, at one per heartbeat.
 2. Send `ROLE` to each of its replicas. Read `R`, the replica's offset, and take `now` as the moment the
    reply arrived.
 3. For each replica, find the **latest** sample with `P <= R`. Its lag is `now - t` for that sample.
-   - If `R` is at or above the newest `P`, the lag is 0.
-   - If `R` is below every sample in the ring, the lag is at least `now - oldest`. That is over every
-     threshold the ring was sized for, so it is simply "lagging".
+   - That includes the newest sample. A replica at or above the newest `P` has everything we have seen, but the
+     primary may have written more since, so its lag is `now - t_newest`, not 0. (An earlier draft said 0 here,
+     which is the one case where the answer would understate.)
+   - If `R` is below every sample in the ring, the lag is at least `now - oldest`: a lower bound. Once the ring
+     spans the threshold, that is over it, so the replica is lagging. Before then (just after connecting, when the
+     ring holds a sample or two) it says only that the replica is a few moments behind, which is no evidence of
+     lag, so the lag is *unknown*.
+   - Two replicas both below the ring share that lower bound. To rank them, the fallback adds the time the primary
+     took to write the bytes each is short of the oldest sample, at the rate the ring shows. The estimate is used
+     only for ranking; thresholds and log messages use the bound.
 
 **Why this is sound:** `P <= R` means the replica holds everything the primary had at time `t`. So the
 replica's data is no older than `t`.
@@ -175,7 +185,8 @@ looking the replica's offset up in the primary's history.
 - **Sampling:** the answer overstates the lag by up to one heartbeat interval.
 - **Round trips:** stamping the primary's sample with its send time, and the replica's with its receipt
   time, overstates it by up to the round trips.
-- **Never understated.** A replica is never called in date when it is not.
+- **Never understated.** A replica is never called in date when it is not. Every measured figure is an upper
+  bound on how old the replica's data is, including for a replica caught up with the newest sample.
 - **The practical floor** is one heartbeat interval: a healthy replica reads 0–1 s with the default 1 s
   heartbeat. Measured: 0–0.25 s with 0.25 s sampling.
   - Thresholds should be at least about two heartbeat intervals, and the docs say so.
@@ -187,8 +198,8 @@ looking the replica's offset up in the primary's history.
 **Edge cases:**
 
 - **An idle primary:** its offset barely moves (a replication `PING` every 10 s), so a caught-up replica
-  has `R` equal to the newest `P`, and reads 0.
-  - A replica can be stalled while nothing is written, and still read 0. That is correct: its data is
+  has `R` equal to the newest `P`, and reads the newest sample's age: under one heartbeat.
+  - A replica can be stalled while nothing is written, and still read in date. That is correct: its data is
     not stale.
   - The stall still shows up as the replica not answering.
 - **A role change or failover in the shard:** the ring is cleared. The history belongs to the old
@@ -362,6 +373,9 @@ public TimeSpan? MaxReplicaFallbackLag { get; set; } // "maxReplicaFallbackLag=<
 Validation:
 
 - The values must be positive.
+- A `MaxReplicaFallbackLag` below `MaxReplicaLag` is treated as equal to it, rather than refused. The two readings
+  of such a value agree on what the caller wants (the primary past that point), so refusing it would only be
+  pedantry, and the docs say so.
 - The docs state the resolution: the heartbeat interval (1 s by default).
 - We do not clamp. A small value is legal, just noisy.
 
@@ -405,9 +419,11 @@ alongside the settings:
 - **Reads can go backwards in time.** Successive reads can land on different in-date replicas, one
   slightly behind the other (see "What this means for the design", point 5).
 - **It is a periodic estimate.** Lag that starts between two heartbeats is not seen until the next one;
-  a replica can serve for up to one heartbeat after it falls behind. With a cutoff set, a replica whose
-  `ROLE` is outstanding for longer than `MaxReplicaLag` is treated as lagging, which bounds that window
-  for a stalled replica.
+  a replica can serve for up to one heartbeat after it falls behind. A replica whose `ROLE` is outstanding for
+  longer than `MaxReplicaLag` is treated as lagging, which bounds that window for a stalled replica: it is noticed
+  within `MaxReplicaLag` plus two heartbeats of the stall starting (the probe that hangs is sent up to a heartbeat
+  after the stall begins, and is found overdue at a heartbeat). Measured on real servers, with a 1 s threshold and
+  a 250 ms heartbeat: flagged at ~1.44 s.
 
 Flapping near either threshold is handled internally, with no setting: a replica is flagged above the
 threshold, and the flag clears only once it is back under about 75% of it.
@@ -473,7 +489,11 @@ connection we already route through. Which primary a replica belongs to comes fr
 which already holds the grouping in our own address universe:
 
 - in a cluster, the slot map: the slot's primary and its replicas;
-- standalone or sentinel, the endpoint whose learned role is primary.
+- standalone or sentinel, the one dialled endpoint that has itself answered `ROLE` as a primary within the sample
+  expiry. Not "the endpoint whose learned role is primary": learned roles include the primary a replica's `ROLE`
+  names, in the replication layer's spelling, so a primary configured by host name would appear twice (as
+  configured, and as the IP its replica reports), and the pairing would silently fail. A primary that has stopped
+  answering (failed over, not back yet) drops out of the count on its own.
 
 The replica's own `ROLE` also names its primary (`master_host`, `master_port`), but that is the
 replication layer's spelling again, so it is not used for matching.
@@ -482,8 +502,10 @@ Only when `MaxReplicaLag` is set, on each heartbeat, from `RespConnectionManager
 
 1. **Primaries:** send `ROLE` to each connected primary and append its **own** offset, with a timestamp,
    to that primary's ring. The replica list in the reply is ignored.
-2. **Replicas:** send `ROLE` to each connected replica, instead of the idle keep-alive `PING`. This gives
-   its exact offset and its link state.
+2. **Replicas:** send `ROLE` to each connected replica. This gives its exact offset and its link state. It
+   takes the place of the idle keep-alive `PING`: the `ROLE` is a write, so a connection sampled every heartbeat is
+   never idle long enough for the `PING` to be sent, and the `ROLE` round trip records the server's latency as the
+   `PING` did.
 3. **Compute:** measure each replica's offset against its primary's ring. Set or clear the **lagging**
    flag in `RespTopology`.
 
@@ -509,7 +531,15 @@ Rules when data is missing:
     replica promptly: in the measurements, a replica stalled with `DEBUG SLEEP` simply did not answer
     until the stall ended.
 - **A sample older than `MaxReplicaLag` plus two heartbeats:** the flag is cleared to *unknown*. A frozen
-  heartbeat must not pin a replica out of rotation.
+  heartbeat must not pin a replica out of rotation. The heartbeat also drops expired flags, so a flagged replica
+  that disconnects stops costing routing a lookup.
+- **A lower bound** (the replica is behind the whole ring, or has not answered for longer than `MaxReplicaLag`)
+  makes the replica lagging. With a cutoff set it also makes it past the cutoff, whether or not the bound reaches
+  it: the true lag is not known to be under the cutoff, and unknown counts as past it.
+- **`ROLE` refused or disabled** (it is `@admin` and `@dangerous`, so an ACL for an ordinary application user
+  refuses it): nothing can be measured, and every replica is unknown. A warning is logged once, saying which of the
+  two consequences applies (no effect without a cutoff; the primary for `PreferReplica` with one), because either
+  way the feature is then quietly doing something other than what was configured.
 - **A replica we cannot reach** is already routed around (`IsKnownDown`).
 
 Fire-and-forget, like the keep-alive: the heartbeat never waits for a reply.
@@ -763,7 +793,9 @@ phase 1 of it, since both need the same `ROLE` reply.
 
 ## Phasing
 
-Lag and availability zone ship together, as one change. Within it, the order of work is:
+Lag and availability zone were designed together, but ship separately: lag first (#3598), the zone after. They can
+ship apart because the zone only orders replicas that are already usable (decision 16), so it changes nothing that
+lag decides, and lag was the feature asked for (#3470). The order of work is:
 
 0. (Optional, independent) `DiscoverReplicas`.
 1. Measurement and logging, with the routing unchanged: lag sampling, and reading the zone from `HELLO`.
@@ -789,11 +821,14 @@ Not planned: the health-check probe (decision 11); a separate change if it is wa
 - **With a cutoff:** a `PreferReplica` read issued immediately after connect goes to the primary until
   the replica has been measured, and to the replica once it has.
 - **Real servers:**
-  - Our compose topology has `DEBUG` disabled. Add a dedicated debug-enabled primary/replica pair
-    (new ports) rather than enabling it on 6379/6380, which other tests share.
-  - A `DEBUG SLEEP` on the replica must flip it to lagging within `MaxReplicaLag` plus one heartbeat,
-    and back within a heartbeat or two once it recovers.
-- **Cluster:** the same on one shard of the 7000–7005 cluster, if a node there can be given `DEBUG`.
+  - Our compose topology has `DEBUG` disabled. A dedicated debug-enabled primary/replica pair (6386/6387) is used
+    rather than enabling it on 6379/6380, which other tests share.
+  - A `DEBUG SLEEP` on the replica must flip it to lagging within `MaxReplicaLag` plus two heartbeats,
+    and back within a heartbeat or two once it recovers (`ReplicaLagServerTests`).
+- **Cluster:** not on real servers. The cluster nodes (7000–7005) are shared, and a `DEBUG SLEEP` there would stall
+  other tests; the routing and the failover re-pairing are covered against the in-process cluster instead.
+- **Pairing:** a replica whose `ROLE` names its primary by an address we were not given is still measured; a
+  refused `ROLE` is reported.
 - **Availability zone:**
   - unit: `HELLO` replies with and without `availability_zone`, on RESP2 and RESP3;
   - routing: with two replicas, one local, every replica read goes to the local one; with the local one

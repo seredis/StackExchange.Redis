@@ -946,6 +946,13 @@ internal static partial class LoggerExtensions
         Message = "{EndPoint} has caught up with its primary: {Lag} behind")]
     internal static partial void LogInformationReplicaCaughtUp(this ILogger logger, EndPointLogValue endPoint, string lag);
 
+    // once per multiplexer: the feature is then doing something other than what was configured, and says so
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        EventId = 154,
+        Message = "Replica lag cannot be measured: {Reason}; {Consequence}")]
+    internal static partial void LogWarningReplicaLagCannotMeasure(this ILogger logger, string reason, string consequence);
+
     // Debug, not a warning: a message landing just after its unsubscribe is an ordinary race. It exists for the
     // case that is not - a subscription the server is delivering to that the registry cannot match.
     [LoggerMessage(

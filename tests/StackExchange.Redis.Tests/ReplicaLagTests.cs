@@ -66,21 +66,23 @@ public class ReplicaLagTests(ITestOutputHelper log)
     }
 
     [Fact]
-    public void AtOrAboveTheNewestSampleIsNotBehind()
+    public void AtOrAboveTheNewestSampleIsNoOlderThanIt()
     {
+        // caught up with what we last saw of the primary - but the primary may have moved on since, so the honest
+        // answer is the age of that sample, not zero: the measurement only ever overstates
         var clock = new FakeClock();
         var tracker = Tracker(clock);
         SamplePrimary(tracker, clock, 500);
         clock.Now += 800;
         SampleReplica(tracker, 500);
-        Assert.Equal(0, tracker.LagForTest(Replica));
+        Assert.Equal(800, tracker.LagForTest(Replica));
 
-        SampleReplica(tracker, 600); // ahead of what we last asked the primary: caught up with it
-        Assert.Equal(0, tracker.LagForTest(Replica));
+        SampleReplica(tracker, 600); // ahead of what we last asked the primary: still only known up to that sample
+        Assert.Equal(800, tracker.LagForTest(Replica));
     }
 
     [Fact]
-    public void AnIdlePrimaryWithACaughtUpReplicaReadsZero()
+    public void AnIdlePrimaryWithACaughtUpReplicaReadsUnderAHeartbeat()
     {
         var clock = new FakeClock();
         var tracker = Tracker(clock);
@@ -91,7 +93,7 @@ public class ReplicaLagTests(ITestOutputHelper log)
         }
 
         SampleReplica(tracker, 42);
-        Assert.Equal(0, tracker.LagForTest(Replica));
+        Assert.Equal(1000, tracker.LagForTest(Replica)); // the newest sample's age: one heartbeat
         Assert.Equal(ReplicaFreshness.InDate, Judge(tracker));
     }
 
@@ -193,15 +195,102 @@ public class ReplicaLagTests(ITestOutputHelper log)
     }
 
     [Fact]
-    public void BehindEverythingRecordedIsLagging()
+    public void BehindAShortHistoryIsUnknownNotLagging()
     {
-        // the safe way to err: a replica behind the oldest sample is at least that old, and is flagged
+        // just after connecting, the history is a sample or two; a replica a few bytes behind it is "at least 10ms
+        // old", which is no evidence of lag - so it is unknown (in date without a cutoff), not flagged and logged
         var clock = new FakeClock();
-        var tracker = Tracker(clock);
+        var logger = new ListLogger();
+        var tracker = new ReplicaLagTracker(TimeSpan.FromSeconds(3), null, TimeSpan.FromSeconds(1), logger, clock.Read);
+        tracker.OnRole(Primary, PrimaryRole(1000), clock.Now, null);
+        clock.Now += 10;
+        tracker.OnRole(Replica, ReplicaRole(999), 0, Primary);
+        Assert.Null(tracker.LagForTest(Replica));
+        Assert.Equal(ReplicaFreshness.InDate, Judge(tracker));
+        Assert.False(tracker.IsFlaggedForTest(Replica));
+        Assert.Empty(logger.Messages);
+    }
+
+    [Fact]
+    public void BehindAShortHistoryWithACutoffIsPastIt()
+    {
+        // the same, where unknown is not trusted
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, cutoff: 5000);
         SamplePrimary(tracker, clock, 1000);
         clock.Now += 10;
         SampleReplica(tracker, 999);
+        Assert.Equal(ReplicaFreshness.PastCutoff, Judge(tracker));
+    }
+
+    [Fact]
+    public void BehindAHistoryThatSpansTheThresholdIsLagging()
+    {
+        // behind everything recorded, where that already goes back further than the threshold: at least that old
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, maxLag: 1000, heartbeat: 100);
+        for (int i = 0; i < 12; i++) // within the history's 14
+        {
+            SamplePrimary(tracker, clock, 1000 + i);
+            clock.Now += 100;
+        }
+
+        SampleReplica(tracker, 999);
+
+        // the oldest sample's age (1200, the lower bound) plus one byte at 11 bytes per 1100ms: ranked as 1300
+        Assert.Equal(1300, tracker.LagForTest(Replica));
         Assert.Equal(ReplicaFreshness.Lagging, Judge(tracker));
+    }
+
+    [Fact]
+    public void TwoReplicasBehindTheHistoryAreRankedByHowFar()
+    {
+        // both behind everything recorded share the same lower bound; the estimate still says which is further behind,
+        // so the least-lagged fallback picks the nearer one rather than alternating
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, maxLag: 400, heartbeat: 100);
+        for (int i = 0; i < 20; i++)
+        {
+            SamplePrimary(tracker, clock, 1_000_000 + (i * 100_000L)); // 1000 bytes a millisecond
+            clock.Now += 100;
+        }
+
+        var far = new IPEndPoint(IPAddress.Loopback, 7002);
+        SampleReplica(tracker, 500_000);
+        tracker.OnRole(far, ReplicaRole(100_000), 0, Primary);
+        Assert.Equal(ReplicaFreshness.Lagging, tracker.Freshness(Replica, out var near));
+        Assert.Equal(ReplicaFreshness.Lagging, tracker.Freshness(far, out var farther));
+        Assert.True(near < farther, $"{near} vs {farther}");
+    }
+
+    [Fact]
+    public void ALongCutoffIsMeasuredNotAssumed()
+    {
+        // a cutoff of ten minutes at one sample a second needs 600-odd samples; the history grows to hold them, so a
+        // replica five minutes behind is measured as that - lagging, but not past the cutoff
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, maxLag: 1000, cutoff: 600_000, heartbeat: 1000);
+        Assert.True(tracker.HistoryLength > 600);
+        for (int i = 0; i < 700; i++)
+        {
+            SamplePrimary(tracker, clock, i * 100L);
+            clock.Now += 1000;
+        }
+
+        Assert.True(tracker.HistoryCapacityForTest(Primary) > 600);
+        var fiveMinutesAgo = 400 * 100L; // the offset of the sample taken at 410,000; now is 710,000
+        SampleReplica(tracker, fiveMinutesAgo);
+        Assert.Equal(300_000, tracker.LagForTest(Replica));
+        Assert.Equal(ReplicaFreshness.Lagging, Judge(tracker));
+    }
+
+    [Fact]
+    public void TheHistoryStartsSmall()
+    {
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, maxLag: 1000, cutoff: 600_000, heartbeat: 1000);
+        SamplePrimary(tracker, clock, 100);
+        Assert.Equal(16, tracker.HistoryCapacityForTest(Primary));
     }
 
     [Fact]
@@ -214,7 +303,7 @@ public class ReplicaLagTests(ITestOutputHelper log)
         SamplePrimary(tracker, clock, 50); // a new replication stream: the old history is not its history
         clock.Now += 10;
         SampleReplica(tracker, 50);
-        Assert.Equal(0, tracker.LagForTest(Replica));
+        Assert.Equal(10, tracker.LagForTest(Replica)); // measured against the new stream's one sample
     }
 
     [Fact]
@@ -225,6 +314,7 @@ public class ReplicaLagTests(ITestOutputHelper log)
         Assert.True(tracker.BeginProbe(Replica));
         SamplePrimary(tracker, clock, 100);
         SampleReplica(tracker, 100);
+        tracker.EndProbe(Replica);
         Assert.Equal(ReplicaFreshness.InDate, Judge(tracker));
 
         Assert.True(tracker.BeginProbe(Replica));
@@ -236,9 +326,142 @@ public class ReplicaLagTests(ITestOutputHelper log)
         Assert.False(tracker.BeginProbe(Replica));
         Assert.Equal(ReplicaFreshness.Lagging, Judge(tracker));
 
+        SamplePrimary(tracker, clock, 100);
         SampleReplica(tracker, 100); // it answers, caught up
+        tracker.EndProbe(Replica);
         Assert.Equal(ReplicaFreshness.InDate, Judge(tracker));
         Assert.True(tracker.BeginProbe(Replica));
+    }
+
+    [Fact]
+    public void AStalledReplicaIsPastTheCutoff()
+    {
+        // its true lag is at least how long it has not answered, and not known to be under the cutoff: with a
+        // cutoff set, that is past it
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, maxLag: 1000, cutoff: 60_000, heartbeat: 100);
+        SamplePrimary(tracker, clock, 100);
+        SampleReplica(tracker, 100);
+        Assert.Equal(ReplicaFreshness.InDate, Judge(tracker));
+
+        Assert.True(tracker.BeginProbe(Replica));
+        clock.Now += 1100;
+        Assert.False(tracker.BeginProbe(Replica));
+        Assert.Equal(ReplicaFreshness.PastCutoff, Judge(tracker));
+    }
+
+    [Fact]
+    public void ProbingAPrimaryLeavesNoReplicaState()
+    {
+        var clock = new FakeClock();
+        var tracker = Tracker(clock);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.True(tracker.BeginProbe(Primary));
+            SamplePrimary(tracker, clock, 100 + i);
+            tracker.EndProbe(Primary);
+            Assert.False(tracker.HasReplicaStateForTest(Primary));
+        }
+    }
+
+    [Fact]
+    public void AnOutstandingHeartbeatProbeIsNotClearedByAHandshake()
+    {
+        // the handshake's ROLE is not the heartbeat's: answering it must not let a second heartbeat probe go out
+        var clock = new FakeClock();
+        var tracker = Tracker(clock);
+        SamplePrimary(tracker, clock, 100);
+        Assert.True(tracker.BeginProbe(Replica));
+        SampleReplica(tracker, 100); // a reconnect's handshake, say
+        Assert.False(tracker.BeginProbe(Replica));
+    }
+
+    [Fact]
+    public void AnExpiredFlagIsSweptAway()
+    {
+        // a flagged replica that stops being sampled (disconnected) must not keep routing looking things up
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, maxLag: 1000, heartbeat: 100);
+        SamplePrimary(tracker, clock, 100);
+        SampleReplica(tracker, 100, connected: false);
+        Assert.True(tracker.MayExclude);
+
+        tracker.Sweep();
+        Assert.True(tracker.MayExclude); // not expired yet
+
+        clock.Now += 1000 + (2 * 100) + 1;
+        tracker.Sweep();
+        Assert.False(tracker.MayExclude);
+        Assert.Equal(ReplicaFreshness.InDate, Judge(tracker));
+    }
+
+    [Fact]
+    public void LagIsLoggedOnTransitionsOnly()
+    {
+        var clock = new FakeClock();
+        var logger = new ListLogger();
+        var tracker = new ReplicaLagTracker(TimeSpan.FromSeconds(1), null, TimeSpan.FromMilliseconds(100), logger, clock.Read);
+        tracker.OnRole(Primary, PrimaryRole(100), clock.Now, null);
+        tracker.OnRole(Replica, ReplicaRole(100, connected: false), 0, Primary);
+        tracker.OnRole(Replica, ReplicaRole(100, connected: false), 0, Primary);
+        Assert.Single(logger.Messages);
+        Assert.Contains("lagging", logger.Messages[0]);
+
+        // unknown (a primary not yet heard from) is not "caught up"
+        tracker.OnRole(Replica, ReplicaRole(100), 0, null);
+        Assert.Single(logger.Messages);
+
+        tracker.OnRole(Replica, ReplicaRole(100), 0, Primary);
+        Assert.Equal(2, logger.Messages.Count);
+        Assert.Contains("caught up", logger.Messages[1]);
+    }
+
+    [Fact]
+    public void TheSoleLivePrimaryIsTheOneThatAnswered()
+    {
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, maxLag: 1000, heartbeat: 100);
+        var other = new IPEndPoint(IPAddress.Loopback, 7002);
+        Assert.Null(tracker.SoleLivePrimary());
+
+        SamplePrimary(tracker, clock, 100);
+        Assert.Equal(Primary, tracker.SoleLivePrimary());
+
+        tracker.OnRole(other, PrimaryRole(100), clock.Now, null);
+        Assert.Null(tracker.SoleLivePrimary()); // two answering: ambiguous
+
+        // the old one goes quiet (failed over, not back yet); the one still answering is the primary
+        clock.Now += 1000 + (2 * 100) + 1;
+        tracker.OnRole(other, PrimaryRole(200), clock.Now, null);
+        Assert.Equal(other, tracker.SoleLivePrimary());
+    }
+
+    [Fact]
+    public void CannotMeasureIsLoggedOnce()
+    {
+        var logger = new ListLogger();
+        var tracker = new ReplicaLagTracker(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), logger);
+        tracker.CannotMeasure("a refused ROLE (NOPERM)");
+        tracker.CannotMeasure("a refused ROLE (NOPERM)");
+        Assert.Equal(2, tracker.CannotMeasureCount);
+        var message = Assert.Single(logger.Messages);
+        Assert.Contains("NOPERM", message);
+        Assert.Contains("go to the primary", message); // says what that means, with a cutoff
+    }
+
+    private sealed class ListLogger : Microsoft.Extensions.Logging.ILogger
+    {
+        public readonly List<string> Messages = new();
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (Messages) Messages.Add(formatter(state, exception));
+        }
     }
 
     [Fact]
@@ -287,7 +510,7 @@ public class ReplicaLagTests(ITestOutputHelper log)
         clock.Now += 50;
         SampleReplica(tracker, 100);
         Assert.Equal(ReplicaFreshness.InDate, tracker.Freshness(Replica, out lag));
-        Assert.Equal(0, lag);
+        Assert.Equal(50, lag); // the newest sample's age
     }
 
     [Theory]
@@ -311,7 +534,7 @@ public class ReplicaLagTests(ITestOutputHelper log)
     public void TheHistoryCoversTheWidestThreshold(int maxLag, int heartbeat, int expected)
     {
         var clock = new FakeClock();
-        Assert.True(Tracker(clock, maxLag: maxLag, heartbeat: heartbeat).HistoryLength >= Math.Min(expected, 256));
+        Assert.True(Tracker(clock, maxLag: maxLag, heartbeat: heartbeat).HistoryLength >= Math.Min(expected, ReplicaLagTracker.MaxHistoryLength));
     }
 
     [Fact]
@@ -370,11 +593,19 @@ public class ReplicaLagTests(ITestOutputHelper log)
         // replica port => its offset; absent means caught up with the primary
         public readonly ConcurrentDictionary<int, long> Stuck = new();
 
+        // what a replica's ROLE names as its primary, when it should not be the address the client was given: the
+        // replication layer's spelling (an IP where we were given a host name, a container's own address)
+        public string? ReportPrimaryAs { get; set; }
+
+        // ROLE refused, as an ACL without @admin refuses it
+        public bool RefuseRole { get; set; }
+
         // 1000 bytes a millisecond
         private long PrimaryOffset => 1_000_000 + (_clock.ElapsedMilliseconds * 1000);
 
         protected override TypedRedisValue Role(RedisClient client, in RedisRequest request)
         {
+            if (RefuseRole) return TypedRedisValue.Error("NOPERM User default has no permissions to run the 'role' command");
             var reply = base.Role(client, in request);
             var node = client?.Node;
             if (node is null) return reply;
@@ -387,7 +618,7 @@ public class ReplicaLagTests(ITestOutputHelper log)
                 if (Stuck.TryGetValue(node.Port, out var stuck)) offset = stuck;
                 var replica = TypedRedisValue.Rent(5, out var span, RespPrefix.Array);
                 span[0] = TypedRedisValue.BulkString("slave");
-                span[1] = TypedRedisValue.BulkString(parts[1].AsRedisValue());
+                span[1] = ReportPrimaryAs is { } reported ? TypedRedisValue.BulkString(reported) : TypedRedisValue.BulkString(parts[1].AsRedisValue());
                 span[2] = TypedRedisValue.Integer((long)parts[2].AsRedisValue());
                 span[3] = TypedRedisValue.BulkString("connected");
                 span[4] = TypedRedisValue.Integer(offset);
@@ -425,7 +656,7 @@ public class ReplicaLagTests(ITestOutputHelper log)
     // where the core would send a read, without sending it: the in-process server's cluster replicas do not serve
     // keyed reads (they answer -MOVED). The core's routing, not IServer's GetServer(key), which is the selector's
     // answer and deliberately not lag-aware (design/replica-lag.md, "Routing").
-    private static HashSet<EndPoint> Select(ConnectionMultiplexer conn, string? key, CommandFlags flags, int attempts = 30)
+    internal static HashSet<EndPoint> Select(ConnectionMultiplexer conn, string? key, CommandFlags flags, int attempts = 30)
     {
         var core = conn.ConnectionsIfCreated!;
         var seen = new HashSet<EndPoint>();
@@ -440,7 +671,7 @@ public class ReplicaLagTests(ITestOutputHelper log)
         return seen;
     }
 
-    private static async Task<bool> EventuallyAsync(Func<bool> condition, int timeoutMilliseconds = 5000)
+    internal static async Task<bool> EventuallyAsync(Func<bool> condition, int timeoutMilliseconds = 5000)
     {
         var until = DateTime.UtcNow.AddMilliseconds(timeoutMilliseconds);
         while (!condition())
@@ -555,6 +786,62 @@ public class ReplicaLagTests(ITestOutputHelper log)
             server.Stuck[bPort] = 0;
             await Task.Delay(500, TestContext.Current.CancellationToken);
             Assert.Equal(new HashSet<EndPoint> { a, b }, Select(conn, "key", CommandFlags.PreferReplica));
+        }
+    }
+
+    [Fact]
+    public async Task AReplicaNamingItsPrimaryDifferentlyIsStillMeasured()
+    {
+        // the replica's ROLE names its primary as replication sees it, not as we were told it (a host name we were
+        // given, an IP it reports; an address inside a container). Pairing must come from our own view, or the
+        // replica is never measured - silently
+        var (server, primary, a, b) = CreateLagServer(log, ServerType.Standalone);
+        using (server)
+        {
+            server.ReportPrimaryAs = "10.255.0.1";
+            await using var conn = await ConnectAsync(server, maxLag: 400);
+            await conn.ReconfigureAsync("test"); // the role refresh (ConfigCheckSeconds) records the replica's view of its primary
+
+            GetHost(b, out var bPort);
+            server.Stuck[bPort] = server.StuckNow();
+            Assert.True(await EventuallyAsync(() => Select(conn, "key", CommandFlags.PreferReplica).SetEquals(new[] { a })), "b was never passed over");
+            Assert.NotNull(conn.ConnectionsIfCreated!.ReplicaLagForTest!.LagForTest(b));
+        }
+    }
+
+    [Fact]
+    public async Task ARefusedRoleIsReported()
+    {
+        // no @admin in the ACL: nothing can be measured, and with a cutoff that means every preferred read goes to the
+        // primary - which must not happen silently
+        var (server, primary, a, b) = CreateLagServer(log, ServerType.Cluster);
+        using (server)
+        {
+            server.RefuseRole = true;
+            await using var conn = await ConnectAsync(server, maxLag: 400, cutoff: 400);
+            var lag = conn.ConnectionsIfCreated!.ReplicaLagForTest!;
+            Assert.True(await EventuallyAsync(() => lag.CannotMeasureCount > 0), "the refusal was never noticed");
+            Assert.Equal(new HashSet<EndPoint> { primary }, Select(conn, "key", CommandFlags.PreferReplica));
+        }
+    }
+
+    [Fact]
+    public async Task AfterAFailoverReplicasAreMeasuredAgainstTheNewPrimary()
+    {
+        var (server, primary, a, b) = CreateLagServer(log, ServerType.Cluster);
+        using (server)
+        {
+            await using var conn = await ConnectAsync(server, maxLag: 400);
+            Assert.True(await EventuallyAsync(() => Select(conn, "key", CommandFlags.PreferReplica).SetEquals(new[] { a, b })), "replicas never in date");
+
+            server.Failover(a); // a leads now; the old primary and b replicate it
+            await conn.ReconfigureAsync("test");
+            Assert.True(await EventuallyAsync(() => Select(conn, "key", CommandFlags.PreferReplica).SetEquals(new[] { primary, b })), "the new replicas were never used");
+
+            // b paired with a stale primary would be unmeasured (in date, without a cutoff), and never passed over
+            GetHost(b, out var bPort);
+            server.Stuck[bPort] = server.StuckNow();
+            Assert.True(await EventuallyAsync(() => Select(conn, "key", CommandFlags.PreferReplica).SetEquals(new[] { primary })), "b was never passed over");
         }
     }
 }

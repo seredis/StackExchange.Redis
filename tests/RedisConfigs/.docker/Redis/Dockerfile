@@ -3,6 +3,7 @@ FROM ${CLIENT_LIBS_TEST_IMAGE}
 
 COPY --from=configs ./Basic /data/Basic/
 COPY --from=configs ./Failover /data/Failover/
+COPY --from=configs ./Debug /data/Debug/
 COPY --from=configs ./Cluster /data/Cluster/
 COPY --from=configs ./Sentinel /data/Sentinel/
 COPY --from=configs ./Certs /Certs/
@@ -21,4 +22,4 @@ ADD supervisord.conf /etc/
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 
-EXPOSE 6379 6380 6381 6382 6383 6384 7000 7001 7002 7003 7004 7005 7010 7011 26379 26380 26381
+EXPOSE 6379 6380 6381 6382 6383 6384 6385 6386 6387 7000 7001 7002 7003 7004 7005 7010 7011 26379 26380 26381

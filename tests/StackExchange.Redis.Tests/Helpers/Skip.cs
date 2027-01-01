@@ -70,6 +70,16 @@ public static class Skip
         IfNoServer(config.FailoverPrimaryServer, config.FailoverPrimaryPort);
         IfNoServer(config.FailoverReplicaServer, config.FailoverReplicaPort);
     }
+
+    /// <summary>
+    /// Skips the test when the DEBUG-enabled pair (6386/6387) is not running.
+    /// </summary>
+    public static void IfNoDebugPair()
+    {
+        var config = TestConfig.Current;
+        IfNoServer(config.DebugPrimaryServer, config.DebugPrimaryPort);
+        IfNoServer(config.DebugReplicaServer, config.DebugReplicaPort);
+    }
 }
 
 /// <summary>

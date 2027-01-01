@@ -3645,13 +3645,25 @@ namespace StackExchange.Redis
 
         /// <summary>One replica-lag sample: a <c>ROLE</c> to every connected primary and replica.</summary>
         /// <remarks>
+        /// <para>
         /// Fire-and-forget, as the keep-alive is: the heartbeat never waits for a reply. At most one outstanding per
         /// endpoint, and a replica whose last one is still outstanding past the threshold is flagged as lagging,
         /// which is how a stalled replica - one that does not answer until the stall ends - is caught promptly.
+        /// </para>
+        /// <para>
+        /// <b>It takes the place of the idle keep-alive.</b> The <c>ROLE</c> is a write, so a connection sampled every
+        /// heartbeat is never idle long enough for the keep-alive <c>PING</c> to be sent; the round trip records the
+        /// server's latency, as that <c>PING</c> would have.
+        /// </para>
         /// </remarks>
         private void SampleReplicaLag(ReplicaLagTracker lag)
         {
-            if (!_multiplexer.CommandMap.IsAvailable(RedisCommand.ROLE)) return;
+            lag.Sweep();
+            if (!_multiplexer.CommandMap.IsAvailable(RedisCommand.ROLE))
+            {
+                lag.CannotMeasure("ROLE is disabled in the command map");
+                return;
+            }
 
             foreach (var pair in _endpoints)
             {
@@ -3667,6 +3679,7 @@ namespace StackExchange.Redis
         private async Task SampleReplicaLagAsync(ReplicaLagTracker lag, EndPoint endpoint, RespEndpointExecutor executor)
         {
             var sentAt = lag.Clock();
+            var started = DateTime.UtcNow;
             try
             {
                 var role = await new RespDatabaseContext(new RespContext(_multiplexer.CommandMap, database: -1).WithExecutor(executor))
@@ -3675,12 +3688,21 @@ namespace StackExchange.Redis
                         flags: CommandFlagsInternal.InternalCallFlag,
                         handler: RespHandshake.RoleHandler.Instance).ConfigureAwait(false);
 
+                _multiplexer.TryResolveServerEndPoint(endpoint)?.SetLatency(started);
                 _topology.OnRole(endpoint, role.Role);
                 lag.OnRole(endpoint, role, sentAt, _topology.PrimaryOf(endpoint));
+            }
+            catch (RedisServerException ex)
+            {
+                // refused - an ACL without @admin, a proxy that does not know ROLE - so nothing here can be measured
+                lag.CannotMeasure($"{Format.ToString(endpoint)} refused ROLE ({ex.Message})");
             }
             catch
             {
                 // a failed probe is no sample; the last one ages out rather than vouching for the replica forever
+            }
+            finally
+            {
                 lag.EndProbe(endpoint);
             }
         }
@@ -3708,7 +3730,7 @@ namespace StackExchange.Redis
         /// </remarks>
         internal async Task RetireEndpointAsync(EndPoint endpoint)
         {
-            _topology.Lag?.Forget(endpoint);
+            _topology.ForgetLag(endpoint);
             foreach (var byEndpoint in _views.Values) byEndpoint.TryRemove(endpoint, out _);
             if (_endpoints.TryRemove(endpoint, out var interactive))
             {

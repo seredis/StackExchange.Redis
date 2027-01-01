@@ -23,6 +23,15 @@ echo "${INDENT}Replica: 6383"
 redis-server replica-6383.conf &>/dev/null &
 popd > /dev/null
 
+#DEBUG-enabled pair (tests that stall a server)
+echo Starting Debug: 6386-6387
+pushd Debug > /dev/null
+echo "${INDENT}Primary: 6386"
+redis-server primary-6386.conf &>/dev/null &
+echo "${INDENT}Replica: 6387"
+redis-server replica-6387.conf &>/dev/null &
+popd > /dev/null
+
 # Cluster Servers
 echo Starting Cluster: 7000-7005
 pushd Cluster > /dev/null

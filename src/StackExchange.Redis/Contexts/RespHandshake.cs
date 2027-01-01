@@ -654,9 +654,11 @@ namespace StackExchange.Redis
 
                     lag.OnRole(endpoint, roleReply.Value, roleSentAt, topology.PrimaryOf(endpoint));
                 }
-                catch (RedisServerException)
+                catch (RedisServerException ex)
                 {
-                    // as above: no sample, so the replica stays unknown until the heartbeat's
+                    // as above: no sample, so the replica stays unknown - and, since the heartbeat's ROLE will be refused
+                    // the same way, says so once rather than quietly doing something other than what was configured
+                    lag.CannotMeasure($"{Format.ToString(endpoint)} refused ROLE ({ex.Message})");
                 }
             }
 
