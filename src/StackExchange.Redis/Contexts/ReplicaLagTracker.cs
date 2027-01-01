@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 
 namespace StackExchange.Redis
@@ -141,22 +142,46 @@ namespace StackExchange.Redis
             return Classify(state, out lagMilliseconds);
         }
 
+        // On the routing path, so no lock: everything a read needs is one long, published whole by Update. Volatile
+        // reads and writes of 64-bit values are atomic even on 32-bit processors, so a read never sees half a sample.
         private ReplicaFreshness Classify(ReplicaState state, out long lagMilliseconds)
         {
-            lock (state)
-            {
-                // a frozen heartbeat must not pin a replica out of rotation, nor vouch for one
-                if (state.LagMilliseconds < 0 || _clock() - state.SampledAt > ExpiryMilliseconds)
-                {
-                    lagMilliseconds = long.MaxValue;
-                    return Unknown;
-                }
+            var packed = Volatile.Read(ref state.Packed);
+            var lag = (packed >> FlagBits) & LagMask;
 
-                lagMilliseconds = state.LagMilliseconds;
-                if (state.PastCutoff) return ReplicaFreshness.PastCutoff;
-                return state.Lagging ? ReplicaFreshness.Lagging : ReplicaFreshness.InDate;
+            // a frozen heartbeat must not pin a replica out of rotation, nor vouch for one
+            if (lag == UnknownLag || unchecked((int)_clock() - ExpiresAt(packed)) > 0)
+            {
+                lagMilliseconds = long.MaxValue;
+                return Unknown;
             }
+
+            lagMilliseconds = lag == BeyondLag ? long.MaxValue : lag;
+            if ((packed & PastCutoffBit) != 0) return ReplicaFreshness.PastCutoff;
+            return (packed & LaggingBit) != 0 ? ReplicaFreshness.Lagging : ReplicaFreshness.InDate;
         }
+
+        // The published sample, in one long: bit 0 lagging, bit 1 past the cutoff, then 30 bits of lag in milliseconds
+        // (about 12 days; all ones is unknown, one less is "at least that", which is also how a replica not in sync
+        // reads), then the 32-bit time the sample stops counting, on a wrapping millisecond clock - compared by
+        // subtraction, as RespTopology's loading windows are, so the wrap does not matter.
+        private const int FlagBits = 2;
+        private const long LaggingBit = 1;
+        private const long PastCutoffBit = 2;
+        private const long LagMask = (1L << 30) - 1;
+        private const long UnknownLag = LagMask;
+        private const long BeyondLag = LagMask - 1;
+
+        internal static long Pack(bool lagging, bool pastCutoff, long lag, long expiresAt)
+        {
+            var lagBits = lag < 0 ? UnknownLag : Math.Min(lag, BeyondLag);
+            return ((long)unchecked((uint)expiresAt) << 32)
+                | (lagBits << FlagBits)
+                | (pastCutoff ? PastCutoffBit : 0)
+                | (lagging ? LaggingBit : 0);
+        }
+
+        private static int ExpiresAt(long packed) => unchecked((int)((ulong)packed >> 32));
 
         /// <summary>A <c>ROLE</c> is about to be sent to an endpoint; false if one is still outstanding, so none is.</summary>
         /// <param name="endpoint">The endpoint.</param>
@@ -273,7 +298,6 @@ namespace StackExchange.Redis
         private void Update(EndPoint endpoint, ReplicaState state, long lag, long now, bool forced)
         {
             var wasLagging = state.Lagging;
-            state.SampledAt = now;
             state.LagMilliseconds = lag;
 
             if (lag < 0)
@@ -285,6 +309,9 @@ namespace StackExchange.Redis
                 state.Lagging = Judge(state.Lagging, lag, MaxLagMilliseconds, forced);
                 state.PastCutoff = Strict && Judge(state.PastCutoff, lag, CutoffMilliseconds, forced);
             }
+
+            // published whole, for Classify; the fields above are the writer's own, read only under the lock
+            Volatile.Write(ref state.Packed, Pack(state.Lagging, state.PastCutoff, lag, now + ExpiryMilliseconds));
 
             if (state.Lagging || state.PastCutoff) _flagged.Set(endpoint, state);
             else _flagged.TryRemove(endpoint, out _);
@@ -315,11 +342,18 @@ namespace StackExchange.Redis
 
         /// <summary>For tests: the last measured lag of a replica, or null when unknown.</summary>
         internal long? LagForTest(EndPoint replica)
-            => _replicas.TryGetValue(replica, out var state) && state.LagMilliseconds >= 0 ? state.LagMilliseconds : null;
+        {
+            if (!_replicas.TryGetValue(replica, out var state)) return null;
+            var lag = (Volatile.Read(ref state.Packed) >> FlagBits) & LagMask;
+            return lag == UnknownLag ? null : lag;
+        }
 
         private sealed class ReplicaState
         {
-            internal long SampledAt;
+            // what routing reads: published by Update, and after construction only ever accessed through Volatile
+            internal long Packed = Pack(false, false, -1, 0);
+
+            // the writer's own state, under lock(this)
             internal long LagMilliseconds = -1;
             internal long ProbeSentAt;
             internal bool Lagging;

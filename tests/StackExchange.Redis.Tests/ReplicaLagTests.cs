@@ -256,6 +256,55 @@ public class ReplicaLagTests(ITestOutputHelper log)
     }
 
     [Theory]
+    [InlineData(int.MaxValue - 100L)] // the sample expires after the 32-bit clock wraps
+    [InlineData(uint.MaxValue - 100L)] // ...and around the unsigned wrap
+    [InlineData(long.MaxValue / 2)]
+    public void ExpiryIsRightAcrossTheClockWrapping(long start)
+    {
+        var clock = new FakeClock { Now = start };
+        var tracker = Tracker(clock, maxLag: 1000, heartbeat: 100);
+        SamplePrimary(tracker, clock, 100);
+        SampleReplica(tracker, 100, connected: false);
+        Assert.Equal(ReplicaFreshness.Lagging, Judge(tracker));
+
+        clock.Now += 1000 + (2 * 100); // exactly at expiry: still counts
+        Assert.Equal(ReplicaFreshness.Lagging, Judge(tracker));
+
+        clock.Now += 1;
+        Assert.Equal(ReplicaFreshness.InDate, Judge(tracker));
+    }
+
+    [Fact]
+    public void ALagTooLargeToPackReadsAsAtLeastThat()
+    {
+        var clock = new FakeClock();
+        var tracker = Tracker(clock, maxLag: 1000, cutoff: 2000, heartbeat: 100);
+        SamplePrimary(tracker, clock, 100);
+        SampleReplica(tracker, 100, connected: false); // lagging without a bound
+        Assert.Equal(ReplicaFreshness.PastCutoff, tracker.Freshness(Replica, out var lag));
+        Assert.Equal(long.MaxValue, lag); // ranked last among replicas
+
+        clock.Now += 50;
+        SampleReplica(tracker, 100);
+        Assert.Equal(ReplicaFreshness.InDate, tracker.Freshness(Replica, out lag));
+        Assert.Equal(0, lag);
+    }
+
+    [Theory]
+    [InlineData(false, false, 0L)]
+    [InlineData(true, false, 1234L)]
+    [InlineData(false, true, 1L << 29)]
+    [InlineData(true, true, (1L << 30) - 3)] // the largest lag stored exactly
+    public void PackingKeepsEveryField(bool lagging, bool pastCutoff, long lag)
+    {
+        var packed = ReplicaLagTracker.Pack(lagging, pastCutoff, lag, -5);
+        Assert.Equal(lagging, (packed & 1) != 0);
+        Assert.Equal(pastCutoff, (packed & 2) != 0);
+        Assert.Equal(lag, (packed >> 2) & ((1L << 30) - 1));
+        Assert.Equal(-5, (int)((ulong)packed >> 32));
+    }
+
+    [Theory]
     [InlineData(2000, 50, 4)] // at least four samples
     [InlineData(2000, 1000, 6)] // 2s + two heartbeats, plus two
     [InlineData(500, 250, 6)]
