@@ -1,4 +1,4 @@
-#if NEWCORE
+﻿#if NEWCORE
 using RESPite.Messages;
 using StackExchange.Redis.Protocol;
 
