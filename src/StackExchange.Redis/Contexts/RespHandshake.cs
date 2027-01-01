@@ -604,7 +604,9 @@ namespace StackExchange.Redis
             // Asked only when it can change a decision. With one endpoint configured there is nothing to
             // prefer a replica OVER, so the round trip would be spent to learn something routing cannot
             // act on, on every connection, forever.
-            else if (serverType != ServerType.Cluster
+            RoleReply? roleReply = null;
+            long roleSentAt = 0;
+            if (serverType != ServerType.Cluster
                 && topology is { WantsRoles: true }
                 && endpoint is not null
                 && topology.RoleOf(endpoint) == RespEndpointRole.Unknown
@@ -612,9 +614,11 @@ namespace StackExchange.Redis
             {
                 try
                 {
+                    roleSentAt = topology.Lag?.Clock() ?? 0;
                     var role = await context.SendAsync(
                         $"{RedisCommand.ROLE}",
                         handler: RoleHandler.Instance).ConfigureAwait(false);
+                    roleReply = role;
 
                     topology.OnRole(endpoint, role.Role);
                     if (role.Peers is not null)
@@ -625,6 +629,34 @@ namespace StackExchange.Redis
                 catch (RedisServerException)
                 {
                     // ROLE can be restricted or renamed; unknown roles route the way they did before
+                }
+            }
+
+            // Replica-lag tracking's first sample comes from here, so a connected replica is measured at once rather
+            // than a heartbeat later - which matters with MaxReplicaFallbackLag set, where an unmeasured replica sends
+            // preferred reads to the primary. Every interactive connection, cluster included, when tracking is on.
+            if (topology?.Lag is { } lag
+                && endpoint is not null
+                && connectionType != ConnectionType.Subscription
+                && serverType != ServerType.Sentinel
+                && context.Raw.CommandMap.IsAvailable(RedisCommand.ROLE))
+            {
+                try
+                {
+                    if (roleReply is null)
+                    {
+                        roleSentAt = lag.Clock();
+                        roleReply = await context.SendAsync(
+                            $"{RedisCommand.ROLE}",
+                            handler: RoleHandler.Instance).ConfigureAwait(false);
+                        topology.OnRole(endpoint, roleReply.Value.Role);
+                    }
+
+                    lag.OnRole(endpoint, roleReply.Value, roleSentAt, topology.PrimaryOf(endpoint));
+                }
+                catch (RedisServerException)
+                {
+                    // as above: no sample, so the replica stays unknown until the heartbeat's
                 }
             }
 
@@ -1849,8 +1881,25 @@ namespace StackExchange.Redis
         /// topology. A primary lists its replicas and a replica names its primary, so one reply describes
         /// both sides.
         /// </remarks>
-        internal readonly struct RoleReply(RespEndpointRole role, RespEndpointRole peerRole, List<EndPoint>? peers)
+        internal readonly struct RoleReply(
+            RespEndpointRole role,
+            RespEndpointRole peerRole,
+            List<EndPoint>? peers,
+            long offset = -1,
+            bool linkConnected = false)
         {
+            /// <summary>
+            /// The answering server's own replication offset: a primary's <c>master_repl_offset</c>, or the offset a
+            /// replica has processed; -1 when the reply did not give one. What replica-lag sampling measures with.
+            /// </summary>
+            internal long Offset { get; } = offset;
+
+            /// <summary>
+            /// For a replica, whether its link to the primary is in the <c>connected</c> state; a replica that is
+            /// connecting or syncing holds data of no known age.
+            /// </summary>
+            internal bool LinkConnected { get; } = linkConnected;
+
             /// <summary>What the answering server is.</summary>
             internal RespEndpointRole Role { get; } = role;
 
@@ -1895,9 +1944,11 @@ namespace StackExchange.Redis
             private static RoleReply ParsePrimary(ref RespReader reader)
             {
                 // offset, then the replicas
-                if (!reader.TryMoveNext() || !reader.TryMoveNext() || !reader.IsAggregate)
+                if (!reader.TryMoveNext()) return new RoleReply(RespEndpointRole.Primary, RespEndpointRole.Unknown, null);
+                var offset = ReadOffset(ref reader);
+                if (!reader.TryMoveNext() || !reader.IsAggregate)
                 {
-                    return new RoleReply(RespEndpointRole.Primary, RespEndpointRole.Unknown, null);
+                    return new RoleReply(RespEndpointRole.Primary, RespEndpointRole.Unknown, null, offset);
                 }
 
                 List<EndPoint>? peers = null;
@@ -1934,7 +1985,7 @@ namespace StackExchange.Redis
                     }
                 }
 
-                return new RoleReply(RespEndpointRole.Primary, RespEndpointRole.Replica, peers);
+                return new RoleReply(RespEndpointRole.Primary, RespEndpointRole.Replica, peers, offset);
             }
 
             private static RoleReply ParseReplica(ref RespReader reader)
@@ -1954,8 +2005,21 @@ namespace StackExchange.Redis
                     peers = new() { primary };
                 }
 
-                return new RoleReply(RespEndpointRole.Replica, RespEndpointRole.Primary, peers);
+                // then the link state and the replica's own offset, which replica-lag sampling reads
+                var linkConnected = false;
+                long offset = -1;
+                if (reader.TryMoveNext() && reader.IsScalar)
+                {
+                    linkConnected = reader.Is("connected"u8);
+                    if (reader.TryMoveNext()) offset = ReadOffset(ref reader);
+                }
+
+                return new RoleReply(RespEndpointRole.Replica, RespEndpointRole.Primary, peers, offset, linkConnected);
             }
+
+            // an integer on the wire, but tolerate a bulk string: proxies and test servers are not always exact
+            private static long ReadOffset(ref RespReader reader)
+                => reader.IsScalar && reader.TryReadInt64(out var value) && value >= 0 ? value : -1;
         }
 
         /// <summary>Reads <c>redis_version</c> out of <c>INFO SERVER</c>.</summary>

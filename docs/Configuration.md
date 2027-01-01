@@ -110,6 +110,8 @@ The `ConfigurationOptions` object has a wide range of properties, all of which a
 | topologyRefreshSeconds={int} | `TopologyRefreshSeconds` | `1800`                   | Time (seconds) between unprompted topology re-reads, or `0` to never do so. Jittered by up to 30 seconds.          |
 | defaultDatabase={int}  | `DefaultDatabase`      | `null`                       | Default database index, from `0` to `databases - 1`                                                       |
 | keepAlive={int}        | `KeepAlive`            | `-1`                         | Time (seconds) at which to send a message to help keep sockets alive (60 sec default)                     |
+| maxReplicaLag={int}    | `MaxReplicaLag`        | `null`                       | Replicas more than this many milliseconds behind their primary are passed over for replica reads while another is within it; off when not set. See [Replica lag](#replica-lag) |
+| maxReplicaFallbackLag={int} | `MaxReplicaFallbackLag` | `null`                | With `maxReplicaLag`: past this many milliseconds behind, a `PreferReplica` read goes to the primary instead; no cutoff when not set. See [Replica lag](#replica-lag) |
 | keyPrefix={string}     | `KeyPrefix`            | `null`                       | Optional prefix for every key sent through this connection's databases, as if `WithKeyPrefix` had been applied; channels use `channelPrefix` |
 | tcpKeepAlive={bool}    | `TcpKeepAlive`         | `true`                       | Enables TCP keep-alive when appropriate (endpoint- and platform-dependent)                                |
 | name={string}          | `ClientName`           | `null`                       | Identification for the connection within redis                                                            |
@@ -405,6 +407,59 @@ replicas it never reads from.
   while connecting.
 
 A replica that has not been connected to yet has not failed, exactly as described above.
+
+## Replica lag
+
+A replica can fall behind its primary, during a write burst or while it resyncs, and a read it serves then returns
+older data. `MaxReplicaLag` (`maxReplicaLag=`, in milliseconds) says how far behind is too far: replicas within it
+are *in date*, and replica reads go to those.
+
+| Want | Set |
+|---|---|
+| Prefer replicas that are in date, but never move reads onto the primary | `maxReplicaLag=X` |
+| Never serve a `PreferReplica` read older than *X*; use the primary instead | `maxReplicaLag=X,maxReplicaFallbackLag=X` |
+| Prefer replicas that are in date, accept somewhat older ones, and use the primary only past *Y* | `maxReplicaLag=X,maxReplicaFallbackLag=Y` (*Y* > *X*) |
+
+- **With `maxReplicaLag` alone, lag only reorders reads among replicas.** When no replica is in date, the one
+  furthest ahead serves the read. Moving reads onto the primary under lag tends to feed itself: a write burst puts
+  the replicas behind, the reads join the writes on the primary, and the replicas fall further behind. So that only
+  happens when you ask for it, with `maxReplicaFallbackLag`.
+- **With `maxReplicaFallbackLag` set, a replica whose lag is not known yet counts as past it**: just after
+  connecting, just after a failover, or (with `connectMode=replicasOnDemand`) while a shard's replicas are first
+  being connected. Those `PreferReplica` reads go to the primary until the replica has been measured, which happens
+  as soon as it is connected.
+- **`DemandReplica` reads never go to the primary because of lag.** When no replica is in date, the one furthest
+  ahead serves the read: it is stale, but available.
+- **`PreferAny` reads** leave out replicas that are not in date; the primary is always one of the candidates.
+
+**How it is measured.** Once per `HeartbeatInterval` (1 second by default), the client sends `ROLE` to each
+connected primary and replica. It records when each primary was at which replication offset, and looks each
+replica's offset up in that history: the replica holds everything the primary had at that time, so its data is no
+older than that. Every time is the client's own clock, so server clocks do not matter. The estimate can only
+overstate the lag, by up to one heartbeat interval plus the round trips.
+
+- **The smallest useful value is about two heartbeat intervals**: `maxReplicaLag=2000` with the default
+  heartbeat. Below that, healthy replicas cross the threshold on measurement noise alone. `maxReplicaLag=5000` is
+  comfortable. For a tighter bound, lower `ConfigurationOptions.HeartbeatInterval` too (for 500 ms, a 250 ms
+  heartbeat). That means one more `ROLE` per connected server per heartbeat, and the heartbeat also drives
+  keep-alives and timeout checks.
+- **A replica that stops answering** is treated as lagging once its `ROLE` has been outstanding for longer than
+  `maxReplicaLag`. A replica that reports it is not in sync with its primary (connecting, or syncing) is lagging too.
+- **To avoid flapping**, a replica marked as lagging is only marked in date again once it is back under 75% of the
+  threshold.
+- **The cost** is one `ROLE` per connected primary and replica per heartbeat, and only when `maxReplicaLag` is set.
+  Routing does no measuring: while no replica is lagging, the check is a single read.
+- **Transitions are logged** (event 152 when a replica starts lagging, 153 when it catches up), not every sample.
+
+**What it does not promise.** This limits how stale a replica read can be. It is not read-your-writes: a read can
+still miss a write the same caller has just made, within the threshold. To read your own write, read that key from
+the primary (`DemandMaster`), or wait for replication with `WAIT` on a leased connection before reading from a
+replica. Successive reads can also land on different in-date replicas, so a later read can return slightly older
+data than an earlier one.
+
+Lag is measured between each replica and its primary in the client's own view of the deployment: the cluster slot
+map, or, without cluster, the endpoint known to be the primary. It needs `ROLE`, so it does nothing where `ROLE` is
+disabled or renamed away, and it does nothing on servers that do not expose replicas to clients.
 
 ## Host names and slow DNS
 

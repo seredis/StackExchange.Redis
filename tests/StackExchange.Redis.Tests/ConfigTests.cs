@@ -68,6 +68,8 @@ public class ConfigTests(ITestOutputHelper output, SharedConnectionFixture fixtu
                 "_maintenancePostEventRelaxedDuration",
                 "_maintenanceRelaxedTimeout",
                 "_maintenanceRelaxedWindowMax",
+                "_maxReplicaFallbackLag",
+                "_maxReplicaLag",
                 "_protocol",
                 "asyncTimeout",
                 "backlogPolicy",

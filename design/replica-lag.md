@@ -1,6 +1,7 @@
 # Replica selection: lag and availability zone (draft)
 
-Status: draft spec, for discussion. Tracks #3470 (replica lag, from OSS replication data, not the Enterprise
+Status: replica lag (phases 1 and 2) implemented; availability zone, `DiscoverReplicas` and the health-check probe
+are not. The connect mode in phase 3 shipped as `ConnectMode.ReplicasOnDemand` (#3575). Tracks #3470 (replica lag, from OSS replication data, not the Enterprise
 REST API) and #2983 (preferring replicas in the client's availability zone). Both change the same choice,
 which replica a read goes to, so they are designed together and ship together.
 
@@ -377,7 +378,8 @@ errs high by up to one interval (see "Error, and which way it goes"). So:
   (keep-alives, timeout checks).
 
 A worked example in the docs: with the default heartbeat, `maxReplicaLag=2000` is the floor and
-`maxReplicaLag=5000` is comfortable; for a 500 ms threshold, set `heartbeatInterval=250` too.
+`maxReplicaLag=5000` is comfortable; for a 500 ms threshold, set `HeartbeatInterval` to 250 ms too (a property; it has
+no configuration-string key).
 
 #### Common configurations
 
@@ -568,7 +570,8 @@ server at connect, the rest the first time a command needs them). `OnDemand` sui
 few shards by hash tags (#2852). It is the wrong shape for this feature: a primary that nothing has used
 yet has no offset history, so its replicas cannot be measured, and a write to it waits for a dial.
 
-This adds a third value, provisionally **`ConnectMode.Primaries`** (`connectMode=primaries`), raised in
+This adds a third value, provisionally **`ConnectMode.Primaries`** (`connectMode=primaries`; it shipped as
+`ConnectMode.ReplicasOnDemand`, `connectMode=replicasOnDemand`), raised in
 #3470: **every primary at connect, and a shard's replicas the first time a read wants one.** It is aimed at
 the common client that uses every shard but reads from replicas rarely or never, which today holds a
 replica connection (and a subscription connection) per replica for nothing.
