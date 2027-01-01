@@ -5,6 +5,12 @@
 
     <OutputType>Exe</OutputType>
     <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <!-- .NET 11 runtime-native async, the same opt-in as the library (see StackExchange.Redis.csproj):
+         /p:IncludePreviewTargets=true adds net11.0 here and there, with runtime async on in both;
+         add /p:DisableRuntimeAsync=true for the control build. Both are global properties, so the
+         referenced library is built the same way as the tool. Never packed. -->
+    <TargetFrameworks Condition="'$(IncludePreviewTargets)' == 'true' and '$(Packing)' != 'true'">$(TargetFrameworks);net11.0</TargetFrameworks>
+    <Features Condition="'$(TargetFramework)' == 'net11.0' and '$(DisableRuntimeAsync)' != 'true'">$(Features);runtime-async=on</Features>
     <ToolCommandName>resp-benchmark</ToolCommandName>
     <PackAsTool>true</PackAsTool>
     <Title>command-line "RESP" benchmark client, comparable to redis-benchmark</Title>
@@ -16,23 +22,16 @@
     <SignAssembly>false</SignAssembly>
     <Copyright>2025 - $([System.DateTime]::Now.Year) Marc Gravell</Copyright>
     <!-- which StackExchange.Redis to benchmark, e.g. dotnet build /p:TargetVer=3
-         1: the v1 StrongName package; 2: the last v2 package; 3: the current v3 package (the central
-         default); 4 (default): this repository's source, with the v4 benchmarks (NEWCORE) -->
+         2: the last v2 package; 3: the current v3 package (the central default); both classic API only.
+         4 (default): this repository's source, with the group and raw APIs and leases (NEWCORE) -->
     <TargetVer Condition="'$(TargetVer)'==''">4</TargetVer>
-    <NoWarn>$(NoWarn);StringToRedisValue</NoWarn>
+    <NoWarn>$(NoWarn);StringToRedisValue;SER104</NoWarn>
   </PropertyGroup>
   
   <ItemGroup>
     <PackageReference Remove="Microsoft.CodeAnalysis.PublicApiAnalyzers"/>
   </ItemGroup>
 
-  <!-- v1 builds (for comparison) -->
-  <ItemGroup Condition="'$(TargetVer)'=='1'">
-    <PackageReference Include="StackExchange.Redis.StrongName" />
-  </ItemGroup>
-  <PropertyGroup Condition="'$(TargetVer)'=='1'">
-    <DefineConstants>$(DefineConstants);LEGACY_API</DefineConstants>
-  </PropertyGroup>
   <!-- v2 builds -->
   <ItemGroup Condition="'$(TargetVer)'=='2'">
     <PackageReference Include="StackExchange.Redis" VersionOverride="2.13.17"/>
@@ -48,13 +47,10 @@
   <PropertyGroup Condition="'$(TargetVer)'=='4'">
     <DefineConstants>$(DefineConstants);NEWCORE</DefineConstants>
   </PropertyGroup>
-<!-- 
-  <ItemGroup Condition="'$(TargetVer)'=='2'">
-    <ProjectReference Include="..\RESPite.StackExchange.Redis\RESPite.StackExchange.Redis.csproj"/>
-    <ProjectReference Include="..\RESPite\RESPite.csproj"/>
-    <PackageReference Include="StackExchange.Redis"/>
-    <ProjectReference Include="..\StackExchange.Redis\StackExchange.Redis.csproj" />
-  </ItemGroup>-->
+
+  <ItemGroup Condition="'$(DisableRuntimeAsync)' != 'true'">
+    <Compile Include="..\StackExchange.Redis\RuntimeAsync.cs" Link="RuntimeAsync.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <None Include="readme.md" Pack="true" PackagePath="/"/>
