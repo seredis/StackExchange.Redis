@@ -311,13 +311,14 @@ namespace StackExchange.Redis
         public override bool CanCancel => true;
 
         /// <summary>Whether there is a live connection right now.</summary>
-        public bool IsConnectedNow
-        {
-            get
-            {
-                lock (_sync) return _connection is { IsClosed: false };
-            }
-        }
+        /// <remarks>
+        /// <b>Read without the lock.</b> Routing asks this for every command (<c>EndpointForAny</c>), and taking
+        /// <c>_sync</c> for it made the lock one of the two that 50 concurrent callers on one multiplexer convoyed
+        /// on. The lock added nothing: the answer is a snapshot that can be stale the moment it is returned either
+        /// way, <c>_connection</c> is only ever replaced whole (and published under the lock, whose release is a
+        /// fence), and <see cref="RespConnection.IsClosed"/> is itself a volatile read.
+        /// </remarks>
+        public bool IsConnectedNow => Volatile.Read(ref _connection) is { IsClosed: false };
 
         /// <summary>Commands this endpoint can still be expected to finish.</summary>
         /// <remarks>
