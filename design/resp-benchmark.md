@@ -203,6 +203,15 @@ the package instead of the source. Everything v4-only (the groups, `raw`, leases
 behind the existing `NEWCORE` symbol, so those builds offer `--api classic` and `--mux` only. The v1 StrongName build
 goes.
 
+## .NET 11 runtime async
+
+Runtime-native async is a build-time choice only: the `DOTNET_RuntimeAsync` environment variable of the previews is
+gone, and what remains is the `runtime-async=on` compiler feature plus the assembly attribute (`RuntimeAsync.cs`),
+neither enough alone. The tool reuses the library's opt-in, `/p:IncludePreviewTargets=true`, which adds `net11.0`
+to both with runtime async on, and `/p:DisableRuntimeAsync=true` for the control build. Both are global properties,
+so the referenced library is built the same way as the tool, and the banner reports both. RESPite has no `net11.0`
+target, so its own async methods keep compiler state machines in either build.
+
 ## Dropped
 
 - `+m`/`-m` (replaced by `--mux`/`--lease`), `--batch`/`--queue` (replaced by `--pipeline`).

@@ -1,6 +1,5 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 namespace RESPite.Benchmark;
@@ -9,99 +8,74 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        bool basic = false;
+        Options options;
         try
         {
-            List<BenchmarkBase> benchmarks = [];
-            foreach (var arg in args)
-            {
-                switch (arg)
-                {
-                    case "--old":
-                        benchmarks.Add(new DatabaseApiBenchmark(args));
-                        break;
-#if NEWCORE
-                    case "--new":
-                        benchmarks.Add(new ContextApiBenchmark(args));
-                        break;
-#endif
-                    case "--basic":
-                        basic = true;
-                        break;
-                }
-            }
+            options = Options.Parse(args);
+        }
+        catch (ArgumentException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(Options.Usage);
+            return 2;
+        }
 
-            if (benchmarks.Count == 0)
+        if (options.Help)
+        {
+            Console.WriteLine(Options.Usage);
+            return 0;
+        }
+
+        try
+        {
+            List<BenchTest> tests;
+            if (options.Custom is not null)
             {
 #if NEWCORE
-                benchmarks.Add(new ContextApiBenchmark(args));
+                tests = [Tests.Custom(options)];
 #else
-                benchmarks.Add(new DatabaseApiBenchmark(args));
+                throw new ArgumentException("custom commands need a v4 build");
 #endif
             }
+            else
+            {
+                tests = Tests.Create(options).FindAll(t => options.ShouldRun(t.Name));
+                if (tests.Count == 0) throw new ArgumentException("-t selected no tests");
+            }
 
-#if DEBUG
-            Console.WriteLine("### Debug ###");
-#endif
-            bool isFirst = true;
+            await using var bench = await Bench.CreateAsync(options).ConfigureAwait(false);
+            Report.Banner(options, bench);
             do
             {
-                foreach (var bench in benchmarks)
+                foreach (var test in tests)
                 {
-                    if (benchmarks.Count > 1 || isFirst)
+                    var result = await bench.RunAsync(test).ConfigureAwait(false);
+                    if (result is null)
                     {
-                        Console.WriteLine(
-                            $"### {bench} (clients: {bench.ClientCount:#,##0}, conns: {bench.ConnectionCount:#,##0}) ###");
-                        isFirst = false;
+                        Console.Error.WriteLine($"{test.Name}: not available for --api {options.Api.ToString().ToLowerInvariant()}");
+                        continue;
                     }
 
-                    if (basic)
-                    {
-                        await bench.RunBasicLoopAsync().ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await bench.RunAll().ConfigureAwait(false);
-                    }
+                    Report.Write(options, result);
                 }
-            }
-            // ReSharper disable once LoopVariableIsNeverChangedInsideLoop
-            while (benchmarks[0].Loop);
 
-            foreach (var bench in benchmarks)
-            {
-                bench.Dispose();
+                if (!options.Keep) await bench.CleanupAsync().ConfigureAwait(false);
             }
+            while (options.Loop);
+
             return 0;
         }
         catch (Exception ex)
         {
-            WriteException(ex);
-            return -1;
-        }
-    }
-
-    internal static void WriteException(Exception? ex, [CallerMemberName] string operation = "")
-    {
-        Console.Error.WriteLine();
-        Console.Error.WriteLine($"### EXCEPTION: {operation}");
-        while (ex is not null)
-        {
             Console.Error.WriteLine();
-            Console.Error.WriteLine($"{ex.GetType().Name}: {ex.Message}");
-            Console.Error.WriteLine($"\t{ex.StackTrace}");
-            var data = ex.Data;
-            // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-            if (data is not null)
+            for (var e = ex; e is not null; e = e.InnerException)
             {
-                foreach (var key in data.Keys)
-                {
-                    Console.Error.WriteLine($"\t{key}: {data[key]}");
-                }
+                Console.Error.WriteLine($"{e.GetType().Name}: {e.Message}");
+                Console.Error.WriteLine(e.StackTrace);
             }
 
-            ex = ex.InnerException;
+            return 1;
         }
-        Console.Error.WriteLine();
     }
 }
