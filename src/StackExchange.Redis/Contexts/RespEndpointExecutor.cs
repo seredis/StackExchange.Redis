@@ -1349,7 +1349,16 @@ namespace StackExchange.Redis
                 }
             }
 
-            return SendRun(connection, QueuedOperation.ToRun(operations), operations.Count, database, profile: true);
+            var count = operations.Count;
+            var run = QueuedOperation.RentRun(operations);
+            try
+            {
+                return SendRun(connection, run, count, database, profile: true);
+            }
+            finally
+            {
+                QueuedOperation.ReturnRun(run, count);
+            }
         }
 
         /// <inheritdoc/>

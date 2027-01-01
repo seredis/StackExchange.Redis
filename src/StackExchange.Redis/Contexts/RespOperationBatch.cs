@@ -56,12 +56,21 @@ namespace StackExchange.Redis
             token = Token;
         }
 
-        /// <summary>A run of these, as a connection writes them.</summary>
-        internal static RespRunEntry[] ToRun(List<QueuedOperation> operations)
+        /// <summary>A run of these, as a connection writes them, in a rented array; give it back with <see cref="ReturnRun"/>.</summary>
+        /// <remarks>Rented because a connection reads a run only while writing it, and keeps nothing of it.</remarks>
+        internal static RespRunEntry[] RentRun(List<QueuedOperation> operations)
         {
-            var run = new RespRunEntry[operations.Count];
-            for (var i = 0; i < run.Length; i++) run[i] = operations[i].Entry;
+            var count = operations.Count;
+            var run = System.Buffers.ArrayPool<RespRunEntry>.Shared.Rent(count);
+            for (var i = 0; i < count; i++) run[i] = operations[i].Entry;
             return run;
+        }
+
+        /// <summary>Give back a run from <see cref="RentRun"/>, once it has been written.</summary>
+        internal static void ReturnRun(RespRunEntry[] run, int count)
+        {
+            Array.Clear(run, 0, count); // drops the operation references
+            System.Buffers.ArrayPool<RespRunEntry>.Shared.Return(run);
         }
     }
 
@@ -72,6 +81,7 @@ namespace StackExchange.Redis
         private List<QueuedOperation>? _queue;
         private bool _sent;
         private readonly bool _reusable;
+        private readonly bool _taskResults;
 
         /// <summary>Create a batch over an executor.</summary>
         /// <param name="inner">The executor the accumulated run is sent through.</param>
@@ -82,10 +92,42 @@ namespace StackExchange.Redis
         /// <see cref="RespBatch"/> is execute-or-discard, and copies of it share this queue, so it
         /// stays one-shot.
         /// </param>
-        internal RespOperationBatchExecutor(RespExecutorBase inner, bool reusable = false)
+        /// <param name="taskResults">
+        /// Whether each command's result is handed out as a <see cref="Task"/>, for a surface that returns one
+        /// (<see cref="IBatch"/>); otherwise as the operation itself. See <see cref="SendTypedAsync{TResult}"/>.
+        /// </param>
+        internal RespOperationBatchExecutor(RespExecutorBase inner, bool reusable = false, bool taskResults = false)
         {
             _inner = inner ?? throw new ArgumentNullException(nameof(inner));
             _reusable = reusable;
+            _taskResults = taskResults;
+        }
+
+        /// <summary>A spare queue, kept per thread; see <see cref="RentQueue"/>.</summary>
+        [ThreadStatic]
+        private static List<QueuedOperation>? t_spareQueue;
+
+        /// <summary>A queue for a new run: this thread's spare, if it has one.</summary>
+        /// <remarks>
+        /// A deep batch grew a fresh list to its size every time (about half a kilobyte per 16 commands), and that is
+        /// garbage that lives exactly as long as the batch - long enough, under load, to be promoted. The composing
+        /// thread is the one that executes, and normally the one that finishes dispatching, so the list comes back to
+        /// it at its grown size.
+        /// </remarks>
+        private static List<QueuedOperation> RentQueue()
+        {
+            var queue = t_spareQueue;
+            if (queue is null) return [];
+            t_spareQueue = null;
+            return queue;
+        }
+
+        /// <summary>Keep a finished queue for this thread's next run; nothing may still be reading it.</summary>
+        private static void ReturnQueue(List<QueuedOperation> queue)
+        {
+            if (queue.Capacity > 4096) return; // an outlier; let it go rather than hold it for ever
+            queue.Clear(); // drops the operation references
+            t_spareQueue = queue;
         }
 
         /// <inheritdoc/>
@@ -162,20 +204,20 @@ namespace StackExchange.Redis
         /// <remarks>
         /// <para>
         /// A typed operation, not the default's async parse-after-await, which boxed a state machine per command once
-        /// the batch was deep (see <see cref="RespPayloadOperation{TResult}"/>) - but handed out as a task:
+        /// the batch was deep (see <see cref="RespPayloadOperation{TResult}"/>).
         /// </para>
         /// <para>
-        /// <b>So its reply is parsed when it arrives, in parallel, rather than when it is awaited, in series.</b> Over
-        /// the operation, a <c>ValueTask</c> parses in <c>GetResult</c> - which is what makes a single send one object.
-        /// But a batch's results are awaited after <c>Execute</c>, one after another, so all of a run's parsing and
-        /// recycling landed on the caller's one thread, after the last reply: measured, the context batch carried
-        /// half the CPU per command of <c>IBatch</c> and still ran 10-15% slower, because <c>IBatch</c>'s tasks were
-        /// completed on the pool as each reply landed. Here every command's task is completed that way (see
-        /// <c>RespPayloadOperation&lt;T&gt;.AsTask</c>), for one task per command.
+        /// <b>For a <see cref="RespBatch"/>, handed out as itself</b>, exactly as a single send is: one object per
+        /// command, parsed and recycled in <c>GetResult</c> on the thread that awaits it. That thread is the one that
+        /// composes the next batch, so the operations it recycles are the ones it rents next (see <c>LocalCache</c>).
+        /// This used to be a task completed on the pool as each reply landed, so that parsing ran in parallel; but
+        /// that cost a task per command, and it recycled every operation onto pool threads, where the composing thread
+        /// could not rent it back: measured with <c>resp-benchmark</c> (50 callers, 64-deep batches), the task version
+        /// allocated 313 bytes per command and used twice the CPU, for ~35% less throughput.
         /// </para>
         /// <para>
-        /// <b>Not double-wrapped for <c>IBatch</c>:</b> the task is noted for the thread, and the <c>IDatabase</c> bridge
-        /// hands that same task back rather than bridging the <c>ValueTask</c> over it.
+        /// <b>For <c>IBatch</c>, a task</b>, because that surface returns one anyway: the task is noted for the thread,
+        /// and the <c>IDatabase</c> bridge hands that same task back rather than bridging the <c>ValueTask</c> over it.
         /// </para>
         /// </remarks>
         internal override ValueTask<TResult> SendTypedAsync<TResult>(
@@ -198,7 +240,8 @@ namespace StackExchange.Redis
                 request.Dispose(); // copied; this reference is done
             }
 
-            // a task, not the operation: see the remarks
+            // the operation itself for a RespBatch; a task only where the caller's surface is one: see the remarks
+            if (!_taskResults) return new ValueTask<TResult>(operation, operation.Token);
             var task = operation.AsTask(operation.Token);
             RespPayloadOperation<TResult>.NoteDispatchedTask(task);
             return new ValueTask<TResult>(task);
@@ -223,6 +266,7 @@ namespace StackExchange.Redis
                 request.Dispose();
             }
 
+            if (!_taskResults) return new ValueTask(operation, operation.Token); // as SendTypedAsync
             Task task = operation.AsTask(operation.Token); // a task, as SendTypedAsync
             RespPayloadOperation<bool>.NoteDispatchedTask(task);
             return new ValueTask(task);
@@ -256,7 +300,7 @@ namespace StackExchange.Redis
             lock (_sync)
             {
                 if (_sent) throw new InvalidOperationException("This batch has already been executed.");
-                (_queue ??= []).Add(QueuedOperation.Of(operation));
+                (_queue ??= RentQueue()).Add(QueuedOperation.Of(operation));
             }
 
             // Fire-and-forget is answered NOW, with a null payload that Parse turns into default(T). The
@@ -326,7 +370,7 @@ namespace StackExchange.Redis
             lock (_sync)
             {
                 if (_sent) throw new InvalidOperationException("This batch has already been executed.");
-                var queue = _queue ??= [];
+                var queue = _queue ??= RentQueue();
                 queue.Add(QueuedOperation.Of(head));
                 queue.Add(QueuedOperation.Of(body));
             }
@@ -359,18 +403,27 @@ namespace StackExchange.Redis
 
             if (queue is null || queue.Count == 0)
             {
+                if (queue is not null) ReturnQueue(queue);
                 cancellationToken.ThrowIfCancellationRequested();
                 return;
             }
 
-            var groups = GroupByRoute(queue);
-            for (var i = 0; i < groups.Count; i++)
+            try
             {
-                if (cancellationToken.IsCancellationRequested || !await DispatchAsync(groups[i].Key, groups[i].Value, cancellationToken).ConfigureAwait(false))
+                var groups = GroupByRoute(queue);
+                for (var i = 0; i < groups.Count; i++)
                 {
-                    for (var j = i; j < groups.Count; j++) AbandonCancelled(groups[j].Value, cancellationToken);
-                    cancellationToken.ThrowIfCancellationRequested();
+                    if (cancellationToken.IsCancellationRequested || !await DispatchAsync(groups[i].Key, groups[i].Value, cancellationToken).ConfigureAwait(false))
+                    {
+                        for (var j = i; j < groups.Count; j++) AbandonCancelled(groups[j].Value, cancellationToken);
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
                 }
+            }
+            finally
+            {
+                // every group has been written or answered, and writing is synchronous: nothing holds the queue now
+                ReturnQueue(queue);
             }
         }
 
@@ -418,6 +471,8 @@ namespace StackExchange.Redis
                 // never written, so definitely not applied - the retry layer above is free to re-issue
                 operation.TrySetException(token, fault, definite: false);
             }
+
+            ReturnQueue(queue);
         }
 
         /// <summary>The primary/replica preference a command is routed by, or <c>None</c> when it goes to the primary.</summary>
