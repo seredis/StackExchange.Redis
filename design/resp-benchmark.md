@@ -114,13 +114,27 @@ deleted at the end of the run unless `--keep` is given.
 The library routes by key, so most of this comes for free; the tool only has to stop everything landing on one
 shard.
 
-- **`--mux`**: random keys already spread across shards. The fixed keys (`mylist`, `myset`, …) and `MSET`'s ten keys get
-  a per-client hash tag (`mylist{c17}`), so each client's keys share a slot and different clients land on different
-  shards.
-- **`--lease`**: a lease is tied to one endpoint and follows a `MOVED` only once. So each client is given a hash tag
-  that maps to a primary, clients are spread evenly across the primaries, and every key the client uses carries its
-  tag. That is also how `redis-benchmark --cluster` spreads its clients.
+**Tags come from the library.** `IServer.InventKey(prefix)` returns a random key that routes to that server. Client
+`i` is assigned primary `i mod primaries`, asks it for a key once, at startup, and uses that key as its hash tag
+(`mylist{<invented>}`). So clients are spread evenly across the primaries by construction, without the tool
+carrying a slot-to-tag table of its own, which is what `redis-benchmark --cluster` does.
+
+- **`--mux`**: random keys are left untagged, since they already spread across shards; that is the realistic case.
+  The fixed keys (`mylist`, `myset`, …) and `MSET`'s ten keys carry the client's tag, so `MSET` stays in one slot and
+  the fixed-key tests are spread across shards rather than all landing on one.
+- **`--lease`**: a lease is tied to one endpoint and follows a `MOVED` only once. So the client leases by its tag, and
+  *every* key it uses carries the tag, random ones included.
 - The banner reports the number of primaries and how many clients landed on each.
+
+Where this does not help, and the docs say so:
+
+- **Under `--lease`, a client's random keys all share one slot.** That is what keeps them on the leased node, but it is
+  a narrower spread than the same keys would have under `--mux`: many keys, one slot per client. Fine for throughput,
+  not representative of a keyspace spread across slots.
+- **The assignment is made once, at startup.** If slots move during the run (a resharding, a failover), a `--mux`
+  client follows, since the library re-routes; a `--lease` client follows one `MOVED` to the new owner and then
+  reports errors. The tool counts and reports them; it does not re-assign.
+- **Custom commands** are only routed by key if `--key-arg` says which argument is the key, and are tagged only then.
 
 `--cluster` is detected from the server rather than required; the option is accepted for `redis-benchmark` parity.
 
