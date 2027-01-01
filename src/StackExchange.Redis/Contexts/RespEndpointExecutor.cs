@@ -2209,9 +2209,7 @@ namespace StackExchange.Redis
             // -MOVED happened to win the race against the role being learned (the #3323 investigation).
             if (!config.AllowAdmin
                 && (request.Flags & CommandFlagsInternal.InternalCallFlag) == 0
-                && AdminCommands.IsAdminCommand(
-                    request.Command,
-                    AdminCommands.TryGetSubCommand(in request, out var subCommand) ? subCommand : null))
+                && AdminCommands.IsAdminRequest(in request))
             {
                 throw ExceptionFactory.AdminModeNotEnabled(config.IncludeDetailInExceptions, request.Command, null, server);
             }
